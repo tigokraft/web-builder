@@ -272,6 +272,39 @@ export class DesignStore {
     return project;
   }
 
+  async updateInspiration(
+    id: string,
+    patch: Partial<Inspiration>
+  ): Promise<Inspiration> {
+    const project = await this.readProject();
+    if (!project) {
+      const err = new Error("Project does not exist") as Error & { code: string };
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+    const index = project.inspiration.findIndex((item) => item.id === id);
+    if (index === -1) {
+      const err = new Error(`Inspiration item "${id}" not found`) as Error & {
+        code: string;
+      };
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+    const current = project.inspiration[index];
+    if (!current) {
+      const err = new Error(`Inspiration item "${id}" not found`) as Error & {
+        code: string;
+      };
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+    const merged = { ...current, ...patch, id };
+    const validated = validateWithSchema(InspirationSchema, merged);
+    project.inspiration[index] = validated;
+    await this.writeProject(project);
+    return validated;
+  }
+
   async saveInspirationFile(fileName: string, data: Uint8Array): Promise<string> {
     const base = path.basename(fileName);
     const sanitized = base.replace(/[^a-zA-Z0-9._-]/g, "");
@@ -285,6 +318,22 @@ export class DesignStore {
     await fsPromises.writeFile(tempPath, data);
     await fsPromises.rename(tempPath, targetPath);
     return path.relative(this.root, targetPath);
+  }
+
+  async readCapture<T = unknown>(id: string): Promise<T | null> {
+    if (!/^[a-zA-Z0-9-]+$/.test(id)) {
+      return null;
+    }
+    const capturePath = path.join(this.designDir, "inspiration", `${id}.json`);
+    try {
+      const content = await fsPromises.readFile(capturePath, "utf-8");
+      return JSON.parse(content) as T;
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      return null;
+    }
   }
 
   async validate(): Promise<{

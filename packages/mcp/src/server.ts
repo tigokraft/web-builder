@@ -22,11 +22,18 @@ import {
 import { type ExportFormat, exportTokens } from "./export.js";
 import type { ReviewService } from "./reviews.js";
 import { type DesignStore, ScreenSchema } from "./storage.js";
+import {
+  captureUrl,
+  type CaptureOptions,
+  type CaptureResult,
+} from "./capture/index.js";
 
 export interface ServerContext {
   store: DesignStore;
   reviews: ReviewService;
   getCanvasUrl: () => Promise<string>;
+  capture?: (options: CaptureOptions) => Promise<CaptureResult>;
+  captureWaitMs?: number;
 }
 
 export function isRecord(val: unknown): val is Record<string, unknown> {
@@ -134,6 +141,8 @@ export function createServer({
   store,
   reviews,
   getCanvasUrl,
+  capture = captureUrl,
+  captureWaitMs = 45000,
 }: ServerContext): McpServer {
   const server = new McpServer({
     name: "design-agent",
@@ -183,7 +192,7 @@ export function createServer({
     {
       title: "Add Inspiration",
       description:
-        "Add design inspiration source with concrete traits (e.g. 6px radii, one warm accent; not adjectives). Call during the inspiration stage.",
+        "Add design inspiration source with concrete traits. For URLs, the server reads real computed CSS to extract traits and suggest tokens; confirm with the user which traits to keep. Call during the inspiration stage.",
       inputSchema: {
         kind: InspirationKindSchema.describe(
           "Inspiration source kind: pinterest, url, image, arena, dribbble"
@@ -204,6 +213,12 @@ export function createServer({
           .string()
           .optional()
           .describe("File name when saving imageBase64"),
+        capture: z
+          .boolean()
+          .default(true)
+          .describe(
+            "Whether to run automated URL capture for kind url (default true)"
+          ),
       },
     },
     async (args) => {
@@ -215,11 +230,144 @@ export function createServer({
           const buffer = Buffer.from(args.imageBase64, "base64");
           source = await store.saveInspirationFile(fileName, buffer);
         }
+
+        const initialTraits = args.traits;
+
+        if (args.kind === "url" && args.capture) {
+          const item: Inspiration = {
+            id,
+            kind: "url",
+            source,
+            traits: initialTraits,
+            status: "pending",
+            ...(args.notes !== undefined ? { notes: args.notes } : {}),
+          };
+          await store.addInspiration(item);
+
+          const proj = await store.readProject();
+          if (proj && proj.stage === "brief") {
+            await advanceStage(store, "inspiration");
+          }
+
+          const platforms = proj?.platforms ?? ["web"];
+
+          const capturePromise = capture({
+            id,
+            url: source,
+            store,
+            platforms,
+          });
+
+          const backgroundPromise = capturePromise
+            .then(async (result) => {
+              const combinedTraits = Array.from(
+                new Set([...result.traits, ...initialTraits])
+              );
+              const patch = {
+                status: "captured" as const,
+                screenshots: result.screenshots,
+                capture: `design/inspiration/${id}.json`,
+                capturedAt: new Date().toISOString(),
+                traits: combinedTraits,
+              };
+              const updated = await store.updateInspiration(id, patch);
+              return { updated, result };
+            })
+            .catch(async (err: unknown) => {
+              let message = err instanceof Error ? err.message : String(err);
+              const isCaptureUnavailable =
+                (typeof err === "object" &&
+                  err !== null &&
+                  "code" in err &&
+                  (err as { code: unknown }).code ===
+                    "CAPTURE_UNAVAILABLE") ||
+                message.includes("CAPTURE_UNAVAILABLE");
+              if (isCaptureUnavailable) {
+                const installHint =
+                  "Install Google Chrome, or run: npx playwright install chromium.";
+                if (!message.includes("npx playwright install chromium")) {
+                  message = `${message}. ${installHint}`;
+                }
+              }
+              try {
+                await store.updateInspiration(id, {
+                  status: "failed",
+                  error: message,
+                });
+              } catch {
+                // Ignore store update failure
+              }
+              throw new Error(message);
+            });
+
+          let timeoutHandle: NodeJS.Timeout | null = null;
+          const timeoutPromise = new Promise<{ timeout: true }>((resolve) => {
+            timeoutHandle = setTimeout(
+              () => resolve({ timeout: true }),
+              captureWaitMs
+            );
+          });
+
+          try {
+            const raceResult = await Promise.race([
+              backgroundPromise.then((val) => ({
+                timeout: false as const,
+                val,
+              })),
+              timeoutPromise,
+            ]);
+
+            if (raceResult.timeout) {
+              return formatResult(
+                `Inspiration capture is still running for "${id}". Call inspiration_get with id "${id}" to check status.`,
+                {
+                  id,
+                  status: "pending",
+                  source,
+                  instruction: `Call inspiration_get with id "${id}" to check status.`,
+                }
+              );
+            }
+
+            const { updated, result } = raceResult.val;
+            return formatResult(
+              `Inspiration captured for "${id}". Real computed styles extracted. Confirm with user which traits to keep.`,
+              {
+                item: updated,
+                measured: result.measured,
+                traits: updated.traits,
+                suggested: result.suggested,
+              }
+            );
+          } catch (err: unknown) {
+            let message = err instanceof Error ? err.message : String(err);
+            const isCaptureUnavailable =
+              (typeof err === "object" &&
+                err !== null &&
+                "code" in err &&
+                (err as { code: unknown }).code ===
+                  "CAPTURE_UNAVAILABLE") ||
+              message.includes("CAPTURE_UNAVAILABLE");
+            if (isCaptureUnavailable) {
+              const installHint =
+                "Install Google Chrome, or run: npx playwright install chromium.";
+              if (!message.includes("npx playwright install chromium")) {
+                message = `${message}. ${installHint}`;
+              }
+            }
+            return formatError(`Capture failed: ${message}`);
+          } finally {
+            if (timeoutHandle) {
+              clearTimeout(timeoutHandle);
+            }
+          }
+        }
+
         const item: Inspiration = {
           id,
           kind: args.kind,
           source,
-          traits: args.traits,
+          traits: initialTraits,
           ...(args.notes !== undefined ? { notes: args.notes } : {}),
         };
         await store.addInspiration(item);
@@ -234,6 +382,48 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to add inspiration: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "inspiration_get",
+    {
+      title: "Get Inspiration",
+      description: "Get inspiration item and capture details by ID.",
+      inputSchema: {
+        id: z.string().describe("Inspiration item ID"),
+      },
+    },
+    async (args) => {
+      try {
+        const project = await store.readProject();
+        const item = project?.inspiration.find((i) => i.id === args.id);
+        if (!item) {
+          return formatError(`Inspiration item "${args.id}" not found.`);
+        }
+
+        if (item.status === "pending") {
+          return formatResult(
+            `Inspiration capture for "${args.id}" is still pending.`,
+            {
+              item,
+              status: "pending",
+            }
+          );
+        }
+
+        const captureData = await store.readCapture(args.id);
+        return formatResult(
+          `Inspiration item "${args.id}" retrieved.`,
+          {
+            item,
+            capture: captureData,
+          }
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to get inspiration: ${message}`);
       }
     }
   );

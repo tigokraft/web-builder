@@ -1,9 +1,10 @@
 import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { CaptureOptions, CaptureResult } from "./capture/index.js";
 import { ReviewService } from "./reviews.js";
 import { createServer } from "./server.js";
 import { DesignStore } from "./storage.js";
@@ -15,6 +16,7 @@ describe("design-agent MCP server", () => {
   let client: Client;
   let clientTransport: InMemoryTransport;
   let serverTransport: InMemoryTransport;
+  let mockCapture: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     tempDir = await fsPromises.mkdtemp(
@@ -23,10 +25,42 @@ describe("design-agent MCP server", () => {
     store = new DesignStore(tempDir);
     reviews = new ReviewService(store);
 
+    mockCapture = vi.fn().mockImplementation(
+      async (options: CaptureOptions): Promise<CaptureResult> => {
+        return {
+          id: options.id,
+          url: options.url,
+          pages: [
+            { url: options.url, viewport: "desktop", title: "Test Page" },
+          ],
+          screenshots: [
+            {
+              path: `design/inspiration/${options.id}-desktop-0.jpg`,
+              viewport: "desktop",
+              url: options.url,
+            },
+          ],
+          measured: {
+            fonts: ["Inter"],
+            radii: [6],
+            colors: ["#111111"],
+            spacing: [4, 8],
+          } as unknown as CaptureResult["measured"],
+          traits: ["6px radii", "captured-trait"],
+          suggested: {
+            tokens: { color: { primary: { $value: "#111111" } } },
+            validation: { ok: true, issues: [] },
+          },
+          skipped: [],
+        };
+      }
+    );
+
     const server = createServer({
       store,
       reviews,
       getCanvasUrl: async () => "http://localhost:4777",
+      capture: (opts) => mockCapture(opts),
     });
 
     [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -49,6 +83,7 @@ describe("design-agent MCP server", () => {
     const expected = [
       "project_set",
       "inspiration_add",
+      "inspiration_get",
       "tokens_set",
       "component_upsert",
       "component_remove",
@@ -370,5 +405,198 @@ describe("design-agent MCP server", () => {
           i.rule === "banned-phrase" && i.severity === "error"
       )
     ).toBe(true);
+  });
+
+  it("inspiration_add url returns traits and marks the item captured", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "URL Inspiration Project",
+        platforms: ["web"],
+      },
+    });
+
+    const addRes = await client.callTool({
+      name: "inspiration_add",
+      arguments: {
+        kind: "url",
+        source: "https://example.com/site",
+        traits: ["user-specified-trait"],
+      },
+    });
+
+    expect(addRes.isError).toBeFalsy();
+    const content = addRes.content[0];
+    expect(content).toBeDefined();
+    const text = (content as { text: string }).text;
+    expect(text).toContain("Inspiration captured");
+    const jsonStr = text.slice(text.indexOf("\n\n") + 2);
+    const parsed = JSON.parse(jsonStr);
+
+    expect(parsed.traits).toEqual([
+      "6px radii",
+      "captured-trait",
+      "user-specified-trait",
+    ]);
+    expect(parsed.item.status).toBe("captured");
+    expect(parsed.item.screenshots.length).toBe(1);
+
+    const project = await store.readProject();
+    const item = project?.inspiration.find(
+      (i) => i.source === "https://example.com/site"
+    );
+    expect(item?.status).toBe("captured");
+    expect(item?.traits).toEqual([
+      "6px radii",
+      "captured-trait",
+      "user-specified-trait",
+    ]);
+    expect(item?.capture).toBe(`design/inspiration/${item?.id}.json`);
+    expect(item?.capturedAt).toBeDefined();
+  });
+
+  it("slow fake returns pending and inspiration_get later shows captured", async () => {
+    const slowServer = createServer({
+      store,
+      reviews,
+      getCanvasUrl: async () => "http://localhost:4777",
+      capture: (opts) => mockCapture(opts),
+      captureWaitMs: 50,
+    });
+    const [cTransport, sTransport] = InMemoryTransport.createLinkedPair();
+    const slowClient = new Client({
+      name: "slow-test-client",
+      version: "1.0.0",
+    });
+    await Promise.all([
+      slowClient.connect(cTransport),
+      slowServer.connect(sTransport),
+    ]);
+
+    try {
+      await slowClient.callTool({
+        name: "project_set",
+        arguments: {
+          name: "Slow Capture Project",
+          platforms: ["web"],
+        },
+      });
+
+      mockCapture.mockImplementation(
+        async (options: CaptureOptions) =>
+          new Promise<CaptureResult>((resolve) => {
+            setTimeout(() => {
+              resolve({
+                id: options.id,
+                url: options.url,
+                pages: [],
+                screenshots: [
+                  {
+                    path: `design/inspiration/${options.id}-desktop-0.jpg`,
+                    viewport: "desktop",
+                    url: options.url,
+                  },
+                ],
+                measured: {} as unknown as CaptureResult["measured"],
+                traits: ["resolved-late-trait"],
+                suggested: { tokens: {}, validation: { ok: true, issues: [] } },
+                skipped: [],
+              });
+            }, 200);
+          })
+      );
+
+      const addRes = await slowClient.callTool({
+        name: "inspiration_add",
+        arguments: {
+          kind: "url",
+          source: "https://example.com/slow",
+          traits: ["agent-trait"],
+        },
+      });
+
+      expect(addRes.isError).toBeFalsy();
+      const content = addRes.content[0];
+      const text = (content as { text: string }).text;
+      expect(text).toContain("is still running");
+      const parsed = JSON.parse(text.slice(text.indexOf("\n\n") + 2));
+      expect(parsed.status).toBe("pending");
+      const itemId = parsed.id;
+
+      const startTime = Date.now();
+      let captured = false;
+      let getParsed: { item: { status: string; traits: string[] } } | null =
+        null;
+
+      while (Date.now() - startTime < 2000) {
+        await new Promise((r) => setTimeout(r, 50));
+        const getRes = await slowClient.callTool({
+          name: "inspiration_get",
+          arguments: { id: itemId },
+        });
+        if (!getRes.isError) {
+          const getText = (getRes.content[0] as { text: string }).text;
+          const currentParsed = JSON.parse(
+            getText.slice(getText.indexOf("\n\n") + 2)
+          );
+          if (currentParsed.item?.status === "captured") {
+            captured = true;
+            getParsed = currentParsed;
+            break;
+          }
+        }
+      }
+
+      expect(captured).toBe(true);
+      expect(getParsed).not.toBeNull();
+      if (getParsed) {
+        expect(getParsed.item.status).toBe("captured");
+        expect(getParsed.item.traits).toEqual([
+          "resolved-late-trait",
+          "agent-trait",
+        ]);
+      }
+    } finally {
+      await slowClient.close();
+    }
+  });
+
+  it("CAPTURE_UNAVAILABLE fake marks failed and returns isError with install hint", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Unavailable Capture Project",
+        platforms: ["web"],
+      },
+    });
+
+    mockCapture.mockImplementation(async () => {
+      const err = new Error(
+        "URL capture needs a Chromium browser. Install Google Chrome, or run: npx playwright install chromium."
+      ) as Error & { code: string };
+      err.code = "CAPTURE_UNAVAILABLE";
+      throw err;
+    });
+
+    const res = await client.callTool({
+      name: "inspiration_add",
+      arguments: {
+        kind: "url",
+        source: "https://example.com/fail",
+      },
+    });
+
+    expect(res.isError).toBe(true);
+    const content = res.content[0];
+    expect(content).toBeDefined();
+    const text = (content as { text: string }).text;
+    expect(text).toContain("npx playwright install chromium");
+
+    const project = await store.readProject();
+    const item = project?.inspiration.find(
+      (i) => i.source === "https://example.com/fail"
+    );
+    expect(item?.status).toBe("failed");
+    expect(item?.error).toContain("npx playwright install chromium");
   });
 });

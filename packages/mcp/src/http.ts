@@ -305,6 +305,21 @@ export async function startHttpServer(
         return;
       }
 
+      // 7. GET /api/inspiration/:id
+      const inspApiMatch = pathname.match(/^\/api\/inspiration\/([^/]+)$/);
+      if (method === "GET" && inspApiMatch) {
+        const id = inspApiMatch[1] ?? "";
+        const capture = await store.readCapture(id);
+        if (!capture) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Capture not found" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(capture));
+        return;
+      }
+
       // 7. GET /inspiration/:name
       if (method === "GET" && pathname.startsWith("/inspiration/")) {
         const inspDir = path.resolve(store.designDir, "inspiration");
