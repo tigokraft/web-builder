@@ -28,6 +28,9 @@
   );
 
   function handleClick(e: MouseEvent) {
+    if (store.commentMode) {
+      return;
+    }
     e.stopPropagation();
     store.select({ kind, id, source: "canvas" });
   }
@@ -45,12 +48,16 @@
     tabindex="0"
     onkeydown={(e) => {
       if (e.key === "Enter" || e.key === " ") {
+        if (store.commentMode) return;
         e.preventDefault();
         store.select({ kind, id, source: "canvas" });
       }
     }}
     style:min-height={height ? `${height}px` : undefined}
   >
+    {#if store.commentMode}
+      <div class="comment-overlay" aria-hidden="true"></div>
+    {/if}
     {#if children}
       {@render children()}
     {/if}
@@ -76,12 +83,24 @@
   }
 
   .frame-body {
+    position: relative;
     border: 1px solid var(--ui-border);
     border-radius: var(--ui-radius-lg);
     background-color: var(--ui-surface);
     overflow: hidden;
     cursor: pointer;
     transition: outline 0.1s ease, border-color 0.1s ease;
+  }
+
+  .comment-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    cursor: crosshair;
+    background: transparent;
   }
 
   .frame-body:hover {

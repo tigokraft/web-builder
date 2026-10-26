@@ -1,14 +1,26 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { store } from "./lib/canvas-state.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import TokenSheet from "./components/TokenSheet.svelte";
-  import IssueList from "./components/IssueList.svelte";
   import Canvas from "./components/Canvas.svelte";
   import ComponentPreview from "./components/ComponentPreview.svelte";
   import ScreenPreview from "./components/ScreenPreview.svelte";
-  import type { CanvasFrame } from "./lib/types";
+  import CommentPanel from "./components/CommentPanel.svelte";
+  import CommentPins from "./components/CommentPins.svelte";
+  import ReviewBar from "./components/ReviewBar.svelte";
+  import Composer from "./components/Composer.svelte";
+  import type {
+    CanvasFrame,
+    CommentTarget,
+    CommentTargetKind,
+  } from "./lib/types";
 
-  let showIssues = $state(false);
+  let composerState = $state<{
+    target: CommentTarget;
+    screenX: number;
+    screenY: number;
+  } | null>(null);
 
   let issues = $derived([
     ...(store.state?.validation?.tokens?.issues ?? []),
@@ -22,9 +34,78 @@
     issues.filter((i) => i.severity === "warning").length
   );
 
-  function toggleIssues() {
-    showIssues = !showIssues;
+  function handleWindowClick(e: MouseEvent): void {
+    if (!store.commentMode) return;
+    if ((e.target as HTMLElement).closest(".composer-card")) {
+      return;
+    }
+    const targetEl = (e.target as HTMLElement).closest(
+      "[data-target-kind][data-target-id]"
+    ) as HTMLElement | null;
+    if (!targetEl) return;
+
+    const kind = targetEl.getAttribute(
+      "data-target-kind"
+    ) as CommentTargetKind;
+    const id = targetEl.getAttribute("data-target-id");
+    if (!kind || !id) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = targetEl.getBoundingClientRect();
+    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
+    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
+    const x = Math.min(100, Math.max(0, Math.round(rawX * 100) / 100));
+    const y = Math.min(100, Math.max(0, Math.round(rawY * 100) / 100));
+
+    composerState = {
+      target: { kind, id, x, y },
+      screenX: e.clientX,
+      screenY: e.clientY,
+    };
   }
+
+  function handleGlobalKeyDown(e: KeyboardEvent): void {
+    const tag = (e.target as HTMLElement)?.tagName;
+    const isInput =
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      (e.target as HTMLElement)?.isContentEditable;
+
+    if (e.key === "Escape") {
+      if (composerState) {
+        composerState = null;
+        e.preventDefault();
+      } else if (store.commentMode) {
+        store.setCommentMode(false);
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (
+      !isInput &&
+      (e.key === "c" || e.key === "C") &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    ) {
+      e.preventDefault();
+      store.toggleCommentMode();
+    }
+  }
+
+  onMount(() => {
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    window.addEventListener("click", handleWindowClick, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", handleGlobalKeyDown);
+      window.removeEventListener("click", handleWindowClick, {
+        capture: true,
+      });
+    };
+  });
 
   const PLATFORM_SIZES: Record<string, { width: number; height: number }> = {
     ios: { width: 393, height: 852 },
@@ -110,10 +191,19 @@
       </button>
 
       <button
+        class="comment-toggle"
+        class:active={store.commentMode}
+        onclick={() => store.toggleCommentMode()}
+        title="Toggle comment mode (C)"
+      >
+        Comment
+      </button>
+
+      <button
         class="validation-btn"
         class:has-errors={errorCount > 0}
         class:has-warnings={warningCount > 0 && errorCount === 0}
-        onclick={toggleIssues}
+        onclick={() => store.togglePanel("issues")}
       >
         {#if errorCount === 0 && warningCount === 0}
           <span class="val-text">0 issues</span>
@@ -127,7 +217,11 @@
   <div class="body">
     <Sidebar />
 
-    <main class="main-area" class:canvas-view={isCanvasView}>
+    <main
+      class="main-area"
+      class:canvas-view={isCanvasView}
+      class:comment-mode={store.commentMode}
+    >
       {#if store.loading && !store.state}
         <div class="empty-state">
           <p class="empty-text">Loading...</p>
@@ -175,20 +269,25 @@
       {/if}
     </main>
 
-    <div class="panel">
-      {#if showIssues}
-        <div class="panel-header">
-          <h2 class="panel-title">Validation</h2>
-          <button class="panel-close" onclick={() => (showIssues = false)}>
-            Close
-          </button>
-        </div>
-        <div class="panel-content">
-          <IssueList {issues} />
-        </div>
-      {/if}
-    </div>
+    {#if store.rightPanelOpen}
+      <aside class="panel" aria-label="Comments and issues panel">
+        <CommentPanel {issues} onClose={() => store.closePanel()} />
+      </aside>
+    {/if}
   </div>
+
+  <CommentPins />
+
+  {#if composerState}
+    <Composer
+      target={composerState.target}
+      x={composerState.screenX}
+      y={composerState.screenY}
+      onClose={() => (composerState = null)}
+    />
+  {/if}
+
+  <ReviewBar />
 </div>
 
 <style>
@@ -277,6 +376,27 @@
     background-color: var(--ui-surface-hover);
   }
 
+  .comment-toggle {
+    font-size: var(--ui-font-size-sm);
+    padding: var(--ui-space-1) var(--ui-space-2);
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--ui-border);
+    background-color: var(--ui-surface);
+    color: var(--ui-text);
+    transition: background-color 0.1s ease, border-color 0.1s ease;
+  }
+
+  .comment-toggle:hover {
+    background-color: var(--ui-surface-hover);
+  }
+
+  .comment-toggle.active {
+    background-color: var(--ui-accent-subtle);
+    color: var(--ui-accent);
+    border-color: var(--ui-accent);
+    font-weight: 500;
+  }
+
   .validation-btn {
     font-size: var(--ui-font-size-sm);
     padding: var(--ui-space-1) var(--ui-space-2);
@@ -326,6 +446,10 @@
     flex-direction: column;
   }
 
+  .main-area.comment-mode {
+    cursor: crosshair;
+  }
+
   .empty-state {
     display: flex;
     align-items: center;
@@ -346,47 +470,12 @@
   }
 
   .panel {
-    width: 300px;
+    width: 320px;
     border-left: 1px solid var(--ui-border);
     background-color: var(--ui-surface);
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    overflow-y: auto;
-  }
-
-  .panel-header {
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 var(--ui-space-3);
-    border-bottom: 1px solid var(--ui-border);
-    background-color: var(--ui-surface);
-    flex-shrink: 0;
-  }
-
-  .panel-title {
-    margin: 0;
-    font-size: var(--ui-font-size-sm);
-    font-weight: 600;
-    color: var(--ui-text);
-  }
-
-  .panel-close {
-    font-size: var(--ui-font-size-xs);
-    color: var(--ui-text-muted);
-    padding: 2px var(--ui-space-1);
-    border-radius: var(--ui-radius-sm);
-  }
-
-  .panel-close:hover {
-    color: var(--ui-text);
-    background-color: var(--ui-surface-hover);
-  }
-
-  .panel-content {
-    flex: 1;
-    overflow-y: auto;
+    overflow: hidden;
   }
 </style>

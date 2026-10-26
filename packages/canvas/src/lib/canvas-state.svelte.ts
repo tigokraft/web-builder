@@ -15,6 +15,11 @@ export class CanvasStore {
   view = $state<CanvasView>("tokens");
   theme = $state<CanvasTheme>("light");
   canvasTransform = $state<CanvasTransform>({ x: 0, y: 0, scale: 1 });
+  commentMode = $state<boolean>(false);
+  activeThreadId = $state<string | null>(null);
+  showResolved = $state<boolean>(false);
+  rightPanelOpen = $state<boolean>(false);
+  rightPanelTab = $state<"comments" | "issues">("comments");
 
   #unsubscribe: (() => void) | null = null;
 
@@ -59,6 +64,42 @@ export class CanvasStore {
 
   toggleTheme(): void {
     this.theme = this.theme === "light" ? "dark" : "light";
+  }
+
+  toggleCommentMode(): void {
+    this.commentMode = !this.commentMode;
+  }
+
+  setCommentMode(active: boolean): void {
+    this.commentMode = active;
+  }
+
+  openThread(id: string): void {
+    this.activeThreadId = id;
+    this.rightPanelTab = "comments";
+    this.rightPanelOpen = true;
+  }
+
+  openIssues(): void {
+    this.rightPanelTab = "issues";
+    this.rightPanelOpen = true;
+  }
+
+  togglePanel(tab?: "comments" | "issues"): void {
+    if (tab) {
+      if (this.rightPanelOpen && this.rightPanelTab === tab) {
+        this.rightPanelOpen = false;
+      } else {
+        this.rightPanelOpen = true;
+        this.rightPanelTab = tab;
+      }
+    } else {
+      this.rightPanelOpen = !this.rightPanelOpen;
+    }
+  }
+
+  closePanel(): void {
+    this.rightPanelOpen = false;
   }
 
   destroy(): void {

@@ -35,6 +35,9 @@ import type { CanvasFrame } from "../lib/types";
   );
 
   function handleClick(e: MouseEvent) {
+    if (store.commentMode) {
+      return;
+    }
     e.stopPropagation();
     store.select({ kind, id, source: "canvas" });
   }
@@ -45,10 +48,14 @@ async () => {
    { svelteHTML.createElement("div", { "class":`frame-title`,});title; }
    { svelteHTML.createElement("div", {                 "class":`frame-body`,...__sveltets_2_empty({"data-target-kind":kind}),...__sveltets_2_empty({"data-target-id":id}),"onclick":handleClick,"role":`button`,"tabindex":0,"onkeydown":(e) => {
       if (e.key === "Enter" || e.key === " ") {
+        if (store.commentMode) return;
         e.preventDefault();
         store.select({ kind, id, source: "canvas" });
       }
     },});isSelected;__sveltets_2_ensureType(String, Number, height ? `${height}px` : undefined);
+    if(store.commentMode){
+       { svelteHTML.createElement("div", {   "class":`comment-overlay`,"aria-hidden":`true`,}); }
+    }
     if(children){
       ;__sveltets_2_ensureSnippet(children());
     }

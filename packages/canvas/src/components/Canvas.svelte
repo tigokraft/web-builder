@@ -261,12 +261,13 @@
   class="canvas-container"
   class:is-dragging={isDragging}
   class:space-pressed={isSpacePressed}
+  class:comment-mode={store.commentMode}
   onpointerdown={handlePointerDown}
   onpointermove={handlePointerMove}
   onpointerup={handlePointerUp}
   onpointercancel={handlePointerUp}
   tabindex="0"
-  role="region"
+  role="application"
   aria-label="Design canvas"
 >
   <div
@@ -344,6 +345,10 @@
 
   .canvas-container.is-dragging {
     cursor: grabbing;
+  }
+
+  .canvas-container.comment-mode {
+    cursor: crosshair;
   }
 
   .canvas-layer {

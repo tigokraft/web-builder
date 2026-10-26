@@ -266,7 +266,7 @@ import Frame from "./Frame.svelte";
 ;
 async () => {
 
-  { const $$_div0 = svelteHTML.createElement("div", {                   "class":`canvas-container`,"onpointerdown":handlePointerDown,"onpointermove":handlePointerMove,"onpointerup":handlePointerUp,"onpointercancel":handlePointerUp,"tabindex":0,"role":`region`,"aria-label":`Design canvas`,});containerEl = $$_div0;isDragging;isSpacePressed;
+  { const $$_div0 = svelteHTML.createElement("div", {                    "class":`canvas-container`,"onpointerdown":handlePointerDown,"onpointermove":handlePointerMove,"onpointerup":handlePointerUp,"onpointercancel":handlePointerUp,"tabindex":0,"role":`application`,"aria-label":`Design canvas`,});containerEl = $$_div0;isDragging;isSpacePressed;store.commentMode;
    { svelteHTML.createElement("div", {     "class":`canvas-layer`,"style":`transform: translate(${store.canvasTransform.x}px, ${store.canvasTransform.y}px) scale(${store.canvasTransform.scale}); transform-origin: 0 0;`,});
        for(let frame of __sveltets_2_ensureArray(frames)){frame.id;
        { svelteHTML.createElement("div", {     "class":`canvas-frame-slot`,"style":`left: ${frame.x}px; top: ${frame.y}px;`,});

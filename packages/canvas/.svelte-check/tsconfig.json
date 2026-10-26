@@ -21,9 +21,13 @@
   "exclude": [
     "../src/App.svelte",
     "../src/components/Canvas.svelte",
+    "../src/components/CommentPanel.svelte",
+    "../src/components/CommentPins.svelte",
     "../src/components/ComponentPreview.svelte",
+    "../src/components/Composer.svelte",
     "../src/components/Frame.svelte",
     "../src/components/IssueList.svelte",
+    "../src/components/ReviewBar.svelte",
     "../src/components/ScreenPreview.svelte",
     "../src/components/Sidebar.svelte",
     "../src/components/TokenSheet.svelte"
