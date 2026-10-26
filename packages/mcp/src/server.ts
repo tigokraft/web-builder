@@ -1,0 +1,653 @@
+import * as crypto from "node:crypto";
+import * as fsPromises from "node:fs/promises";
+import * as path from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import type {
+  Inspiration,
+  ProjectFile,
+  TokensFile,
+} from "@design-agent/rules";
+import {
+  ComponentSchema,
+  InspirationKindSchema,
+  PlatformSchema,
+  ReviewGateSchema,
+  StageSchema,
+  lintCopy,
+  validateComponents,
+  validateTokens,
+} from "@design-agent/rules";
+import { type ExportFormat, exportTokens } from "./export.js";
+import type { ReviewService } from "./reviews.js";
+import { type DesignStore, ScreenSchema } from "./storage.js";
+
+export interface ServerContext {
+  store: DesignStore;
+  reviews: ReviewService;
+  getCanvasUrl: () => Promise<string>;
+}
+
+export function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+export function deepMerge(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>
+): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...target };
+  for (const [key, value] of Object.entries(source)) {
+    const existingVal = result[key];
+    if (isRecord(existingVal) && isRecord(value)) {
+      result[key] = deepMerge(existingVal, value);
+    } else {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+export function extractVisibleText(html: string): string {
+  return html
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatResult(summary: string, data: unknown) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: `${summary}\n\n${JSON.stringify(data, null, 2)}`,
+      },
+    ],
+  };
+}
+
+function formatError(
+  message: string,
+  issues: unknown[] = [],
+  instruction?: string
+) {
+  const payload: Record<string, unknown> = { message, issues };
+  if (instruction) {
+    payload["instruction"] = instruction;
+  }
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: `${message}\n\n${JSON.stringify(payload, null, 2)}`,
+      },
+    ],
+    isError: true as const,
+  };
+}
+
+function isCopyLintError(
+  err: unknown
+): err is { code: "COPY_LINT"; issues?: unknown[] } {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code: unknown }).code === "COPY_LINT"
+  );
+}
+
+export function createServer({
+  store,
+  reviews,
+  getCanvasUrl,
+}: ServerContext): McpServer {
+  const server = new McpServer({
+    name: "design-agent",
+    version: "0.1.0",
+  });
+
+  server.registerTool(
+    "project_set",
+    {
+      title: "Configure Project",
+      description:
+        "Configure project name and platforms. Call during the brief stage.",
+      inputSchema: {
+        name: z.string().describe("Project name"),
+        platforms: z
+          .array(PlatformSchema)
+          .min(1)
+          .describe("Target platforms (web, ios, android, desktop)"),
+        stage: StageSchema.optional().describe("Workflow stage"),
+      },
+    },
+    async (args) => {
+      try {
+        const existing = await store.readProject();
+        const stage = args.stage ?? existing?.stage ?? "brief";
+        const inspiration = existing?.inspiration ?? [];
+        const project: ProjectFile = {
+          name: args.name,
+          platforms: args.platforms,
+          stage,
+          inspiration,
+        };
+        await store.writeProject(project);
+        return formatResult(
+          `Project "${project.name}" configured in stage "${project.stage}".`,
+          project
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to configure project: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "inspiration_add",
+    {
+      title: "Add Inspiration",
+      description:
+        "Add design inspiration source with concrete traits (e.g. 6px radii, one warm accent; not adjectives). Call during the inspiration stage.",
+      inputSchema: {
+        kind: InspirationKindSchema.describe(
+          "Inspiration source kind: pinterest, url, image, arena, dribbble"
+        ),
+        source: z.string().describe("Source URL or file path"),
+        notes: z.string().optional().describe("Optional notes"),
+        traits: z
+          .array(z.string())
+          .default([])
+          .describe(
+            "Concrete traits such as 6px radii or one warm accent (not adjectives)"
+          ),
+        imageBase64: z
+          .string()
+          .optional()
+          .describe("Base64-encoded image content for kind image"),
+        fileName: z
+          .string()
+          .optional()
+          .describe("File name when saving imageBase64"),
+      },
+    },
+    async (args) => {
+      try {
+        const id = crypto.randomUUID();
+        let source = args.source;
+        if (args.kind === "image" && args.imageBase64) {
+          const fileName = args.fileName || `inspiration-${id}.png`;
+          const buffer = Buffer.from(args.imageBase64, "base64");
+          source = await store.saveInspirationFile(fileName, buffer);
+        }
+        const item: Inspiration = {
+          id,
+          kind: args.kind,
+          source,
+          traits: args.traits,
+          ...(args.notes !== undefined ? { notes: args.notes } : {}),
+        };
+        await store.addInspiration(item);
+        return formatResult(
+          `Inspiration added: "${item.id}" (${item.kind}).`,
+          item
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to add inspiration: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "tokens_set",
+    {
+      title: "Set Design Tokens",
+      description:
+        "Write or merge DTCG design tokens. Call during the tokens stage.",
+      inputSchema: {
+        tokens: z
+          .record(z.string(), z.unknown())
+          .describe("Design tokens in W3C DTCG tree format"),
+        merge: z
+          .boolean()
+          .default(false)
+          .describe("Deep merge into existing tokens when true"),
+      },
+    },
+    async (args) => {
+      try {
+        let finalTokens: TokensFile = args.tokens;
+        if (args.merge) {
+          const existing = await store.readTokens();
+          if (existing) {
+            finalTokens = deepMerge(
+              existing as Record<string, unknown>,
+              args.tokens
+            );
+          }
+        }
+        await store.writeTokens(finalTokens);
+        const project = await store.readProject();
+        const platforms = project?.platforms ?? ["web"];
+        const validation = validateTokens(finalTokens, platforms);
+        const errors = validation.issues.filter(
+          (i) => i.severity === "error"
+        ).length;
+        const warnings = validation.issues.filter(
+          (i) => i.severity === "warning"
+        ).length;
+        const summary = `Tokens saved: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
+        return formatResult(summary, validation);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to set tokens: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "component_upsert",
+    {
+      title: "Upsert Component",
+      description:
+        "Create or update a UI kit component and validate tokens and copy. Call during the kit stage.",
+      inputSchema: {
+        component: ComponentSchema.describe(
+          "Component matching ComponentSchema"
+        ),
+      },
+    },
+    async (args) => {
+      try {
+        await store.upsertComponent(args.component);
+        const componentsFile = await store.readComponents();
+        const tokens = (await store.readTokens()) ?? {};
+        const compValidation = validateComponents(componentsFile, tokens);
+        const compIssues = compValidation.issues.filter(
+          (i) =>
+            i.path.startsWith(`${args.component.id}.`) ||
+            i.path === args.component.id
+        );
+        const visibleText = extractVisibleText(args.component.html);
+        const copyResult = visibleText
+          ? lintCopy(visibleText, { context: "ui", label: args.component.id })
+          : { ok: true, issues: [] };
+        const allIssues = [...compIssues, ...copyResult.issues];
+        const errors = allIssues.filter((i) => i.severity === "error").length;
+        const warnings = allIssues.filter(
+          (i) => i.severity === "warning"
+        ).length;
+        const summary = `Component "${args.component.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
+        return formatResult(summary, {
+          ok: errors === 0,
+          component: args.component,
+          issues: allIssues,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to upsert component: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "component_remove",
+    {
+      title: "Remove Component",
+      description:
+        "Remove a component by ID from the UI kit. Call during the kit stage.",
+      inputSchema: {
+        id: z.string().describe("Component ID to remove"),
+      },
+    },
+    async (args) => {
+      try {
+        await store.removeComponent(args.id);
+        return formatResult(`Component "${args.id}" removed.`, {
+          id: args.id,
+          removed: true,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to remove component: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "screen_upsert",
+    {
+      title: "Upsert Screen",
+      description:
+        "Create or update a screen and validate referenced components. Call during the screens stage.",
+      inputSchema: {
+        screen: ScreenSchema.describe("Screen matching ScreenSchema"),
+      },
+    },
+    async (args) => {
+      try {
+        const componentsFile = await store.readComponents();
+        const knownIds = new Set(componentsFile.components.map((c) => c.id));
+        const unknownIds = args.screen.components.filter(
+          (id) => !knownIds.has(id)
+        );
+        if (unknownIds.length > 0) {
+          const issues = unknownIds.map((id) => ({
+            rule: "unknown-component",
+            severity: "error" as const,
+            path: `screens.${args.screen.id}.components`,
+            message: `Unknown component ID "${id}". Component must exist in components.json.`,
+          }));
+          return formatError(
+            `Screen "${args.screen.id}" references unknown components: ${unknownIds.join(", ")}.`,
+            issues
+          );
+        }
+        await store.upsertScreen(args.screen);
+        const visibleText = extractVisibleText(args.screen.html);
+        const copyResult = visibleText
+          ? lintCopy(visibleText, { context: "ui", label: args.screen.id })
+          : { ok: true, issues: [] };
+        const errors = copyResult.issues.filter(
+          (i) => i.severity === "error"
+        ).length;
+        const warnings = copyResult.issues.filter(
+          (i) => i.severity === "warning"
+        ).length;
+        const summary = `Screen "${args.screen.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
+        return formatResult(summary, {
+          ok: copyResult.ok,
+          screen: args.screen,
+          issues: copyResult.issues,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to upsert screen: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "validate",
+    {
+      title: "Validate Design System",
+      description:
+        "Run full validation across tokens, components, and copy. Call during tokens, kit, or screens stage before review.",
+    },
+    async () => {
+      try {
+        const storeValidation = await store.validate();
+        const componentsFile = await store.readComponents();
+        const screens = await store.readScreens();
+
+        const componentCopy = componentsFile.components.map((c) => {
+          const text = extractVisibleText(c.html);
+          const result = text
+            ? lintCopy(text, { context: "ui", label: c.id })
+            : { ok: true, issues: [] };
+          return { id: c.id, ok: result.ok, issues: result.issues };
+        });
+
+        const screenCopy = screens.map((s) => {
+          const text = extractVisibleText(s.html);
+          const result = text
+            ? lintCopy(text, { context: "ui", label: s.id })
+            : { ok: true, issues: [] };
+          return { id: s.id, ok: result.ok, issues: result.issues };
+        });
+
+        const allIssues = [
+          ...storeValidation.tokens.issues,
+          ...storeValidation.components.issues,
+          ...componentCopy.flatMap((c) => c.issues),
+          ...screenCopy.flatMap((s) => s.issues),
+        ];
+
+        const totalErrors = allIssues.filter(
+          (i) => i.severity === "error"
+        ).length;
+        const totalWarnings = allIssues.filter(
+          (i) => i.severity === "warning"
+        ).length;
+        const summary = `Validation complete: ${totalErrors} error${totalErrors === 1 ? "" : "s"}, ${totalWarnings} warning${totalWarnings === 1 ? "" : "s"}.`;
+
+        return formatResult(summary, {
+          ok: totalErrors === 0,
+          summary: { errors: totalErrors, warnings: totalWarnings },
+          tokens: storeValidation.tokens,
+          components: storeValidation.components,
+          copy: {
+            components: componentCopy,
+            screens: screenCopy,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Validation failed: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "canvas_open",
+    {
+      title: "Open Canvas",
+      description:
+        "Get the canvas URL to share with the user. Call during brief, tokens, kit, or screens stage.",
+    },
+    async () => {
+      try {
+        const url = await getCanvasUrl();
+        const summary = `Canvas running at ${url}. Give this URL to the user to review the design on the canvas.`;
+        return formatResult(summary, {
+          url,
+          instruction:
+            "Give this URL to the user to review the design on the canvas.",
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to get canvas URL: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "await_review",
+    {
+      title: "Await Review",
+      description:
+        "Request and await human review at a design gate (tokens, kit, screens). Call at the end of tokens, kit, or screens stage.",
+      inputSchema: {
+        gate: ReviewGateSchema.describe("Review gate: tokens, kit, or screens"),
+        timeoutSeconds: z
+          .number()
+          .min(1)
+          .max(55)
+          .default(50)
+          .describe("Timeout in seconds (max 55, default 50)"),
+      },
+    },
+    async (args) => {
+      try {
+        const validation = await store.validate();
+        const tokenErrors = validation.tokens.issues.filter(
+          (i) => i.severity === "error"
+        );
+        const compErrors = validation.components.issues.filter(
+          (i) => i.severity === "error"
+        );
+
+        if (args.gate === "tokens" && tokenErrors.length > 0) {
+          return formatError(
+            `Cannot open review gate "tokens": tokens validation has ${tokenErrors.length} error(s). Fix them first.`,
+            tokenErrors,
+            "Fix validation errors before requesting review; the gate cannot open with errors."
+          );
+        }
+
+        if (args.gate === "kit") {
+          const combinedErrors = [...tokenErrors, ...compErrors];
+          if (combinedErrors.length > 0) {
+            return formatError(
+              `Cannot open review gate "kit": validation has ${combinedErrors.length} error(s) across tokens and components. Fix them first.`,
+              combinedErrors,
+              "Fix validation errors before requesting review; the gate cannot open with errors."
+            );
+          }
+        }
+
+        const timeoutMs = (args.timeoutSeconds ?? 50) * 1000;
+        const result = await reviews.awaitReview(args.gate, timeoutMs);
+
+        if (result.status === "pending") {
+          const canvasUrl = await getCanvasUrl();
+          const summary = `Review still open at ${canvasUrl}. Call await_review again with the same gate.`;
+          return formatResult(summary, {
+            status: "pending",
+            gate: args.gate,
+            reviewId: result.reviewId,
+            canvasUrl,
+            instruction: `Review still open at ${canvasUrl}. Call await_review again with the same gate.`,
+          });
+        }
+
+        const review = result.review;
+        const comments = result.comments;
+        const isChanges = review.decision === "changes";
+
+        const summary = isChanges
+          ? `Review submitted: changes requested. Address each comment, reply with reply_comment, then call await_review again.`
+          : `Review submitted: ${review.decision ?? "approved"} for gate "${args.gate}".`;
+
+        return formatResult(summary, {
+          status: "submitted",
+          gate: args.gate,
+          decision: review.decision,
+          review,
+          comments,
+          ...(isChanges
+            ? {
+                instruction:
+                  "Address each comment, reply with reply_comment, then call await_review again.",
+              }
+            : {}),
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Review request failed: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "get_feedback",
+    {
+      title: "Get Feedback",
+      description:
+        "Check for open and unsent review comments. Call between review gates during kit, screens, or build stage.",
+    },
+    async () => {
+      try {
+        const feedback = await reviews.getFeedback();
+        const summary = `Feedback retrieved: ${feedback.unsent.length} unsent comment${feedback.unsent.length === 1 ? "" : "s"}, ${feedback.open.length} open comment${feedback.open.length === 1 ? "" : "s"}.`;
+        return formatResult(summary, feedback);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to get feedback: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "reply_comment",
+    {
+      title: "Reply to Comment",
+      description:
+        "Reply to a review comment on canvas. Call during kit, screens, or build stage when addressing feedback.",
+      inputSchema: {
+        parentId: z.string().describe("ID of comment being replied to"),
+        body: z.string().describe("Reply comment message text"),
+      },
+    },
+    async (args) => {
+      try {
+        const comment = await reviews.replyComment(args.parentId, args.body);
+        return formatResult(`Replied to comment "${args.parentId}".`, {
+          comment,
+        });
+      } catch (err: unknown) {
+        if (isCopyLintError(err)) {
+          const issues = err.issues ?? [];
+          return formatError(
+            "Copy lint failed for reply: rewrite the reply to satisfy copy guidelines.",
+            issues,
+            "Rewrite the reply to satisfy copy guidelines."
+          );
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to reply to comment: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "export",
+    {
+      title: "Export Design Tokens",
+      description:
+        "Export tokens to CSS, Tailwind, Swift, or Compose. Call during the build stage.",
+      inputSchema: {
+        format: z
+          .enum(["css", "tailwind", "swift", "compose"])
+          .describe("Target export format"),
+        write: z
+          .boolean()
+          .default(true)
+          .describe("Whether to write file to design/exports/FILENAME"),
+      },
+    },
+    async (args) => {
+      try {
+        const tokens = await store.readTokens();
+        if (!tokens) {
+          return formatError(
+            "Cannot export tokens: tokens.json is missing or empty."
+          );
+        }
+        const exported = exportTokens(tokens, args.format);
+        let writtenPath: string | undefined;
+        if (args.write) {
+          const exportsDir = path.join(store.designDir, "exports");
+          await fsPromises.mkdir(exportsDir, { recursive: true });
+          const filePath = path.join(exportsDir, exported.filename);
+          await fsPromises.writeFile(filePath, exported.content, "utf-8");
+          writtenPath = path.relative(store.root, filePath);
+        }
+        const summary = `Exported tokens to ${exported.filename}${args.write ? ` (saved to ${writtenPath})` : ""}.`;
+        return formatResult(summary, {
+          filename: exported.filename,
+          content: exported.content,
+          written: args.write,
+          ...(writtenPath ? { path: writtenPath } : {}),
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to export tokens: ${message}`);
+      }
+    }
+  );
+
+  return server;
+}
