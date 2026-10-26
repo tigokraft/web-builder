@@ -82,26 +82,68 @@ function $$render() {
     );
   }
 
-  function getContrast(token: FlattenedToken, groupName: string): string | null {
+  interface ContrastResult {
+    text: string;
+    status: "pass" | "fail" | "neutral";
+    isDivider?: boolean;
+  }
+
+  function getContrast(
+    token: FlattenedToken,
+    groupName: string
+  ): ContrastResult | null {
     const isTextOrOn =
       groupName === "text" ||
       groupName === "on" ||
       token.path.startsWith("color.text.") ||
       token.path.startsWith("color.on.");
-    if (!isTextOrOn) {
+
+    const isBorder =
+      groupName === "border" ||
+      token.path.startsWith("color.border.");
+
+    const isDivider =
+      groupName === "divider" ||
+      token.path.startsWith("color.divider.");
+
+    if (!isTextOrOn && !isBorder && !isDivider) {
       return null;
     }
+
     const colorVal = getTokenValue(token);
     if (!colorVal) return null;
+
     let bg = firstSurfaceColor;
     if (token.path.startsWith("color.on.")) {
       const base = onBackgroundToken(token.path.slice("color.on.".length));
       if (base) bg = getTokenValue(base);
     }
     if (!bg) return null;
+
     const ratio = contrastRatio(colorVal, bg);
     if (ratio === null) return null;
-    return `${ratio.toFixed(2)}:1`;
+
+    const text = `${ratio.toFixed(2)}:1`;
+
+    if (isDivider) {
+      return {
+        text,
+        status: "neutral",
+        isDivider: true,
+      };
+    }
+
+    if (isBorder) {
+      return {
+        text,
+        status: ratio >= 3.0 ? "pass" : "fail",
+      };
+    }
+
+    return {
+      text,
+      status: ratio >= 4.5 ? "pass" : "fail",
+    };
   }
 
   // Typography tokens
@@ -227,13 +269,26 @@ async () => {
                     const val = getTokenValue(token);
                     const contrast = getContrast(token, group.name);
                      { svelteHTML.createElement("div", {       "class":`token-row`,...__sveltets_2_empty({"data-target-kind":`token`}),...__sveltets_2_empty({"data-target-id":token.path}),});
-                       { svelteHTML.createElement("div", { "class":`color-preview`,});
+                       { svelteHTML.createElement("div", {    "class":`color-preview`,});group.name === "divider" ||
+                          token.path.startsWith("color.divider.");
                          { svelteHTML.createElement("div", {     "class":`swatch`,"style":`background-color: ${val};`,}); }
+                        if(group.name === "divider" || token.path.startsWith("color.divider.")){
+                           { svelteHTML.createElement("div", {       "class":`divider-line-sample`,"style":`background-color: ${val};`,"aria-hidden":`true`,}); }
+                        }
                        }
                        { svelteHTML.createElement("span", { "class":`token-path`,});token.path; }
                        { svelteHTML.createElement("code", { "class":`token-value`,});val; }
                       if(contrast){
-                         { svelteHTML.createElement("span", { "class":`contrast-badge`,});contrast; }
+                         { svelteHTML.createElement("div", { "class":`contrast-group`,});
+                          if(contrast.isDivider){
+                             { svelteHTML.createElement("span", {  "class":`contrast-badge neutral`,});contrast.text; }
+                             { svelteHTML.createElement("span", {  "class":`contrast-label`,});   }
+                          }else{
+                             { svelteHTML.createElement("span", {     "class":`contrast-badge`,});contrast.status === "pass";contrast.status === "fail";
+                              contrast.text;
+                             }
+                          }
+                         }
                       }
                      }
                   }

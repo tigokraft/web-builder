@@ -295,7 +295,10 @@ async () => {
                   ? group.colors
                   : group.colors.slice(0, 6);
                  { svelteHTML.createElement("div", { "class":`color-role-row`,});
-                   { svelteHTML.createElement("span", { "class":`role-name`,});group.role; }
+                   { svelteHTML.createElement("span", {  "class":`role-name`,});group.role === "border"
+                      ? "Borders and dividers"
+                      : group.role.charAt(0).toUpperCase() +
+                        group.role.slice(1); }
                    { svelteHTML.createElement("div", { "class":`swatches-wrap`,});
                        for(let col of __sveltets_2_ensureArray(displayedColors)){col.hex;
                        { svelteHTML.createElement("div", {       "class":`color-swatch-item`,...__sveltets_2_empty({"data-target-kind":`inspiration`}),...__sveltets_2_empty({"data-target-id":item.id}),});

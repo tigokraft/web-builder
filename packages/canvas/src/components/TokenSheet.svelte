@@ -76,26 +76,68 @@
     );
   }
 
-  function getContrast(token: FlattenedToken, groupName: string): string | null {
+  interface ContrastResult {
+    text: string;
+    status: "pass" | "fail" | "neutral";
+    isDivider?: boolean;
+  }
+
+  function getContrast(
+    token: FlattenedToken,
+    groupName: string
+  ): ContrastResult | null {
     const isTextOrOn =
       groupName === "text" ||
       groupName === "on" ||
       token.path.startsWith("color.text.") ||
       token.path.startsWith("color.on.");
-    if (!isTextOrOn) {
+
+    const isBorder =
+      groupName === "border" ||
+      token.path.startsWith("color.border.");
+
+    const isDivider =
+      groupName === "divider" ||
+      token.path.startsWith("color.divider.");
+
+    if (!isTextOrOn && !isBorder && !isDivider) {
       return null;
     }
+
     const colorVal = getTokenValue(token);
     if (!colorVal) return null;
+
     let bg = firstSurfaceColor;
     if (token.path.startsWith("color.on.")) {
       const base = onBackgroundToken(token.path.slice("color.on.".length));
       if (base) bg = getTokenValue(base);
     }
     if (!bg) return null;
+
     const ratio = contrastRatio(colorVal, bg);
     if (ratio === null) return null;
-    return `${ratio.toFixed(2)}:1`;
+
+    const text = `${ratio.toFixed(2)}:1`;
+
+    if (isDivider) {
+      return {
+        text,
+        status: "neutral",
+        isDivider: true,
+      };
+    }
+
+    if (isBorder) {
+      return {
+        text,
+        status: ratio >= 3.0 ? "pass" : "fail",
+      };
+    }
+
+    return {
+      text,
+      status: ratio >= 4.5 ? "pass" : "fail",
+    };
   }
 
   // Typography tokens
@@ -230,16 +272,44 @@
                       data-target-kind="token"
                       data-target-id={token.path}
                     >
-                      <div class="color-preview">
+                      <div
+                        class="color-preview"
+                        class:divider-preview={group.name === "divider" ||
+                          token.path.startsWith("color.divider.")}
+                      >
                         <div
                           class="swatch"
                           style="background-color: {val};"
                         ></div>
+                        {#if group.name === "divider" || token.path.startsWith("color.divider.")}
+                          <div
+                            class="divider-line-sample"
+                            style="background-color: {val};"
+                            aria-hidden="true"
+                          ></div>
+                        {/if}
                       </div>
                       <span class="token-path">{token.path}</span>
                       <code class="token-value">{val}</code>
                       {#if contrast}
-                        <span class="contrast-badge">{contrast}</span>
+                        <div class="contrast-group">
+                          {#if contrast.isDivider}
+                            <span class="contrast-badge neutral"
+                              >{contrast.text}</span
+                            >
+                            <span class="contrast-label"
+                              >Decorative, no minimum</span
+                            >
+                          {:else}
+                            <span
+                              class="contrast-badge"
+                              class:pass={contrast.status === "pass"}
+                              class:fail={contrast.status === "fail"}
+                            >
+                              {contrast.text}
+                            </span>
+                          {/if}
+                        </div>
                       {/if}
                     </div>
                   {/each}
@@ -509,11 +579,24 @@
     flex-shrink: 0;
   }
 
+  .color-preview.divider-preview {
+    width: 64px;
+    gap: var(--ui-space-2);
+    justify-content: flex-start;
+  }
+
+  .divider-line-sample {
+    width: 32px;
+    height: 1px;
+    flex-shrink: 0;
+  }
+
   .swatch {
     width: 20px;
     height: 20px;
     border-radius: var(--ui-radius-sm);
     border: 1px solid var(--ui-border);
+    flex-shrink: 0;
   }
 
   .token-path {
@@ -536,6 +619,13 @@
     border-radius: var(--ui-radius-sm);
   }
 
+  .contrast-group {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-1);
+    flex-shrink: 0;
+  }
+
   .contrast-badge {
     font-size: var(--ui-font-size-xs);
     font-weight: 600;
@@ -544,6 +634,35 @@
     border: 1px solid var(--ui-border);
     background-color: var(--ui-surface);
     color: var(--ui-text);
+    white-space: nowrap;
+  }
+
+  .contrast-badge.pass {
+    border-color: var(--ui-border-strong);
+    background-color: var(--ui-surface-hover);
+    color: var(--ui-text);
+  }
+
+  .contrast-badge.fail {
+    border-color: var(--ui-danger);
+    background-color: var(--ui-danger-subtle);
+    color: var(--ui-danger-text);
+  }
+
+  .contrast-badge.neutral {
+    border-color: var(--ui-border);
+    background-color: var(--ui-surface);
+    color: var(--ui-text-muted);
+  }
+
+  .contrast-label {
+    font-size: var(--ui-font-size-xs);
+    color: var(--ui-text-muted);
+    padding: 2px var(--ui-space-1);
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--ui-border);
+    background-color: var(--ui-surface);
+    white-space: nowrap;
   }
 
   .type-preview {

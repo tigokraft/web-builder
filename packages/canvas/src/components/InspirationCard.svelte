@@ -326,7 +326,12 @@
                   ? group.colors
                   : group.colors.slice(0, 6)}
                 <div class="color-role-row">
-                  <span class="role-name">{group.role}</span>
+                  <span class="role-name"
+                    >{group.role === "border"
+                      ? "Borders and dividers"
+                      : group.role.charAt(0).toUpperCase() +
+                        group.role.slice(1)}</span
+                  >
                   <div class="swatches-wrap">
                     {#each displayedColors as col (col.hex)}
                       <div
@@ -666,9 +671,8 @@
   .role-name {
     font-size: var(--ui-font-size-xs);
     color: var(--ui-text-muted);
-    width: 56px;
+    width: 112px;
     flex-shrink: 0;
-    text-transform: capitalize;
     padding-top: 2px;
   }
 
