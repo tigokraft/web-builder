@@ -1,0 +1,429 @@
+import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
+import * as http from "node:http";
+import * as path from "node:path";
+import { z } from "zod";
+import {
+  CommentAuthorSchema,
+  CommentTargetSchema,
+  ReviewDecisionSchema,
+} from "@design-agent/rules";
+import { tokensToCss } from "./css.js";
+import type { ReviewService } from "./reviews.js";
+import type { DesignStore } from "./storage.js";
+
+export interface HttpServerOptions {
+  store: DesignStore;
+  reviews: ReviewService;
+  port: number;
+  staticDir: string;
+}
+
+export interface HttpServerInstance {
+  url: string;
+  port: number;
+  close: () => Promise<void>;
+}
+
+const PostCommentSchema = z.object({
+  target: CommentTargetSchema,
+  body: z.string().min(1),
+  parentId: z.string().optional(),
+  author: CommentAuthorSchema.optional(),
+});
+
+const PatchCommentSchema = z.object({
+  resolved: z.boolean().optional(),
+  body: z.string().optional(),
+});
+
+const SubmitReviewSchema = z.object({
+  decision: ReviewDecisionSchema,
+});
+
+function getMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case ".html":
+    case ".htm":
+      return "text/html; charset=utf-8";
+    case ".js":
+    case ".mjs":
+      return "text/javascript; charset=utf-8";
+    case ".css":
+      return "text/css; charset=utf-8";
+    case ".svg":
+      return "image/svg+xml";
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".webp":
+      return "image/webp";
+    case ".json":
+      return "application/json; charset=utf-8";
+    case ".woff2":
+      return "font/woff2";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+async function readJsonBody(
+  req: http.IncomingMessage,
+  maxBytes = 1024 * 1024
+): Promise<unknown> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > maxBytes) {
+      const err = new Error("Payload too large");
+      Object.assign(err, { code: "BAD_REQUEST" });
+      throw err;
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf-8");
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const err = new Error("Invalid JSON");
+    Object.assign(err, { code: "BAD_REQUEST" });
+    throw err;
+  }
+}
+
+function errorProp(err: Error, key: string): unknown {
+  return Object.getOwnPropertyDescriptor(err, key)?.value;
+}
+
+function sendError(res: http.ServerResponse, err: unknown) {
+  let status = 500;
+  let message = "Internal Server Error";
+  let extra: Record<string, unknown> = {};
+
+  if (err instanceof z.ZodError) {
+    status = 400;
+    message = err.issues
+      .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+      .join(", ");
+  } else if (err instanceof Error) {
+    message = err.message;
+    const code = errorProp(err, "code");
+    if (code === "NOT_FOUND") {
+      status = 404;
+    } else if (code === "CONFLICT") {
+      status = 409;
+    } else if (code === "COPY_LINT") {
+      status = 422;
+      extra = { issues: errorProp(err, "issues") };
+    } else if (code === "BAD_REQUEST") {
+      status = 400;
+    }
+  }
+
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: message, ...extra }));
+}
+
+async function listenWithRetry(
+  server: http.Server,
+  initialPort: number,
+  host: string
+): Promise<number> {
+  let currentPort = initialPort;
+  const maxAttempts = 10;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: unknown) => {
+          server.removeListener("listening", onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.removeListener("error", onError);
+          resolve();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(currentPort, host);
+      });
+
+      const addr = server.address();
+      if (addr && typeof addr === "object") {
+        return addr.port;
+      }
+      return currentPort;
+    } catch (err: unknown) {
+      const isAddrInUse =
+        err instanceof Error && "code" in err && (err as { code: string }).code === "EADDRINUSE";
+      if (isAddrInUse && attempt < maxAttempts - 1 && initialPort !== 0) {
+        currentPort++;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`Could not bind to any port after ${maxAttempts} attempts`);
+}
+
+export async function startHttpServer(
+  options: HttpServerOptions
+): Promise<HttpServerInstance> {
+  const { store, reviews, port, staticDir } = options;
+  const sseClients = new Set<(kind: string) => void>();
+  const sseResponses = new Set<http.ServerResponse>();
+
+  const broadcast = (kind: string) => {
+    for (const client of sseClients) {
+      client(kind);
+    }
+  };
+
+  const stopStoreWatch = store.watch((kind) => {
+    broadcast(kind);
+  });
+
+  const onReviewChange = (kind: string) => {
+    broadcast(kind);
+  };
+  reviews.events.on("change", onReviewChange);
+
+  const server = http.createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+    const pathname = parsedUrl.pathname;
+
+    try {
+      // 1. GET /api/state
+      if (method === "GET" && pathname === "/api/state") {
+        const [
+          project,
+          tokens,
+          componentsFile,
+          screens,
+          comments,
+          validation,
+          pendingReview,
+        ] = await Promise.all([
+          store.readProject(),
+          store.readTokens(),
+          store.readComponents(),
+          store.readScreens(),
+          store.readComments(),
+          store.validate(),
+          reviews.pendingReview(),
+        ]);
+
+        const cssVars = tokens ? tokensToCss(tokens) : "";
+        const state = {
+          project,
+          tokens,
+          cssVars,
+          components: componentsFile.components,
+          screens,
+          comments,
+          validation,
+          pendingReview,
+        };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(state));
+        return;
+      }
+
+      // 2. GET /api/events
+      if (method === "GET" && pathname === "/api/events") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+
+        const sendEvent = (kind: string) => {
+          res.write(`event: change\ndata: ${JSON.stringify(kind)}\n\n`);
+        };
+
+        sseClients.add(sendEvent);
+        sseResponses.add(res);
+        res.flushHeaders();
+
+        const pingInterval = setInterval(() => {
+          res.write(": ping\n\n");
+        }, 25000);
+
+        req.on("close", () => {
+          clearInterval(pingInterval);
+          sseClients.delete(sendEvent);
+          sseResponses.delete(res);
+        });
+        return;
+      }
+
+      // 3. POST /api/comments
+      if (method === "POST" && pathname === "/api/comments") {
+        const body = await readJsonBody(req);
+        const parsed = PostCommentSchema.parse(body);
+        const comment = await reviews.addComment(parsed);
+        res.writeHead(201, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(comment));
+        return;
+      }
+
+      // 4. PATCH /api/comments/:id
+      if (method === "PATCH" && pathname.startsWith("/api/comments/")) {
+        const id = pathname.slice("/api/comments/".length);
+        const body = await readJsonBody(req);
+        const parsed = PatchCommentSchema.parse(body);
+        const comment = await reviews.updateComment(id, parsed);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(comment));
+        return;
+      }
+
+      // 5. DELETE /api/comments/:id
+      if (method === "DELETE" && pathname.startsWith("/api/comments/")) {
+        const id = pathname.slice("/api/comments/".length);
+        await reviews.deleteComment(id);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      // 6. POST /api/reviews/:id/submit
+      const submitMatch = pathname.match(/^\/api\/reviews\/([^/]+)\/submit$/);
+      if (method === "POST" && submitMatch) {
+        const reviewId = submitMatch[1] ?? "";
+        const body = await readJsonBody(req);
+        const parsed = SubmitReviewSchema.parse(body);
+        const review = await reviews.submitReview(reviewId, parsed.decision);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(review));
+        return;
+      }
+
+      // 7. GET /inspiration/:name
+      if (method === "GET" && pathname.startsWith("/inspiration/")) {
+        const inspDir = path.resolve(store.designDir, "inspiration");
+        const rel = pathname.slice("/inspiration/".length);
+        const target = path.resolve(inspDir, rel);
+        const isInside =
+          target.startsWith(inspDir + path.sep) || target === inspDir;
+
+        if (!isInside) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Forbidden" }));
+          return;
+        }
+
+        try {
+          const stat = await fsPromises.stat(target);
+          if (stat.isFile()) {
+            const mime = getMimeType(target);
+            res.writeHead(200, { "Content-Type": mime });
+            const stream = fs.createReadStream(target);
+            stream.pipe(res);
+            return;
+          }
+        } catch {
+          // File not found
+        }
+
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Inspiration file not found" }));
+        return;
+      }
+
+      // 8. Static file fallback
+      if (method === "GET") {
+        const resolvedStaticDir = path.resolve(staticDir);
+        let reqPath = pathname;
+        if (reqPath.endsWith("/")) {
+          reqPath += "index.html";
+        }
+
+        const targetPath = path.resolve(resolvedStaticDir, "." + reqPath);
+        const isInside =
+          targetPath.startsWith(resolvedStaticDir + path.sep) ||
+          targetPath === resolvedStaticDir;
+
+        let fileFound = false;
+        if (isInside) {
+          try {
+            const stat = await fsPromises.stat(targetPath);
+            if (stat.isFile()) {
+              fileFound = true;
+            }
+          } catch {
+            // File not found
+          }
+        }
+
+        if (fileFound) {
+          const mime = getMimeType(targetPath);
+          res.writeHead(200, { "Content-Type": mime });
+          const stream = fs.createReadStream(targetPath);
+          stream.pipe(res);
+          return;
+        }
+
+        // Traversal attempt or missing file: fall back to index.html
+        const indexPath = path.join(resolvedStaticDir, "index.html");
+        try {
+          const indexStat = await fsPromises.stat(indexPath);
+          if (indexStat.isFile()) {
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            const stream = fs.createReadStream(indexPath);
+            stream.pipe(res);
+            return;
+          }
+        } catch {
+          // No index.html
+        }
+
+        const fallbackHtml = `<!doctype html>
+<html>
+  <head><title>Canvas Not Built</title></head>
+  <body>
+    <p>The canvas is not built. Run <code>pnpm --filter @design-agent/canvas build</code>.</p>
+  </body>
+</html>\n`;
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(fallbackHtml);
+        return;
+      }
+
+      res.writeHead(405, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Method Not Allowed" }));
+    } catch (err: unknown) {
+      sendError(res, err);
+    }
+  });
+
+  const boundPort = await listenWithRetry(server, port, "127.0.0.1");
+  const url = `http://127.0.0.1:${boundPort}`;
+
+  const close = async (): Promise<void> => {
+    stopStoreWatch();
+    reviews.events.removeListener("change", onReviewChange);
+    sseClients.clear();
+    for (const sse of sseResponses) {
+      sse.end();
+    }
+    sseResponses.clear();
+
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+      server.closeAllConnections();
+    });
+  };
+
+  return {
+    url,
+    port: boundPort,
+    close,
+  };
+}
