@@ -59,6 +59,10 @@ export interface ShadowStat {
   examples: string[];
 }
 
+export interface BorderStat {
+  medianWidth: number | null;
+}
+
 export interface MeasuredStyle {
   pages: Array<{
     url: string;
@@ -82,6 +86,7 @@ export interface MeasuredStyle {
   controls: {
     medianHeight: number | null;
   };
+  borders?: BorderStat;
   rootVarHints: string[];
 }
 
@@ -784,6 +789,17 @@ export function measure(pages: PageSample[]): MeasuredStyle {
   }
   const medianHeight = median(controlHeights);
 
+  // Borders medianWidth
+  const borderWidths: number[] = [];
+  for (const page of pages) {
+    for (const el of page.elements) {
+      if (el.borderWidth > 0 && el.borderColor) {
+        borderWidths.push(el.borderWidth);
+      }
+    }
+  }
+  const medianBorderWidth = median(borderWidths);
+
   // rootVarHints: names from rootVars containing radius, space, spacing, color, font, shadow (max 30)
   const varNames = new Set<string>();
   const keywords = ["radius", "space", "spacing", "color", "font", "shadow"];
@@ -812,6 +828,9 @@ export function measure(pages: PageSample[]): MeasuredStyle {
     shadows,
     controls: {
       medianHeight,
+    },
+    borders: {
+      medianWidth: medianBorderWidth,
     },
     rootVarHints,
   };
@@ -913,7 +932,80 @@ export function traitsFrom(measured: MeasuredStyle): string[] {
     sentences.push(`Color: one accent ${accentHex} on buttons and links.`);
   }
 
-  // 4. Radii
+  // 4. Borders: when describing borders mention dividers, e.g. Borders: 1px dividers #202122; control borders #3e3e44 (4.1:1). Only include what the data supports.
+  const borderCandidates = measured.colors
+    .filter((c) => c.roles.some((r) => r.role === "border"))
+    .sort(
+      (a, b) =>
+        (b.roles.find((r) => r.role === "border")?.weight ?? 0) -
+          (a.roles.find((r) => r.role === "border")?.weight ?? 0) ||
+        a.hex.localeCompare(b.hex)
+    );
+
+  if (borderCandidates.length > 0 && surfaceHex) {
+    const baseSurfaceRgb = parseCssColor(surfaceHex);
+    const baseSurfaceOklab = baseSurfaceRgb ? rgbToOklab(baseSurfaceRgb) : null;
+
+    let dividerHex: string | null = null;
+    if (baseSurfaceOklab) {
+      for (const bCol of borderCandidates) {
+        const bHex = colorHexForRole(bCol, "border");
+        const bRgb = parseCssColor(bHex);
+        if (bRgb) {
+          const bOklab = rgbToOklab(bRgb);
+          if (oklabDistance(baseSurfaceOklab, bOklab) >= 0.03) {
+            dividerHex = bHex;
+            break;
+          }
+        }
+      }
+    }
+
+    let controlBorderHex: string | null = null;
+    for (const bCol of borderCandidates) {
+      const bHex = colorHexForRole(bCol, "border");
+      const cr = contrastRatio(bHex, surfaceHex);
+      if (cr !== null && cr >= 3.0) {
+        const bRgb = parseCssColor(bHex);
+        const bOklab = bRgb ? rgbToOklab(bRgb) : null;
+        const chroma = bOklab?.chroma ?? bCol.chroma;
+        if (chroma <= 0.04) {
+          controlBorderHex = bHex;
+          break;
+        }
+      }
+    }
+
+    const mWidth = measured.borders?.medianWidth;
+    const widthVal =
+      mWidth !== null && mWidth !== undefined && mWidth > 0
+        ? Math.round(mWidth)
+        : 1;
+    const widthStr = `${widthVal}px `;
+
+    if (dividerHex && controlBorderHex && dividerHex === controlBorderHex) {
+      const cr = contrastRatio(controlBorderHex, surfaceHex);
+      const crStr = cr !== null ? ` (${cr.toFixed(1)}:1)` : "";
+      sentences.push(
+        `Borders: ${widthStr}dividers and control borders ${controlBorderHex}${crStr}.`
+      );
+    } else {
+      const parts: string[] = [];
+      if (dividerHex) {
+        parts.push(`${widthStr}dividers ${dividerHex}`);
+      }
+      if (controlBorderHex) {
+        const cr = contrastRatio(controlBorderHex, surfaceHex);
+        const crStr = cr !== null ? ` (${cr.toFixed(1)}:1)` : "";
+        parts.push(`control borders ${controlBorderHex}${crStr}`);
+      }
+      if (parts.length > 0) {
+        sentences.push(`Borders: ${parts.join("; ")}.`);
+      }
+    }
+  }
+
+  // 5. Radii
   if (measured.radii.length > 0) {
     const parts: string[] = [];
     const controlRadius = measured.radii.find((r) => r.on.includes("control"));

@@ -226,12 +226,162 @@ describe("suggestTokens", () => {
     const colorTokens = tokens["color"] as {
       surface: { base: { $value: string } };
       text: { primary: { $value: string } };
-      border?: { subtle?: { $value: string } };
+      divider?: { default?: { $value: string } };
+      border?: { default?: { $value: string }; subtle?: { $value: string } };
     };
 
     expect(colorTokens.surface.base.$value).toBe("#08090a");
     expect(colorTokens.text.primary.$value).toBe("#f7f8f8");
     // Border differing by < 0.03 from surface must be omitted
+    expect(colorTokens.border).toBeUndefined();
+  });
+
+  it("splits border tokens: divider.default for decorative borders and border.default for 3:1 control borders", () => {
+    // Linear-like fixture: divider #202122 on #08090a, no 3:1 border
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "rgb(8, 9, 10)", // #08090a
+    });
+
+    const lightText = makeElement({
+      kind: "text",
+      color: "rgb(247, 248, 248)", // #f7f8f8
+      textLength: 100,
+      fontSize: 14,
+    });
+
+    const card = makeElement({
+      kind: "container",
+      width: 400,
+      height: 200,
+      borderWidth: 1,
+      borderColor: "rgb(32, 33, 34)", // #202122 (OKLab dist >= 0.03, contrast < 3:1)
+    });
+
+    const pageLinear = makePage([body, lightText, card]);
+    const measuredLinear = measure([pageLinear]);
+    const { tokens: tokensLinear, validation: validationLinear } = suggestTokens(
+      measuredLinear,
+      ["web"]
+    );
+
+    const colorTokensLinear = tokensLinear["color"] as {
+      divider?: { default?: { $value: string; $description?: string } };
+      border?: { default?: { $value: string } };
+    };
+
+    expect(colorTokensLinear.divider?.default?.$value).toBe("#202122");
+    expect(colorTokensLinear.divider?.default?.$description).toContain(
+      "decorative separator"
+    );
+    expect(colorTokensLinear.border).toBeUndefined();
+
+    const contrastUiIssues = validationLinear.issues.filter(
+      (i) => i.rule === "contrast-ui"
+    );
+    expect(contrastUiIssues).toEqual([]);
+
+    // Fixture with a 3:1 control border gives border.default
+    const button = makeElement({
+      kind: "control",
+      width: 120,
+      height: 36,
+      borderWidth: 1,
+      borderColor: "rgb(113, 113, 122)", // #71717a (contrast ~4.1:1 >= 3 against #08090a)
+    });
+
+    const pageWithControl = makePage([body, lightText, card, button]);
+    const measuredWithControl = measure([pageWithControl]);
+    const { tokens: tokensWithControl } = suggestTokens(
+      measuredWithControl,
+      ["web"]
+    );
+
+    const colorTokensWithControl = tokensWithControl["color"] as {
+      divider?: { default?: { $value: string } };
+      border?: { default?: { $value: string } };
+    };
+
+    expect(colorTokensWithControl.divider?.default?.$value).toBe("#202122");
+    expect(colorTokensWithControl.border?.default?.$value).toBe("#71717a");
+  });
+
+  it("chooses neutral gray 3:1 border over heavier saturated green 3:1 border", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "rgb(8, 9, 10)", // #08090a
+    });
+
+    // Saturated green border (#27a644, rgb(39, 166, 68), contrast ~6.3:1 against #08090a, chroma ~0.16 > 0.04)
+    // Larger weight: container 400x200 -> weight (400+200)*2*1 = 1200
+    const greenContainer = makeElement({
+      kind: "container",
+      width: 400,
+      height: 200,
+      borderWidth: 1,
+      borderColor: "rgb(39, 166, 68)", // #27a644
+    });
+
+    // Neutral gray border (#71717a, rgb(113, 113, 122), contrast ~4.1:1 against #08090a, chroma ~0.01 <= 0.04)
+    // Smaller weight: control 100x32 -> weight (100+32)*2*1 = 264
+    const grayButton = makeElement({
+      kind: "control",
+      width: 100,
+      height: 32,
+      borderWidth: 1,
+      borderColor: "rgb(113, 113, 122)", // #71717a
+    });
+
+    const page = makePage([body, greenContainer, grayButton]);
+    const measured = measure([page]);
+    const { tokens } = suggestTokens(measured, ["web"]);
+
+    const colorTokens = tokens["color"] as {
+      divider?: { default?: { $value: string } };
+      border?: { default?: { $value: string } };
+    };
+
+    // Divider gets the most weighted border (#27a644)
+    expect(colorTokens.divider?.default?.$value).toBe("#27a644");
+    // Border default must be neutral (chroma <= 0.04), so #71717a is chosen over heavier #27a644
+    expect(colorTokens.border?.default?.$value).toBe("#71717a");
+  });
+
+  it("omits border.default when only saturated green 3:1 border exists", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "rgb(8, 9, 10)", // #08090a
+    });
+
+    // Only saturated green border exists (#27a644, contrast ~6.3:1, chroma > 0.04)
+    const greenContainer = makeElement({
+      kind: "container",
+      width: 400,
+      height: 200,
+      borderWidth: 1,
+      borderColor: "rgb(39, 166, 68)", // #27a644
+    });
+
+    const page = makePage([body, greenContainer]);
+    const measured = measure([page]);
+    const { tokens } = suggestTokens(measured, ["web"]);
+
+    const colorTokens = tokens["color"] as {
+      divider?: { default?: { $value: string } };
+      border?: { default?: { $value: string } };
+    };
+
+    expect(colorTokens.divider?.default?.$value).toBe("#27a644");
+    // border.default omitted because no 3:1 border has chroma <= 0.04
     expect(colorTokens.border).toBeUndefined();
   });
 

@@ -36,7 +36,7 @@ export function suggestTokens(
 
   // 1. Choose surface first (most area-weighted opaque surface)
   const surfaceWeight = (c: MeasuredColor) =>
-    c.totalWeight * (c.roles.find((r) => r.role === "surface")?.share ?? 0);
+    c.roles.find((r) => r.role === "surface")?.weight ?? 0;
   const surfaceCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "surface"))
     .sort(
@@ -68,7 +68,7 @@ export function suggestTokens(
 
   // 2. Text colors: cluster with highest text-role weight among clusters with contrast at least 3 against surface
   const textWeight = (c: MeasuredColor) =>
-    c.totalWeight * (c.roles.find((r) => r.role === "text")?.share ?? 0);
+    c.roles.find((r) => r.role === "text")?.weight ?? 0;
   const validTextCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "text"))
     .filter((c) => {
@@ -102,7 +102,7 @@ export function suggestTokens(
 
   // 3. Accent & on.accent
   const accentWeight = (c: MeasuredColor) =>
-    c.totalWeight * (c.roles.find((r) => r.role === "accent")?.share ?? 0);
+    c.roles.find((r) => r.role === "accent")?.weight ?? 0;
   const accentCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "accent"))
     .sort(
@@ -116,16 +116,18 @@ export function suggestTokens(
   const contrastBlack = contrastRatio("#000000", accentHex) ?? 1;
   const onAccentHex = contrastWhite >= contrastBlack ? "#ffffff" : "#000000";
 
-  // 4. border.subtle: top border cluster that differs from surface by at least OKLab distance 0.03; if none, omit the token
+  // 4. Borders & Dividers
+  // color.divider.default: the most weighted border cluster that differs from the surface by at least OKLab distance 0.03 (any contrast)
+  // color.border.default: the most weighted border cluster with contrast at least 3 against color.surface.base, only when one exists (if the divider already meets 3:1 use it for both)
   const borderWeight = (c: MeasuredColor) =>
-    c.totalWeight * (c.roles.find((r) => r.role === "border")?.share ?? 0);
+    c.roles.find((r) => r.role === "border")?.weight ?? 0;
   const borderCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "border"))
     .sort(
       (a, b) => borderWeight(b) - borderWeight(a) || a.hex.localeCompare(b.hex)
     );
 
-  let borderSubtleHex: string | null = null;
+  let dividerDefaultHex: string | null = null;
   const baseSurfaceRgb = parseCssColor(baseSurfaceHex);
   const baseSurfaceOklab = baseSurfaceRgb ? rgbToOklab(baseSurfaceRgb) : null;
   if (baseSurfaceOklab) {
@@ -135,9 +137,24 @@ export function suggestTokens(
       if (bRgb) {
         const bOklab = rgbToOklab(bRgb);
         if (oklabDistance(baseSurfaceOklab, bOklab) >= 0.03) {
-          borderSubtleHex = bHex;
+          dividerDefaultHex = bHex;
           break;
         }
+      }
+    }
+  }
+
+  let borderDefaultHex: string | null = null;
+  for (const bCol of borderCandidates) {
+    const bHex = colorHexForRole(bCol, "border");
+    const cr = contrastRatio(bHex, baseSurfaceHex);
+    if (cr !== null && cr >= 3.0) {
+      const bRgb = parseCssColor(bHex);
+      const bOklab = bRgb ? rgbToOklab(bRgb) : null;
+      const chroma = bOklab?.chroma ?? bCol.chroma;
+      if (chroma <= 0.04) {
+        borderDefaultHex = bHex;
+        break;
       }
     }
   }
@@ -204,10 +221,20 @@ export function suggestTokens(
     };
   }
 
-  if (borderSubtleHex) {
+  if (dividerDefaultHex) {
+    colorTokenGroup["divider"] = {
+      default: {
+        $value: dividerDefaultHex,
+        $type: "color",
+        $description: `${desc}; decorative separator`,
+      },
+    };
+  }
+
+  if (borderDefaultHex) {
     colorTokenGroup["border"] = {
-      subtle: {
-        $value: borderSubtleHex,
+      default: {
+        $value: borderDefaultHex,
         $type: "color",
         $description: desc,
       },

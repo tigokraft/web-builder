@@ -222,6 +222,7 @@ describe("analyze", () => {
       "Type:",
       "Sizes:",
       "Color:",
+      "Borders:",
       "Radii:",
       "Spacing:",
       "Density:",
@@ -366,5 +367,143 @@ describe("analyze", () => {
     expect(textShares.length).toBeGreaterThan(1);
     const sum = textShares.reduce((acc, s) => acc + s, 0);
     expect(sum).toBeCloseTo(1, 3);
+  });
+
+  it("describes borders and dividers in traitsFrom", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "rgb(8, 9, 10)", // #08090a
+    });
+
+    const lightText = makeElement({
+      kind: "text",
+      color: "rgb(247, 248, 248)", // #f7f8f8
+      textLength: 100,
+      fontSize: 14,
+    });
+
+    const card = makeElement({
+      kind: "container",
+      width: 400,
+      height: 200,
+      borderWidth: 1,
+      borderColor: "rgb(32, 33, 34)", // #202122
+    });
+
+    const button = makeElement({
+      kind: "control",
+      width: 120,
+      height: 36,
+      borderWidth: 1,
+      borderColor: "rgb(113, 113, 122)", // #71717a (contrast 4.1:1 against #08090a)
+    });
+
+    const page = makePage([body, lightText, card, button]);
+    const measured = measure([page]);
+    const traits = traitsFrom(measured);
+
+    const borderTrait = traits.find((t) => t.startsWith("Borders:"));
+    expect(borderTrait).toBeDefined();
+    expect(borderTrait).toBe(
+      "Borders: 1px dividers #202122; control borders #71717a (4.1:1)."
+    );
+  });
+
+  it("describes only dividers in traitsFrom when no 3:1 border exists", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "rgb(8, 9, 10)", // #08090a
+    });
+
+    const lightText = makeElement({
+      kind: "text",
+      color: "rgb(247, 248, 248)", // #f7f8f8
+      textLength: 100,
+      fontSize: 14,
+    });
+
+    const card = makeElement({
+      kind: "container",
+      width: 400,
+      height: 200,
+      borderWidth: 1,
+      borderColor: "rgb(32, 33, 34)", // #202122 (contrast < 3:1)
+    });
+
+    const page = makePage([body, lightText, card]);
+    const measured = measure([page]);
+    const traits = traitsFrom(measured);
+
+    const borderTrait = traits.find((t) => t.startsWith("Borders:"));
+    expect(borderTrait).toBeDefined();
+    expect(borderTrait).toBe("Borders: 1px dividers #202122.");
+  });
+
+  it("traitsFrom chooses neutral gray 3:1 border over heavier saturated green 3:1 border", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "rgb(8, 9, 10)", // #08090a
+    });
+
+    const greenCard = makeElement({
+      kind: "container",
+      width: 400,
+      height: 200,
+      borderWidth: 1,
+      borderColor: "rgb(39, 166, 68)", // #27a644 (chroma > 0.04)
+    });
+
+    const grayButton = makeElement({
+      kind: "control",
+      width: 100,
+      height: 32,
+      borderWidth: 1,
+      borderColor: "rgb(113, 113, 122)", // #71717a (chroma <= 0.04, 4.1:1)
+    });
+
+    const page = makePage([body, greenCard, grayButton]);
+    const measured = measure([page]);
+    const traits = traitsFrom(measured);
+
+    const borderTrait = traits.find((t) => t.startsWith("Borders:"));
+    expect(borderTrait).toBeDefined();
+    expect(borderTrait).toContain("dividers #27a644");
+    expect(borderTrait).toContain("control borders #71717a (4.1:1)");
+    expect(borderTrait).not.toContain("control borders #27a644");
+  });
+
+  it("traitsFrom omits control borders when only saturated green 3:1 border exists", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "rgb(8, 9, 10)", // #08090a
+    });
+
+    const greenCard = makeElement({
+      kind: "container",
+      width: 400,
+      height: 200,
+      borderWidth: 1,
+      borderColor: "rgb(39, 166, 68)", // #27a644
+    });
+
+    const page = makePage([body, greenCard]);
+    const measured = measure([page]);
+    const traits = traitsFrom(measured);
+
+    const borderTrait = traits.find((t) => t.startsWith("Borders:"));
+    expect(borderTrait).toBeDefined();
+    expect(borderTrait).toBe("Borders: 1px dividers #27a644.");
   });
 });
