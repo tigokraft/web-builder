@@ -68,4 +68,21 @@ export type CanvasTheme = "light" | "dark";
 export interface CanvasSelection {
   kind: string;
   id: string;
+  source?: "canvas" | "sidebar" | string;
+}
+
+export interface CanvasTransform {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+export interface CanvasFrame {
+  id: string;
+  kind: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }

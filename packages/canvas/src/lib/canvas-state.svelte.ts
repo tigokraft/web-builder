@@ -4,6 +4,7 @@ import type {
   CanvasView,
   CanvasTheme,
   CanvasSelection,
+  CanvasTransform,
 } from "./types";
 
 export class CanvasStore {
@@ -13,6 +14,7 @@ export class CanvasStore {
   selection = $state<CanvasSelection | null>(null);
   view = $state<CanvasView>("tokens");
   theme = $state<CanvasTheme>("light");
+  canvasTransform = $state<CanvasTransform>({ x: 0, y: 0, scale: 1 });
 
   #unsubscribe: (() => void) | null = null;
 

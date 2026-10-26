@@ -3,6 +3,10 @@
   import Sidebar from "./components/Sidebar.svelte";
   import TokenSheet from "./components/TokenSheet.svelte";
   import IssueList from "./components/IssueList.svelte";
+  import Canvas from "./components/Canvas.svelte";
+  import ComponentPreview from "./components/ComponentPreview.svelte";
+  import ScreenPreview from "./components/ScreenPreview.svelte";
+  import type { CanvasFrame } from "./lib/types";
 
   let showIssues = $state(false);
 
@@ -21,6 +25,63 @@
   function toggleIssues() {
     showIssues = !showIssues;
   }
+
+  const PLATFORM_SIZES: Record<string, { width: number; height: number }> = {
+    ios: { width: 393, height: 852 },
+    android: { width: 412, height: 915 },
+    web: { width: 1440, height: 900 },
+    desktop: { width: 1280, height: 800 },
+  };
+
+  let deviceSize = $derived.by(() => {
+    const platforms = store.state?.project?.platforms ?? [];
+    for (const p of platforms) {
+      const size = PLATFORM_SIZES[p];
+      if (size) return size;
+    }
+    return PLATFORM_SIZES.web!;
+  });
+
+  let kitFrames = $derived<CanvasFrame[]>(
+    (store.state?.components ?? []).map((comp, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      return {
+        id: comp.id,
+        kind: "component",
+        title: comp.name,
+        x: col * (360 + 48),
+        y: row * (320 + 48),
+        width: 360,
+        height: 320,
+      };
+    })
+  );
+
+  let screenFrames = $derived<CanvasFrame[]>(
+    (store.state?.screens ?? []).map((screen, idx) => ({
+      id: screen.id,
+      kind: "screen",
+      title: screen.name,
+      x: idx * (deviceSize.width + 96),
+      y: 0,
+      width: deviceSize.width,
+      height: deviceSize.height,
+    }))
+  );
+
+  let componentMap = $derived(
+    new Map((store.state?.components ?? []).map((c) => [c.id, c]))
+  );
+
+  let screenMap = $derived(
+    new Map((store.state?.screens ?? []).map((s) => [s.id, s]))
+  );
+
+  let isCanvasView = $derived(
+    (store.view === "kit" && (store.state?.components?.length ?? 0) > 0) ||
+      (store.view === "screens" && (store.state?.screens?.length ?? 0) > 0)
+  );
 </script>
 
 <div class="shell">
@@ -66,7 +127,7 @@
   <div class="body">
     <Sidebar />
 
-    <main class="main-area">
+    <main class="main-area" class:canvas-view={isCanvasView}>
       {#if store.loading && !store.state}
         <div class="empty-state">
           <p class="empty-text">Loading...</p>
@@ -78,17 +139,39 @@
       {:else if store.view === "tokens"}
         <TokenSheet />
       {:else if store.view === "kit"}
-        <div class="empty-state">
-          <p class="empty-text">Kit appears here after the agent adds components</p>
-        </div>
+        {#if (store.state?.components?.length ?? 0) === 0}
+          <div class="empty-state">
+            <p class="empty-text">Kit appears here after the agent adds components</p>
+          </div>
+        {:else}
+          <Canvas frames={kitFrames}>
+            {#snippet body(frame)}
+              {@const comp = componentMap.get(frame.id)}
+              {#if comp}
+                <ComponentPreview component={comp} />
+              {/if}
+            {/snippet}
+          </Canvas>
+        {/if}
       {:else if store.view === "inspiration"}
         <div class="empty-state">
           <p class="empty-text">Inspiration appears here after the agent adds moodboard items</p>
         </div>
       {:else if store.view === "screens"}
-        <div class="empty-state">
-          <p class="empty-text">Screens appear here after the agent adds screens</p>
-        </div>
+        {#if (store.state?.screens?.length ?? 0) === 0}
+          <div class="empty-state">
+            <p class="empty-text">Screens appear here after the agent adds screens</p>
+          </div>
+        {:else}
+          <Canvas frames={screenFrames}>
+            {#snippet body(frame)}
+              {@const screen = screenMap.get(frame.id)}
+              {#if screen}
+                <ScreenPreview {screen} />
+              {/if}
+            {/snippet}
+          </Canvas>
+        {/if}
       {/if}
     </main>
 
@@ -234,6 +317,13 @@
     min-width: 0;
     overflow-y: auto;
     background-color: var(--ui-bg);
+  }
+
+  .main-area.canvas-view {
+    overflow: hidden;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
   }
 
   .empty-state {

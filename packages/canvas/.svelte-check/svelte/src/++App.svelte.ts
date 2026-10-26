@@ -4,8 +4,16 @@ import { store } from "./lib/canvas-state.svelte";
 import Sidebar from "./components/Sidebar.svelte";
 import TokenSheet from "./components/TokenSheet.svelte";
 import IssueList from "./components/IssueList.svelte";
+import Canvas from "./components/Canvas.svelte";
+import ComponentPreview from "./components/ComponentPreview.svelte";
+import ScreenPreview from "./components/ScreenPreview.svelte";
+import type { CanvasFrame } from "./lib/types";
 function $$render() {
 
+  
+  
+  
+  
   
   
   
@@ -28,6 +36,63 @@ function $$render() {
   function toggleIssues() {
     showIssues = !showIssues;
   }
+
+  const PLATFORM_SIZES: Record<string, { width: number; height: number }> = {
+    ios: { width: 393, height: 852 },
+    android: { width: 412, height: 915 },
+    web: { width: 1440, height: 900 },
+    desktop: { width: 1280, height: 800 },
+  };
+
+  let deviceSize = $derived.by(() => {
+    const platforms = store.state?.project?.platforms ?? [];
+    for (const p of platforms) {
+      const size = PLATFORM_SIZES[p];
+      if (size) return size;
+    }
+    return PLATFORM_SIZES.web!;
+  });
+
+  let kitFrames = $derived<CanvasFrame[]>(
+    (store.state?.components ?? []).map((comp, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      return {
+        id: comp.id,
+        kind: "component",
+        title: comp.name,
+        x: col * (360 + 48),
+        y: row * (320 + 48),
+        width: 360,
+        height: 320,
+      };
+    })
+  );
+
+  let screenFrames = $derived<CanvasFrame[]>(
+    (store.state?.screens ?? []).map((screen, idx) => ({
+      id: screen.id,
+      kind: "screen",
+      title: screen.name,
+      x: idx * (deviceSize.width + 96),
+      y: 0,
+      width: deviceSize.width,
+      height: deviceSize.height,
+    }))
+  );
+
+  let componentMap = $derived(
+    new Map((store.state?.components ?? []).map((c) => [c.id, c]))
+  );
+
+  let screenMap = $derived(
+    new Map((store.state?.screens ?? []).map((s) => [s.id, s]))
+  );
+
+  let isCanvasView = $derived(
+    (store.view === "kit" && (store.state?.components?.length ?? 0) > 0) ||
+      (store.view === "screens" && (store.state?.screens?.length ?? 0) > 0)
+  );
 ;
 async () => {
 
@@ -65,7 +130,7 @@ async () => {
    { svelteHTML.createElement("div", { "class":`body`,});
      { const $$_rabediS2C = __sveltets_2_ensureComponent(Sidebar); new $$_rabediS2C({ target: __sveltets_2_any(), props: {}});}
 
-     { svelteHTML.createElement("main", { "class":`main-area`,});
+     { svelteHTML.createElement("main", {  "class":`main-area`,});isCanvasView;
       if(store.loading && !store.state){
          { svelteHTML.createElement("div", { "class":`empty-state`,});
            { svelteHTML.createElement("p", { "class":`empty-text`,});  }
@@ -77,17 +142,39 @@ async () => {
       } else if (store.view === "tokens"){
          { const $$_teehSnekoT3C = __sveltets_2_ensureComponent(TokenSheet); new $$_teehSnekoT3C({ target: __sveltets_2_any(), props: {}});}
       } else if (store.view === "kit"){
-         { svelteHTML.createElement("div", { "class":`empty-state`,});
-           { svelteHTML.createElement("p", { "class":`empty-text`,});        }
-         }
+        if((store.state?.components?.length ?? 0) === 0){
+           { svelteHTML.createElement("div", { "class":`empty-state`,});
+             { svelteHTML.createElement("p", { "class":`empty-text`,});        }
+           }
+        }else{
+           { const $$_savnaC3C = __sveltets_2_ensureComponent(Canvas); const $$_savnaC3 = new $$_savnaC3C({ target: __sveltets_2_any(), props: { "frames":kitFrames,body:(frame) => { async ()/*Ωignore_positionΩ*/ => {
+              const comp = componentMap.get(frame.id);
+              if(comp){
+                 { const $$_weiverPtnenopmoC0C = __sveltets_2_ensureComponent(ComponentPreview); new $$_weiverPtnenopmoC0C({ target: __sveltets_2_any(), props: {  "component":comp,}});}
+              }
+            };return __sveltets_2_any(0)},}});/*Ωignore_startΩ*/const {body} = $$_savnaC3.$$prop_def;/*Ωignore_endΩ*/
+            
+           Canvas}
+        }
       } else if (store.view === "inspiration"){
          { svelteHTML.createElement("div", { "class":`empty-state`,});
            { svelteHTML.createElement("p", { "class":`empty-text`,});         }
          }
       } else if (store.view === "screens"){
-         { svelteHTML.createElement("div", { "class":`empty-state`,});
-           { svelteHTML.createElement("p", { "class":`empty-text`,});        }
-         }
+        if((store.state?.screens?.length ?? 0) === 0){
+           { svelteHTML.createElement("div", { "class":`empty-state`,});
+             { svelteHTML.createElement("p", { "class":`empty-text`,});        }
+           }
+        }else{
+           { const $$_savnaC3C = __sveltets_2_ensureComponent(Canvas); const $$_savnaC3 = new $$_savnaC3C({ target: __sveltets_2_any(), props: { "frames":screenFrames,body:(frame) => { async ()/*Ωignore_positionΩ*/ => {
+              const screen = screenMap.get(frame.id);
+              if(screen){
+                 { const $$_weiverPneercS0C = __sveltets_2_ensureComponent(ScreenPreview); new $$_weiverPneercS0C({ target: __sveltets_2_any(), props: { screen,}});}
+              }
+            };return __sveltets_2_any(0)},}});/*Ωignore_startΩ*/const {body} = $$_savnaC3.$$prop_def;/*Ωignore_endΩ*/
+            
+           Canvas}
+        }
       }
      }
 

@@ -20,7 +20,11 @@
   ],
   "exclude": [
     "../src/App.svelte",
+    "../src/components/Canvas.svelte",
+    "../src/components/ComponentPreview.svelte",
+    "../src/components/Frame.svelte",
     "../src/components/IssueList.svelte",
+    "../src/components/ScreenPreview.svelte",
     "../src/components/Sidebar.svelte",
     "../src/components/TokenSheet.svelte"
   ]
