@@ -11,6 +11,24 @@ import type {
 } from "@design-agent/rules";
 import { DesignStore, type Screen } from "./storage.js";
 
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 3000,
+  intervalMs = 25
+): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  if (await predicate()) {
+    return;
+  }
+  throw new Error(`Timed out waiting for predicate after ${timeoutMs}ms`);
+}
+
 describe("DesignStore", () => {
   let tempDir: string;
   let store: DesignStore;
@@ -299,15 +317,41 @@ describe("DesignStore", () => {
       events.push(kind);
     });
 
+    // macOS FSEvents registers asynchronously, so early writes right after watch() may be dropped.
+    let received = false;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await store.writeProject({
+        name: `Watch Project Attempt ${attempt}`,
+        platforms: ["web"],
+        stage: "brief",
+        inspiration: [],
+      });
+
+      try {
+        await waitFor(() => events.includes("project"), 500);
+        received = true;
+        break;
+      } catch {
+        // Retry until watcher registration completes and event is captured
+      }
+    }
+
+    if (!received) {
+      throw new Error("Did not receive 'project' watch event after 10 attempts");
+    }
+    expect(events).toContain("project");
+
+    stop();
+
+    const countBefore = events.length;
     await store.writeProject({
-      name: "Watch Project",
+      name: "Watch Project After Stop",
       platforms: ["web"],
       stage: "brief",
       inspiration: [],
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(events).toContain("project");
-    stop();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(events.length).toBe(countBefore);
   });
 });
