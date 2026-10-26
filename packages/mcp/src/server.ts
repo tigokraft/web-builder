@@ -6,6 +6,7 @@ import { z } from "zod";
 import type {
   Inspiration,
   ProjectFile,
+  Stage,
   TokensFile,
 } from "@design-agent/rules";
 import {
@@ -106,6 +107,29 @@ function isCopyLintError(
   );
 }
 
+const STAGE_ORDER: Record<Stage, number> = {
+  brief: 0,
+  inspiration: 1,
+  tokens: 2,
+  kit: 3,
+  screens: 4,
+  build: 5,
+};
+
+async function advanceStage(
+  store: DesignStore,
+  targetStage: Stage
+): Promise<void> {
+  const project = await store.readProject();
+  if (!project) return;
+  const currentOrder = STAGE_ORDER[project.stage] ?? 0;
+  const targetOrder = STAGE_ORDER[targetStage] ?? 0;
+  if (targetOrder > currentOrder) {
+    project.stage = targetStage;
+    await store.writeProject(project);
+  }
+}
+
 export function createServer({
   store,
   reviews,
@@ -134,7 +158,7 @@ export function createServer({
     async (args) => {
       try {
         const existing = await store.readProject();
-        const stage = args.stage ?? existing?.stage ?? "brief";
+        const stage = existing ? existing.stage : (args.stage ?? "brief");
         const inspiration = existing?.inspiration ?? [];
         const project: ProjectFile = {
           name: args.name,
@@ -199,6 +223,10 @@ export function createServer({
           ...(args.notes !== undefined ? { notes: args.notes } : {}),
         };
         await store.addInspiration(item);
+        const proj = await store.readProject();
+        if (proj && proj.stage === "brief") {
+          await advanceStage(store, "inspiration");
+        }
         return formatResult(
           `Inspiration added: "${item.id}" (${item.kind}).`,
           item
@@ -239,6 +267,10 @@ export function createServer({
           }
         }
         await store.writeTokens(finalTokens);
+        const proj = await store.readProject();
+        if (proj && (proj.stage === "brief" || proj.stage === "inspiration")) {
+          await advanceStage(store, "tokens");
+        }
         const project = await store.readProject();
         const platforms = project?.platforms ?? ["web"];
         const validation = validateTokens(finalTokens, platforms);
@@ -272,6 +304,16 @@ export function createServer({
     async (args) => {
       try {
         await store.upsertComponent(args.component);
+        const proj = await store.readProject();
+        if (proj && proj.stage === "tokens") {
+          const commentsFile = await store.readComments();
+          const tokensApproved = commentsFile.reviews.some(
+            (r) => r.gate === "tokens" && r.decision === "approved"
+          );
+          if (tokensApproved) {
+            await advanceStage(store, "kit");
+          }
+        }
         const componentsFile = await store.readComponents();
         const tokens = (await store.readTokens()) ?? {};
         const compValidation = validateComponents(componentsFile, tokens);
@@ -356,6 +398,16 @@ export function createServer({
           );
         }
         await store.upsertScreen(args.screen);
+        const proj = await store.readProject();
+        if (proj && proj.stage === "kit") {
+          const commentsFile = await store.readComments();
+          const kitApproved = commentsFile.reviews.some(
+            (r) => r.gate === "kit" && r.decision === "approved"
+          );
+          if (kitApproved) {
+            await advanceStage(store, "screens");
+          }
+        }
         const visibleText = extractVisibleText(args.screen.html);
         const copyResult = visibleText
           ? lintCopy(visibleText, { context: "ui", label: args.screen.id })

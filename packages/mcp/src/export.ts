@@ -129,20 +129,23 @@ function exportSwift(
         const r = toSwiftDouble(parsed.r);
         const g = toSwiftDouble(parsed.g);
         const b = toSwiftDouble(parsed.b);
-        colorLines.push(
-          `        static let ${ident} = Color(red: ${r}, green: ${g}, blue: ${b})`
-        );
-      }
 
-      const darkVal = resolveDarkMode(t.token, tokenMap);
-      if (darkVal !== undefined && darkVal !== null && typeof darkVal !== "object") {
-        const parsedDark = parseColor(String(darkVal));
+        const darkVal = resolveDarkMode(t.token, tokenMap);
+        const parsedDark =
+          darkVal !== undefined && darkVal !== null && typeof darkVal !== "object"
+            ? parseColor(String(darkVal))
+            : null;
+
         if (parsedDark) {
-          const r = toSwiftDouble(parsedDark.r);
-          const g = toSwiftDouble(parsedDark.g);
-          const b = toSwiftDouble(parsedDark.b);
+          const rDark = toSwiftDouble(parsedDark.r);
+          const gDark = toSwiftDouble(parsedDark.g);
+          const bDark = toSwiftDouble(parsedDark.b);
           colorLines.push(
-            `        static let ${ident}Dark = Color(red: ${r}, green: ${g}, blue: ${b})`
+            `#if canImport(UIKit)\n        static let ${ident} = SwiftUI.Color(UIColor { traits in traits.userInterfaceStyle == .dark ? UIColor(red: ${rDark}, green: ${gDark}, blue: ${bDark}, alpha: 1.0) : UIColor(red: ${r}, green: ${g}, blue: ${b}, alpha: 1.0) })\n#else\n        static let ${ident} = SwiftUI.Color(red: ${r}, green: ${g}, blue: ${b})\n#endif`
+          );
+        } else {
+          colorLines.push(
+            `        static let ${ident} = SwiftUI.Color(red: ${r}, green: ${g}, blue: ${b})`
           );
         }
       }
@@ -182,15 +185,18 @@ function exportSwift(
 
   const code = [
     "import SwiftUI",
+    "#if canImport(UIKit)",
+    "import UIKit",
+    "#endif",
     "",
     "enum DesignTokens {",
-    formatBlock("Color", colorLines),
+    formatBlock("Colors", colorLines),
     "",
-    formatBlock("Space", spaceLines),
+    formatBlock("Spacing", spaceLines),
     "",
-    formatBlock("Radius", radiusLines),
+    formatBlock("Radii", radiusLines),
     "",
-    formatBlock("FontSize", fontSizeLines),
+    formatBlock("FontSizes", fontSizeLines),
     "}",
     "",
   ].join("\n");

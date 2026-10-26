@@ -74,19 +74,20 @@ describe("exportTokens", () => {
     const result = exportTokens(sampleTokens, "swift");
     expect(result.filename).toBe("DesignTokens.swift");
     expect(result.content).toContain("import SwiftUI");
+    expect(result.content).toContain("#if canImport(UIKit)");
     expect(result.content).toContain("enum DesignTokens {");
-    expect(result.content).toContain("enum Color {");
+    expect(result.content).toContain("enum Colors {");
     expect(result.content).toContain(
-      "static let textPrimary = Color(red: 0.0667, green: 0.0667, blue: 0.0667)"
+      "static let textPrimary = SwiftUI.Color(UIColor { traits in traits.userInterfaceStyle == .dark ? UIColor(red: 0.9608, green: 0.9608, blue: 0.9608, alpha: 1.0) : UIColor(red: 0.0667, green: 0.0667, blue: 0.0667, alpha: 1.0) })"
     );
     expect(result.content).toContain(
-      "static let textPrimaryDark = Color(red: 0.9608, green: 0.9608, blue: 0.9608)"
+      "static let textPrimary = SwiftUI.Color(red: 0.0667, green: 0.0667, blue: 0.0667)"
     );
-    expect(result.content).toContain("enum Space {");
+    expect(result.content).toContain("enum Spacing {");
     expect(result.content).toContain("static let _4: CGFloat = 16");
-    expect(result.content).toContain("enum Radius {");
+    expect(result.content).toContain("enum Radii {");
     expect(result.content).toContain("static let md: CGFloat = 8");
-    expect(result.content).toContain("enum FontSize {");
+    expect(result.content).toContain("enum FontSizes {");
     expect(result.content).toContain("static let body: CGFloat = 16");
   });
 

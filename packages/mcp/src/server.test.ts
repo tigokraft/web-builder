@@ -240,4 +240,66 @@ describe("design-agent MCP server", () => {
     const content = await fsPromises.readFile(exportedFile, "utf-8");
     expect(content).toContain("--color-text-primary: #000000;");
   });
+
+  it("inspiration_add moves stage brief to inspiration", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Stage Test Project",
+        platforms: ["web"],
+      },
+    });
+
+    const projectBefore = await store.readProject();
+    expect(projectBefore?.stage).toBe("brief");
+
+    await client.callTool({
+      name: "inspiration_add",
+      arguments: {
+        kind: "url",
+        source: "https://example.com/ref",
+        traits: ["4px radii"],
+      },
+    });
+
+    const projectAfter = await store.readProject();
+    expect(projectAfter?.stage).toBe("inspiration");
+  });
+
+  it("tokens_set moves brief or inspiration to tokens without moving backwards", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Stage Tokens Project",
+        platforms: ["web"],
+      },
+    });
+
+    const project1 = await store.readProject();
+    expect(project1?.stage).toBe("brief");
+
+    await client.callTool({
+      name: "tokens_set",
+      arguments: {
+        tokens: {
+          space: { "4": { $value: 16 } },
+        },
+      },
+    });
+
+    const project2 = await store.readProject();
+    expect(project2?.stage).toBe("tokens");
+
+    await client.callTool({
+      name: "inspiration_add",
+      arguments: {
+        kind: "url",
+        source: "https://example.com/ref",
+        traits: ["8px radii"],
+      },
+    });
+
+    const project3 = await store.readProject();
+    expect(project3?.stage).toBe("tokens");
+  });
 });
