@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { store } from "../lib/canvas-state.svelte";
   import type { Comment } from "../lib/types";
 
@@ -76,7 +76,7 @@
     void _view;
     void _vis;
 
-    updatePositions();
+    untrack(updatePositions);
     const frame = requestAnimationFrame(updatePositions);
     return () => cancelAnimationFrame(frame);
   });

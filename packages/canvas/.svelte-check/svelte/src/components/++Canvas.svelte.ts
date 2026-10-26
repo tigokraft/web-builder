@@ -1,6 +1,6 @@
 ///<reference types="svelte" />
 ;
-import { onMount } from "svelte";
+import { onMount, untrack } from "svelte";
 import type { Snippet } from "svelte";
 import { store } from "../lib/canvas-state.svelte";
 import type { CanvasFrame } from "../lib/types";
@@ -103,7 +103,8 @@ import Frame from "./Frame.svelte";
       (f) => f.id === sel.id && f.kind === sel.kind
     );
     if (targetFrame) {
-      panToFrame(targetFrame);
+      // panToFrame reads and writes canvasTransform; untrack to avoid a loop.
+      untrack(() => panToFrame(targetFrame));
     }
   });
 
@@ -265,6 +266,8 @@ import Frame from "./Frame.svelte";
   });
 ;
 async () => {
+
+
 
   { const $$_div0 = svelteHTML.createElement("div", {                    "class":`canvas-container`,"onpointerdown":handlePointerDown,"onpointermove":handlePointerMove,"onpointerup":handlePointerUp,"onpointercancel":handlePointerUp,"tabindex":0,"role":`application`,"aria-label":`Design canvas`,});containerEl = $$_div0;isDragging;isSpacePressed;store.commentMode;
    { svelteHTML.createElement("div", {     "class":`canvas-layer`,"style":`transform: translate(${store.canvasTransform.x}px, ${store.canvasTransform.y}px) scale(${store.canvasTransform.scale}); transform-origin: 0 0;`,});

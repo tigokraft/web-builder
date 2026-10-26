@@ -68,18 +68,38 @@ function $$render() {
     );
   });
 
+  // For color.on.X, find the background token color.X (or its base/default/first token).
+  function onBackgroundToken(name: string): FlattenedToken | undefined {
+    const exact = flattenedTokens.find((t) => t.path === `color.${name}`);
+    if (exact) return exact;
+    const group = flattenedTokens.filter((t) =>
+      t.path.startsWith(`color.${name}.`)
+    );
+    return (
+      group.find((t) => t.path === `color.${name}.base`) ??
+      group.find((t) => t.path === `color.${name}.default`) ??
+      group[0]
+    );
+  }
+
   function getContrast(token: FlattenedToken, groupName: string): string | null {
     const isTextOrOn =
       groupName === "text" ||
       groupName === "on" ||
       token.path.startsWith("color.text.") ||
       token.path.startsWith("color.on.");
-    if (!isTextOrOn || !firstSurfaceColor) {
+    if (!isTextOrOn) {
       return null;
     }
     const colorVal = getTokenValue(token);
     if (!colorVal) return null;
-    const ratio = contrastRatio(colorVal, firstSurfaceColor);
+    let bg = firstSurfaceColor;
+    if (token.path.startsWith("color.on.")) {
+      const base = onBackgroundToken(token.path.slice("color.on.".length));
+      if (base) bg = getTokenValue(base);
+    }
+    if (!bg) return null;
+    const ratio = contrastRatio(colorVal, bg);
     if (ratio === null) return null;
     return `${ratio.toFixed(2)}:1`;
   }

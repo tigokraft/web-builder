@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { Snippet } from "svelte";
   import { store } from "../lib/canvas-state.svelte";
   import type { CanvasFrame } from "../lib/types";
@@ -94,7 +94,8 @@
       (f) => f.id === sel.id && f.kind === sel.kind
     );
     if (targetFrame) {
-      panToFrame(targetFrame);
+      // panToFrame reads and writes canvasTransform; untrack to avoid a loop.
+      untrack(() => panToFrame(targetFrame));
     }
   });
 
@@ -256,6 +257,8 @@
   });
 </script>
 
+<!-- The viewport must be keyboard focusable for space-to-pan/zoom shortcuts; role="application" with a label is the ARIA pattern for custom-keyboard widgets, but svelte's a11y lint classifies it as non-interactive. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   bind:this={containerEl}
   class="canvas-container"

@@ -1,6 +1,6 @@
 ///<reference types="svelte" />
 ;
-import { onMount } from "svelte";
+import { onMount, untrack } from "svelte";
 import { store } from "../lib/canvas-state.svelte";
 import type { Comment } from "../lib/types";
 function $$render() {
@@ -82,7 +82,7 @@ function $$render() {
     void _view;
     void _vis;
 
-    updatePositions();
+    untrack(updatePositions);
     const frame = requestAnimationFrame(updatePositions);
     return () => cancelAnimationFrame(frame);
   });
