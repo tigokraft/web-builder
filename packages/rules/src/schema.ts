@@ -26,6 +26,27 @@ export const InspirationKindSchema = z.enum([
   "dribbble",
 ]);
 export type InspirationKind = z.infer<typeof InspirationKindSchema>;
+export const InspirationKind = InspirationKindSchema;
+
+export const InspirationViewportSchema = z.enum(["desktop", "mobile"]);
+export type InspirationViewport = z.infer<typeof InspirationViewportSchema>;
+export const InspirationViewport = InspirationViewportSchema;
+
+export const InspirationScreenshotSchema = z.object({
+  path: z.string(),
+  viewport: InspirationViewportSchema,
+  url: z.string(),
+});
+export type InspirationScreenshot = z.infer<typeof InspirationScreenshotSchema>;
+export const InspirationScreenshot = InspirationScreenshotSchema;
+
+export const InspirationStatusSchema = z.enum([
+  "pending",
+  "captured",
+  "failed",
+]);
+export type InspirationStatus = z.infer<typeof InspirationStatusSchema>;
+export const InspirationStatus = InspirationStatusSchema;
 
 export const InspirationSchema = z.object({
   id: z.string(),
@@ -33,6 +54,11 @@ export const InspirationSchema = z.object({
   source: z.string(),
   notes: z.string().optional(),
   traits: z.array(z.string()),
+  screenshots: z.array(InspirationScreenshotSchema).optional(),
+  capture: z.string().optional(),
+  capturedAt: z.string().optional(),
+  status: InspirationStatusSchema.optional(),
+  error: z.string().optional(),
 });
 export type Inspiration = z.infer<typeof InspirationSchema>;
 export const Inspiration = InspirationSchema;
@@ -205,8 +231,10 @@ export const CommentTargetKindSchema = z.enum([
   "component",
   "screen",
   "canvas",
+  "inspiration",
 ]);
 export type CommentTargetKind = z.infer<typeof CommentTargetKindSchema>;
+export const CommentTargetKind = CommentTargetKindSchema;
 
 export const CommentTargetSchema = z.object({
   kind: CommentTargetKindSchema,
