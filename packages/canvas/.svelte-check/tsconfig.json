@@ -1,0 +1,27 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDirs": [
+      "..",
+      "svelte"
+    ],
+    "allowArbitraryExtensions": true,
+    "noEmit": true,
+    "incremental": false,
+    "tsBuildInfoFile": "tsbuildinfo.json"
+  },
+  "files": [
+    "../../../node_modules/.pnpm/svelte-check@4.7.7_picomatch@4.0.7_svelte@5.57.2_typescript@6.0.3/node_modules/svelte-check/dist/src/svelte-shims-v4.d.ts",
+    "../../../node_modules/.pnpm/svelte@5.57.2/node_modules/svelte/svelte-html.d.ts"
+  ],
+  "include": [
+    "../src",
+    "svelte/src"
+  ],
+  "exclude": [
+    "../src/App.svelte",
+    "../src/components/IssueList.svelte",
+    "../src/components/Sidebar.svelte",
+    "../src/components/TokenSheet.svelte"
+  ]
+}

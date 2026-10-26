@@ -1,0 +1,115 @@
+:root {
+  /* Colors - Light mode */
+  --ui-bg: #f5f5f5;
+  --ui-surface: #ffffff;
+  --ui-surface-hover: #f0f0f0;
+  --ui-surface-active: #e8e8e8;
+  --ui-surface-selected: #e8f0fe;
+  --ui-border: #e0e0e0;
+  --ui-border-strong: #cccccc;
+  --ui-text: #1a1a1a;
+  --ui-text-muted: #666666;
+  --ui-text-subtle: #888888;
+  --ui-accent: #0066cc;
+  --ui-accent-hover: #0052a3;
+  --ui-accent-subtle: #e8f0fe;
+  --ui-accent-text: #ffffff;
+  --ui-danger: #d32f2f;
+  --ui-danger-subtle: #fde8e8;
+  --ui-danger-text: #c5221f;
+  --ui-warning: #b45309;
+  --ui-warning-subtle: #fef3c7;
+  --ui-warning-text: #92400e;
+
+  /* Typography */
+  --ui-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --ui-font-size-xs: 11px;
+  --ui-font-size-sm: 12px;
+  --ui-font-size-base: 13px;
+  --ui-font-size-lg: 14px;
+  --ui-font-size-xl: 16px;
+  --ui-line-height: 1.4;
+
+  /* Radius scale (4, 6, 8, 12) */
+  --ui-radius-sm: 4px;
+  --ui-radius-md: 6px;
+  --ui-radius-lg: 8px;
+  --ui-radius-xl: 12px;
+
+  /* 4px Spacing grid */
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-5: 20px;
+  --ui-space-6: 24px;
+  --ui-space-8: 32px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ui-bg: #121212;
+    --ui-surface: #1e1e1e;
+    --ui-surface-hover: #282828;
+    --ui-surface-active: #323232;
+    --ui-surface-selected: #1e2d42;
+    --ui-border: #333333;
+    --ui-border-strong: #444444;
+    --ui-text: #f0f0f0;
+    --ui-text-muted: #999999;
+    --ui-text-subtle: #777777;
+    --ui-accent: #3b82f6;
+    --ui-accent-hover: #60a5fa;
+    --ui-accent-subtle: #1e2d42;
+    --ui-accent-text: #ffffff;
+    --ui-danger: #ef4444;
+    --ui-danger-subtle: #3b1d1d;
+    --ui-danger-text: #fca5a5;
+    --ui-warning: #f59e0b;
+    --ui-warning-subtle: #3d2b0f;
+    --ui-warning-text: #fcd34d;
+  }
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: var(--ui-font-family);
+  font-size: var(--ui-font-size-base);
+  line-height: var(--ui-line-height);
+  color: var(--ui-text);
+  background-color: var(--ui-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--ui-font-size-xs);
+}
