@@ -23,8 +23,8 @@ Ask the user what the product is, who uses it, and which platforms to target (`w
 - **Exit Condition**: Project configuration is stored and confirmed by the user.
 
 ### 2. Inspiration
-Ask for references: Pinterest boards (user connects their account; only their own boards are readable), live site URLs (server reads computed CSS for real values), screenshots, and Are.na channels. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Ask the user which traits to keep.
-- **Tools**: Call `inspiration_add` with `kind` (`pinterest`, `url`, `image`, `arena`, or `dribbble`).
+Ask for references: Pinterest boards (user connects their account; only their own boards are readable), live site URLs, screenshots, and Are.na channels. For URL references, the server opens the site in a headless browser (the URL plus up to 3 same-site pages, desktop and mobile), reads computed styles, and returns traits, measured values, and a draft token set; screenshots appear on the canvas Inspiration board. If `inspiration_add` returns pending, call `inspiration_get` with the id until it is captured. If it fails with a missing browser, tell the user the install command from the error. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Present the captured traits to the user and ask which to keep; the draft tokens are a starting point and still go through `validate` and the `tokens` gate.
+- **Tools**: Call `inspiration_add` with `kind` (`pinterest`, `url`, `image`, `arena`, or `dribbble`). Call `inspiration_get` with `id`.
 - **Exit Condition**: User confirms which concrete traits to retain.
 
 ### 3. Tokens
