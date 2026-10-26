@@ -1,0 +1,313 @@
+import * as fsPromises from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type {
+  CommentsFile,
+  Component,
+  Inspiration,
+  ProjectFile,
+  TokensFile,
+} from "@design-agent/rules";
+import { DesignStore, type Screen } from "./storage.js";
+
+describe("DesignStore", () => {
+  let tempDir: string;
+  let store: DesignStore;
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-store-test-")
+    );
+    store = new DesignStore(tempDir);
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("returns default values when files are missing", async () => {
+    expect(await store.readProject()).toBeNull();
+    expect(await store.readTokens()).toBeNull();
+    expect(await store.readComponents()).toEqual({ components: [] });
+    expect(await store.readComments()).toEqual({ comments: [], reviews: [] });
+    expect(await store.readScreens()).toEqual([]);
+  });
+
+  it("storage round-trips every file", async () => {
+    // 1. ProjectFile
+    const project: ProjectFile = {
+      name: "Test Project",
+      platforms: ["web", "ios"],
+      stage: "tokens",
+      inspiration: [
+        {
+          id: "insp-1",
+          kind: "url",
+          source: "https://design.test",
+          traits: ["clean", "minimal"],
+        },
+      ],
+    };
+    await store.writeProject(project);
+    expect(await store.readProject()).toEqual(project);
+
+    // 2. TokensFile
+    const tokens: TokensFile = {
+      color: {
+        text: {
+          primary: {
+            $value: "#111111",
+            $type: "color",
+            $extensions: {
+              "design-agent": {
+                modes: {
+                  dark: "#f5f5f5",
+                },
+              },
+            },
+          },
+        },
+      },
+      space: {
+        "4": {
+          $value: 16,
+        },
+      },
+    };
+    await store.writeTokens(tokens);
+    expect(await store.readTokens()).toEqual(tokens);
+
+    // 3. ComponentsFile via upsertComponent
+    const comp: Component = {
+      id: "btn-primary",
+      name: "Primary Button",
+      description: "Default action button",
+      variants: ["filled"],
+      states: ["default", "hover"],
+      tokens: ["color.text.primary", "space.4"],
+      html: "<button class=\"btn\">Action</button>",
+    };
+    await store.upsertComponent(comp);
+    expect(await store.readComponents()).toEqual({ components: [comp] });
+
+    // 4. Screens
+    const screen1: Screen = {
+      id: "screen-home",
+      name: "Home",
+      description: "Home view",
+      html: "<main>Home</main>",
+      components: ["btn-primary"],
+    };
+    const screen2: Screen = {
+      id: "screen-about",
+      name: "About",
+      html: "<main>About</main>",
+      components: [],
+    };
+    await store.upsertScreen(screen1);
+    await store.upsertScreen(screen2);
+    // Should be sorted by name: "About" before "Home"
+    const screens = await store.readScreens();
+    expect(screens).toEqual([screen2, screen1]);
+
+    // 5. CommentsFile
+    const comments: CommentsFile = {
+      comments: [
+        {
+          id: "comm-1",
+          target: { kind: "token", id: "color.text.primary" },
+          author: "user",
+          body: "Great contrast",
+          createdAt: "2026-10-26T12:00:00Z",
+          resolved: false,
+        },
+      ],
+      reviews: [
+        {
+          id: "rev-1",
+          gate: "tokens",
+          status: "pending",
+          requestedAt: "2026-10-26T12:00:00Z",
+        },
+      ],
+    };
+    await store.writeComments(comments);
+    expect(await store.readComments()).toEqual(comments);
+  });
+
+  it("rejects an invalid project", async () => {
+    // Missing required fields
+    await expect(store.writeProject({} as unknown as ProjectFile)).rejects.toThrow(
+      /Validation failed/
+    );
+
+    // Invalid platform type and empty platforms array
+    await expect(
+      store.writeProject({
+        name: "Broken",
+        platforms: [] as unknown as ["web"],
+        stage: "brief",
+        inspiration: [],
+      })
+    ).rejects.toThrow(/Validation failed: platforms/);
+  });
+
+  it("upsert replaces by id", async () => {
+    // Upsert component replacement
+    const compA: Component = {
+      id: "input-text",
+      name: "Text Input",
+      description: "Single line input",
+      variants: ["default"],
+      states: ["active"],
+      tokens: [],
+      html: "<input />",
+    };
+    await store.upsertComponent(compA);
+
+    const compB: Component = {
+      id: "card",
+      name: "Card",
+      description: "Content card",
+      variants: [],
+      states: [],
+      tokens: [],
+      html: "<div>Card</div>",
+    };
+    await store.upsertComponent(compB);
+
+    const initial = await store.readComponents();
+    expect(initial.components).toHaveLength(2);
+
+    const compAUpdated: Component = {
+      ...compA,
+      name: "Updated Text Input",
+      description: "Revised single line input",
+    };
+    await store.upsertComponent(compAUpdated);
+
+    const afterUpsert = await store.readComponents();
+    expect(afterUpsert.components).toHaveLength(2);
+    const foundComp = afterUpsert.components.find((c) => c.id === "input-text");
+    expect(foundComp?.name).toBe("Updated Text Input");
+
+    // Remove component
+    await store.removeComponent("card");
+    const afterRemove = await store.readComponents();
+    expect(afterRemove.components).toHaveLength(1);
+    expect(afterRemove.components[0]?.id).toBe("input-text");
+
+    // Upsert screen replacement
+    const screenA: Screen = {
+      id: "dashboard",
+      name: "Dashboard",
+      html: "<div>Dash v1</div>",
+      components: [],
+    };
+    await store.upsertScreen(screenA);
+
+    const screenAUpdated: Screen = {
+      id: "dashboard",
+      name: "Dashboard V2",
+      html: "<div>Dash v2</div>",
+      components: ["input-text"],
+    };
+    await store.upsertScreen(screenAUpdated);
+
+    const screens = await store.readScreens();
+    expect(screens).toHaveLength(1);
+    expect(screens[0]?.name).toBe("Dashboard V2");
+    expect(screens[0]?.html).toBe("<div>Dash v2</div>");
+  });
+
+  it("saveInspirationFile strips directory parts", async () => {
+    const rawData = new TextEncoder().encode("image-binary-data");
+    const relativePath = await store.saveInspirationFile(
+      "../../etc/passwd/moodboard.png",
+      rawData
+    );
+
+    expect(relativePath).toBe(path.join("design", "inspiration", "moodboard.png"));
+    const diskPath = path.join(tempDir, relativePath);
+    const written = await fsPromises.readFile(diskPath);
+    expect(written).toEqual(Buffer.from(rawData));
+  });
+
+  it("addInspiration appends to project or throws when project is missing", async () => {
+    const item: Inspiration = {
+      id: "insp-mood",
+      kind: "image",
+      source: "moodboard.png",
+      traits: ["warm", "editorial"],
+    };
+
+    await expect(store.addInspiration(item)).rejects.toThrow(
+      "Project does not exist"
+    );
+
+    await store.writeProject({
+      name: "Demo",
+      platforms: ["web"],
+      stage: "inspiration",
+      inspiration: [],
+    });
+
+    await store.addInspiration(item);
+    const updated = await store.readProject();
+    expect(updated?.inspiration).toHaveLength(1);
+    expect(updated?.inspiration[0]?.id).toBe("insp-mood");
+  });
+
+  it("validate checks tokens and components, flagging empty tokens", async () => {
+    // 1. Missing tokens
+    const emptyResult = await store.validate();
+    expect(emptyResult.tokens.ok).toBe(false);
+    expect(emptyResult.tokens.issues).toHaveLength(1);
+    expect(emptyResult.tokens.issues[0]?.rule).toBe("missing-tokens");
+
+    // 2. Valid tokens and components
+    const validTokens: TokensFile = {
+      color: {
+        text: {
+          primary: {
+            $value: "#000000",
+          },
+        },
+        bg: {
+          primary: {
+            $value: "#ffffff",
+          },
+        },
+      },
+      space: {
+        "4": {
+          $value: 16,
+        },
+      },
+    };
+    await store.writeTokens(validTokens);
+
+    const validResult = await store.validate();
+    expect(validResult.tokens.ok).toBe(true);
+    expect(validResult.components.ok).toBe(true);
+  });
+
+  it("watch notifies changes and returns a stop function", async () => {
+    const events: string[] = [];
+    const stop = store.watch((kind) => {
+      events.push(kind);
+    });
+
+    await store.writeProject({
+      name: "Watch Project",
+      platforms: ["web"],
+      stage: "brief",
+      inspiration: [],
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(events).toContain("project");
+    stop();
+  });
+});

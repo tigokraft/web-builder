@@ -1,0 +1,360 @@
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
+import * as path from "node:path";
+import { z } from "zod";
+import type {
+  CommentsFile,
+  Component,
+  ComponentsFile,
+  Inspiration,
+  Platform,
+  ProjectFile,
+  TokensFile,
+  ValidationResult,
+} from "@design-agent/rules";
+import {
+  CommentsFileSchema,
+  ComponentSchema,
+  ComponentsFileSchema,
+  flattenTokens,
+  InspirationSchema,
+  ProjectFileSchema,
+  TokensFileSchema,
+  validateComponents,
+  validateTokens,
+} from "@design-agent/rules";
+
+export const ScreenSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  html: z.string(),
+  components: z.array(z.string()),
+  previewUrl: z.string().optional(),
+});
+export type Screen = z.infer<typeof ScreenSchema>;
+
+export type DesignKind =
+  | "project"
+  | "tokens"
+  | "components"
+  | "screens"
+  | "comments"
+  | "inspiration";
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}
+
+function validateWithSchema<T>(schema: z.ZodType<T>, data: unknown): T {
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => {
+        const p = issue.path.join(".") || "(root)";
+        return `${p}: ${issue.message}`;
+      })
+      .join(", ");
+    throw new Error(`Validation failed: ${details}`);
+  }
+  return result.data;
+}
+
+async function writeAtomicJson(filePath: string, data: unknown): Promise<void> {
+  const dir = path.dirname(filePath);
+  await fsPromises.mkdir(dir, { recursive: true });
+  const content = JSON.stringify(data, null, 2) + "\n";
+  const tempPath = path.join(dir, `.tmp.${crypto.randomUUID()}`);
+  await fsPromises.writeFile(tempPath, content, "utf-8");
+  await fsPromises.rename(tempPath, filePath);
+}
+
+export function deriveKind(
+  filename: string | Buffer | null | undefined
+): DesignKind | null {
+  if (!filename) return null;
+  const str =
+    typeof filename === "string"
+      ? filename
+      : Buffer.isBuffer(filename)
+        ? filename.toString("utf-8")
+        : null;
+  if (!str) return null;
+  const normalized = str.replace(/\\/g, "/");
+  const parts = normalized.split("/").filter(Boolean);
+  const first = parts[0] ?? "";
+
+  if (first === "project.json") return "project";
+  if (first === "tokens.json") return "tokens";
+  if (first === "components.json") return "components";
+  if (first === "comments.json") return "comments";
+  if (first === "screens") return "screens";
+  if (first === "inspiration") return "inspiration";
+
+  if (normalized.endsWith("project.json")) return "project";
+  if (normalized.endsWith("tokens.json")) return "tokens";
+  if (normalized.endsWith("components.json")) return "components";
+  if (normalized.endsWith("comments.json")) return "comments";
+  if (normalized.includes("screens/")) return "screens";
+  if (normalized.includes("inspiration/")) return "inspiration";
+
+  if (
+    first.endsWith(".json") &&
+    !["project.json", "tokens.json", "components.json", "comments.json"].includes(first)
+  ) {
+    return "screens";
+  }
+
+  if (/\.(png|jpe?g|webp|svg|gif|avif)$/i.test(first)) {
+    return "inspiration";
+  }
+
+  return null;
+}
+
+export class DesignStore {
+  readonly root: string;
+  readonly designDir: string;
+
+  constructor(root: string) {
+    this.root = root;
+    this.designDir = path.join(root, "design");
+  }
+
+  async readProject(): Promise<ProjectFile | null> {
+    const filePath = path.join(this.designDir, "project.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(ProjectFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeProject(project: ProjectFile): Promise<void> {
+    const validated = validateWithSchema(ProjectFileSchema, project);
+    const filePath = path.join(this.designDir, "project.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async readTokens(): Promise<TokensFile | null> {
+    const filePath = path.join(this.designDir, "tokens.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(TokensFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeTokens(tokens: TokensFile): Promise<void> {
+    const validated = validateWithSchema(TokensFileSchema, tokens);
+    const filePath = path.join(this.designDir, "tokens.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async readComponents(): Promise<ComponentsFile> {
+    const filePath = path.join(this.designDir, "components.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(ComponentsFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return { components: [] };
+      }
+      throw err;
+    }
+  }
+
+  async writeComponents(file: ComponentsFile): Promise<void> {
+    const validated = validateWithSchema(ComponentsFileSchema, file);
+    const filePath = path.join(this.designDir, "components.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async upsertComponent(component: Component): Promise<ComponentsFile> {
+    const validated = validateWithSchema(ComponentSchema, component);
+    const file = await this.readComponents();
+    const index = file.components.findIndex((c) => c.id === validated.id);
+    const nextComponents = [...file.components];
+    if (index >= 0) {
+      nextComponents[index] = validated;
+    } else {
+      nextComponents.push(validated);
+    }
+    const nextFile: ComponentsFile = {
+      ...file,
+      components: nextComponents,
+    };
+    await this.writeComponents(nextFile);
+    return nextFile;
+  }
+
+  async removeComponent(id: string): Promise<ComponentsFile> {
+    const file = await this.readComponents();
+    const nextFile: ComponentsFile = {
+      ...file,
+      components: file.components.filter((c) => c.id !== id),
+    };
+    await this.writeComponents(nextFile);
+    return nextFile;
+  }
+
+  async readScreens(): Promise<Screen[]> {
+    const screensDir = path.join(this.designDir, "screens");
+    try {
+      const entries = await fsPromises.readdir(screensDir, { withFileTypes: true });
+      const screens: Screen[] = [];
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith(".json")) {
+          const filePath = path.join(screensDir, entry.name);
+          const content = await fsPromises.readFile(filePath, "utf-8");
+          const json: unknown = JSON.parse(content);
+          screens.push(validateWithSchema(ScreenSchema, json));
+        }
+      }
+      screens.sort((a, b) => a.name.localeCompare(b.name));
+      return screens;
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return [];
+      }
+      throw err;
+    }
+  }
+
+  async upsertScreen(screen: Screen): Promise<Screen> {
+    const validated = validateWithSchema(ScreenSchema, screen);
+    const screensDir = path.join(this.designDir, "screens");
+    const filePath = path.join(screensDir, `${validated.id}.json`);
+    await writeAtomicJson(filePath, validated);
+    return validated;
+  }
+
+  async readComments(): Promise<CommentsFile> {
+    const filePath = path.join(this.designDir, "comments.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(CommentsFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return { comments: [], reviews: [] };
+      }
+      throw err;
+    }
+  }
+
+  async writeComments(file: CommentsFile): Promise<void> {
+    const validated = validateWithSchema(CommentsFileSchema, file);
+    const filePath = path.join(this.designDir, "comments.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async addInspiration(item: Inspiration): Promise<ProjectFile> {
+    const validatedItem = validateWithSchema(InspirationSchema, item);
+    const project = await this.readProject();
+    if (!project) {
+      throw new Error("Project does not exist");
+    }
+    project.inspiration.push(validatedItem);
+    await this.writeProject(project);
+    return project;
+  }
+
+  async saveInspirationFile(fileName: string, data: Uint8Array): Promise<string> {
+    const base = path.basename(fileName);
+    const sanitized = base.replace(/[^a-zA-Z0-9._-]/g, "");
+    if (!sanitized || sanitized === "." || sanitized === "..") {
+      throw new Error("Invalid inspiration file name");
+    }
+    const inspDir = path.join(this.designDir, "inspiration");
+    await fsPromises.mkdir(inspDir, { recursive: true });
+    const targetPath = path.join(inspDir, sanitized);
+    const tempPath = path.join(inspDir, `.tmp.${crypto.randomUUID()}`);
+    await fsPromises.writeFile(tempPath, data);
+    await fsPromises.rename(tempPath, targetPath);
+    return path.relative(this.root, targetPath);
+  }
+
+  async validate(): Promise<{
+    tokens: ValidationResult;
+    components: ValidationResult;
+  }> {
+    const project = await this.readProject();
+    const platforms: Platform[] = project?.platforms ?? ["web"];
+    const tokens = await this.readTokens();
+    const components = await this.readComponents();
+
+    let tokensResult: ValidationResult;
+    if (
+      !tokens ||
+      Object.keys(tokens).length === 0 ||
+      flattenTokens(tokens).length === 0
+    ) {
+      tokensResult = {
+        ok: false,
+        issues: [
+          {
+            rule: "missing-tokens",
+            severity: "error",
+            path: "tokens",
+            message: "Design tokens are missing or empty",
+          },
+        ],
+      };
+    } else {
+      tokensResult = validateTokens(tokens, platforms);
+    }
+
+    const componentsResult = validateComponents(components, tokens ?? {});
+
+    return {
+      tokens: tokensResult,
+      components: componentsResult,
+    };
+  }
+
+  watch(onChange: (kind: DesignKind) => void): () => void {
+    fs.mkdirSync(this.designDir, { recursive: true });
+    const timers = new Map<DesignKind, NodeJS.Timeout>();
+
+    const watcher = fs.watch(
+      this.designDir,
+      { recursive: true },
+      (eventType: string, filename: string | Buffer | null) => {
+        const kind = deriveKind(filename);
+        if (!kind) return;
+        const existing = timers.get(kind);
+        if (existing) {
+          clearTimeout(existing);
+        }
+        timers.set(
+          kind,
+          setTimeout(() => {
+            timers.delete(kind);
+            onChange(kind);
+          }, 100)
+        );
+      }
+    );
+
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+      watcher.close();
+    };
+  }
+}
