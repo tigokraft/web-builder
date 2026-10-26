@@ -259,11 +259,19 @@ export function validateTokens(
       if (uiVal && surfaceVal) {
         const ratio = contrastRatio(uiVal, surfaceVal);
         if (ratio !== null && ratio < 3.0) {
+          const isBorder =
+            ui.path.startsWith("color.border.") || ui.path === "color.border";
+          const fixHint = isBorder
+            ? " If this border is decorative, move it to color.divider.*."
+            : "";
           issues.push({
             rule: "contrast-ui",
             severity: "error",
             path: ui.path,
-            message: `Contrast ratio between ${ui.path} (${uiVal}) and ${surface.path} (${surfaceVal}) is ${ratio.toFixed(2)}, below required 3.00.`,
+            message: `Contrast ratio between ${ui.path} (${uiVal}) and ${surface.path} (${surfaceVal}) is ${ratio.toFixed(2)}, below required 3.00.${fixHint}`,
+            fix: isBorder
+              ? "If this border is decorative, move it to color.divider.*"
+              : undefined,
           });
         }
       }
@@ -272,11 +280,19 @@ export function validateTokens(
       if (uiDark !== undefined && surfaceDark !== undefined) {
         const darkRatio = contrastRatio(String(uiDark), String(surfaceDark));
         if (darkRatio !== null && darkRatio < 3.0) {
+          const isBorder =
+            ui.path.startsWith("color.border.") || ui.path === "color.border";
+          const fixHint = isBorder
+            ? " If this border is decorative, move it to color.divider.*."
+            : "";
           issues.push({
             rule: "contrast-ui",
             severity: "error",
             path: ui.path,
-            message: `Dark mode contrast ratio between ${ui.path} (${uiDark}) and ${surface.path} (${surfaceDark}) is ${darkRatio.toFixed(2)}, below required 3.00.`,
+            message: `Dark mode contrast ratio between ${ui.path} (${uiDark}) and ${surface.path} (${surfaceDark}) is ${darkRatio.toFixed(2)}, below required 3.00.${fixHint}`,
+            fix: isBorder
+              ? "If this border is decorative, move it to color.divider.*"
+              : undefined,
           });
         }
       }
@@ -323,7 +339,7 @@ export function validateTokens(
     }
   }
 
-  // 7. (dark-mode) a color token under text, surface, bg, border, focus or on without a dark mode value: warning.
+  // 7. (dark-mode) a color token under text, surface, bg, border, divider, focus or on without a dark mode value: warning.
   const isTargetColorToken = (p: string) =>
     p.startsWith("color.text.") ||
     p === "color.text" ||
@@ -333,6 +349,8 @@ export function validateTokens(
     p === "color.bg" ||
     p.startsWith("color.border.") ||
     p === "color.border" ||
+    p.startsWith("color.divider.") ||
+    p === "color.divider" ||
     p.startsWith("color.focus.") ||
     p === "color.focus" ||
     p.startsWith("color.on.") ||

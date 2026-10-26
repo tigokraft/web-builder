@@ -243,7 +243,7 @@ describe("tokens validator", () => {
         color: {
           border: {
             subtle: {
-              $value: "#e5e5e5",
+              $value: "#e5edf5",
               $extensions: { "design-agent": { modes: { dark: "#ffffff" } } },
             },
           },
@@ -259,7 +259,31 @@ describe("tokens validator", () => {
       const uiIssues = result.issues.filter((i) => i.rule === "contrast-ui");
       expect(uiIssues.length).toBeGreaterThan(0);
       expect(uiIssues[0].severity).toBe("error");
+      expect(uiIssues[0].fix).toBeDefined();
+      expect(uiIssues[0].fix).toContain("color.divider");
       expect(result.ok).toBe(false);
+    });
+
+    it("exempts low-contrast color.divider.subtle from contrast-ui checks", () => {
+      const tokens: TokensFile = {
+        color: {
+          divider: {
+            subtle: {
+              $value: "#e5edf5",
+              $extensions: { "design-agent": { modes: { dark: "#1a202c" } } },
+            },
+          },
+          surface: {
+            base: {
+              $value: "#ffffff",
+              $extensions: { "design-agent": { modes: { dark: "#000000" } } },
+            },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      const uiIssues = result.issues.filter((i) => i.rule === "contrast-ui");
+      expect(uiIssues).toHaveLength(0);
     });
   });
 
@@ -337,6 +361,21 @@ describe("tokens validator", () => {
       expect(darkIssues.length).toBeGreaterThan(0);
       expect(darkIssues[0].severity).toBe("warning");
       expect(darkIssues[0].path).toBe("color.text.secondary");
+    });
+
+    it("warns when a divider token lacks dark mode value", () => {
+      const tokens: TokensFile = {
+        color: {
+          divider: {
+            subtle: { $value: "#e5edf5" },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      const darkIssues = result.issues.filter((i) => i.rule === "dark-mode");
+      expect(darkIssues.length).toBeGreaterThan(0);
+      expect(darkIssues[0].severity).toBe("warning");
+      expect(darkIssues[0].path).toBe("color.divider.subtle");
     });
   });
 
