@@ -1,0 +1,102 @@
+---
+name: design-agent
+description: Use when building an app, website, platform, or UI; designing a UI kit or design system; or whenever about to write UI code. Drives an agent-first design workflow with design tokens, component kits, screen composition, canvas reviews, and platform exports.
+---
+
+# Design Agent
+
+Drive an agent-first design workflow where the agent drives design creation, the user reviews work on a local Svelte canvas and pins comments, and code is written only after validation and review gates pass.
+
+## Hard Rules
+
+- Never write app UI before the UI kit passes `validate` and the user approves it at the kit gate.
+- Every color, radius, spacing, font size, and shadow in code comes from a token.
+- Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
+- Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
+- Never mark a gate approved yourself.
+
+## Workflow Stages
+
+### 1. Brief
+Ask the user what the product is, who uses it, and which platforms to target (`web`, `iOS`, `Android`, `desktop`; multiple selections allowed). Ask directly; do not assume.
+- **Tools**: Call `project_set` with `name` and `platforms`.
+- **Exit Condition**: Project configuration is stored and confirmed by the user.
+
+### 2. Inspiration
+Ask for references: Pinterest boards (user connects their account; only their own boards are readable), live site URLs (server reads computed CSS for real values), screenshots, and Are.na channels. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Ask the user which traits to keep.
+- **Tools**: Call `inspiration_add` with `kind` (`pinterest`, `url`, `image`, `arena`, or `dribbble`).
+- **Exit Condition**: User confirms which concrete traits to retain.
+
+### 3. Tokens
+Build primitives first, then semantic tokens in light and dark modes:
+- `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
+- `space.*`, `radius.*`, `font.*`, `size.control.*`, `shadow.*`, `motion.*`
+- **Tools**: Call `tokens_set`. Fix every `validate` error. Call `canvas_open`, then call `await_review` for gate `tokens`.
+- **Exit Condition**: `validate` passes with zero errors and user approves the `tokens` gate.
+
+### 4. Kit
+Build components in this exact order:
+1. button
+2. icon button
+3. text input
+4. select
+5. checkbox
+6. switch
+7. tabs
+8. card
+9. list row
+10. navigation (per platform: tab bar on iOS, navigation bar on Android, sidebar or top nav on web)
+11. sheet or dialog
+12. toast
+13. empty state
+14. skeleton
+- **Tools**: Call `component_upsert` for each component. Call `validate`. Call `await_review` for gate `kit`.
+- **Exit Condition**: `validate` passes and user approves the `kit` gate.
+
+### 5. Screens
+Compose screens exclusively from approved kit components.
+- **Tools**: Call `screen_upsert` for each screen. Call `await_review` for gate `screens`.
+- **Exit Condition**: User approves the `screens` gate.
+
+### 6. Build
+Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation. Recommend the lint plugin for CI.
+- **Tools**: Call `export` with target format (`css`, `tailwind`, `swift`, `compose`). Call `validate`.
+- **Exit Condition**: UI implementation matches screens, preview routes load in canvas iframes, and `validate` passes.
+
+## Reviews
+
+- `await_review` blocks until the user presses "Send to agent" on the canvas.
+- When `await_review` returns pending, call `await_review` again.
+- Read every comment, change what it asks, and call `reply_comment` once per thread with one or two sentences describing what changed.
+- Call `get_feedback` between gates to inspect unblocked user notes or comments.
+
+## Platform Overlays
+
+Always load [references/core-rules.md](references/core-rules.md).
+Load only the overlay files for the platforms selected in `project_set`:
+- Web: [references/web.md](references/web.md)
+- iOS: [references/apple-hig.md](references/apple-hig.md)
+- Android: [references/material3.md](references/material3.md)
+Do not load references for unselected platforms.
+
+## Writing
+
+Read [references/writing.md](references/writing.md). Follow these rules across UI copy, documentation, canvas replies, and your own messages:
+- Say it once.
+- No recap of what the user just saw.
+- Specific verbs on buttons.
+- Errors say what happened and what to do.
+- No hype words.
+
+## Without the MCP Server
+
+If the design-agent MCP server is unavailable, manage files and gates manually:
+- Store design data directly under repository `design/`:
+  - `design/project.json`
+  - `design/tokens.json` (in W3C DTCG format)
+  - `design/components.json`
+  - `design/screens/`
+  - `design/inspiration/`
+  - `design/comments.json`
+- Verify rules from Hard Rules and [references/core-rules.md](references/core-rules.md) manually instead of running `validate`.
+- Request reviews and approval gates directly from the user in chat.

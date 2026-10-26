@@ -1,0 +1,83 @@
+# Core Design Rules
+
+Cross-platform invariant design rules enforced by design tokens and component validators.
+
+## Spacing
+
+- Base unit is 4px with an 8px rhythm for layout (`spacing-grid`) [Material 3] [IBM Carbon] [Atlassian].
+- Material 3 uses a 4dp baseline grid and 8dp layout grid (`spacing-grid`) [Material 3].
+- IBM Carbon uses a 2x grid with an 8px base (`spacing-grid`) [IBM Carbon].
+- Atlassian uses an 8px base grid with 4px half steps for tight spaces (`spacing-grid`) [Atlassian].
+- Components and layouts must reference spacing tokens only, never hardcoded raw spacing values (`raw-spacing`) [Figma].
+
+## Radius and corners
+
+- Pick one corner radius scale and use only values from that scale (`radius-scale`) [Material 3].
+- Material 3 shape scale: none 0, extra-small 4, small 8, medium 12, large 16, extra-large 28, full (`radius-scale`) [Material 3].
+- Components must reference radius tokens only, never hardcoded raw radius values (`raw-radius`) [Figma].
+- Concentric corners: inner radius equals outer radius minus padding between them ($R_{inner} = R_{outer} - P$) (`concentric`) [Apple HIG].
+- Never put the same radius on a container and the element inside it (`concentric`) [Apple HIG].
+
+## Color
+
+- Define primitives (palette) then semantic tokens with role names like `text.primary` and `surface.raised` [Figma] [Material 3].
+- Components reference semantic tokens only, never primitive palette values or raw values [Figma] [Material 3].
+- Components must not use raw hex, RGB, or HSL color values (`raw-color`) [Figma].
+- Every foreground role has a paired on-role (e.g. `on-primary` on `primary`) (`contrast-on`) [Material 3].
+- Light and dark modes are defined for every semantic token (`dark-mode`) [Material 3].
+- One accent hue; a second accent hue is permitted only with a stated semantic role (`accent-count`) [Material 3].
+- Do not use pure black `#000` for dark backgrounds of large surfaces unless OLED is the intent [Material 3] [Apple HIG].
+- Avoid pure gray text on colored backgrounds; tint neutral text toward the background hue [Material 3].
+
+## Contrast
+
+- Text requires at least 4.5:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
+- Large text (24px regular or 18.66px bold) requires at least 3:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
+- Non-text UI components and graphical objects require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
+- Focus indicators require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
+
+## Typography
+
+- Use one modular scale (e.g. 1.125 to 1.25 for UI, larger for editorial) across typography tokens (`type-scale`) [Typography practice].
+- Limit typography to at most 3 font weights (`font-weights`) [Typography practice].
+- Body text must be at least 16px on web, 17pt on iOS, and 16sp on Android (`body-size`) [Apple HIG] [Material 3] [W3C Web].
+- Body line height must be between 1.4 and 1.6 (`line-height`) [Typography practice].
+- Layouts must survive user overrides of line height 1.5, paragraph spacing 2x, letter spacing 0.12em, word spacing 0.16em [WCAG 2.2 SC 1.4.12].
+- Line length must stay between 45 and 75 characters [Typography practice] [WCAG 2.2 SC 1.4.8, AAA: 80 characters max].
+
+## Targets
+
+- Minimum interactive target size is 24 by 24 CSS px for Level AA (`hit-target`) [WCAG 2.2 SC 2.5.8].
+- Enhanced interactive target size is 44 by 44 CSS px for Level AAA (`hit-target`) [WCAG 2.2 SC 2.5.5].
+- Apple iOS touch targets must measure at least 44 by 44 pt (`hit-target`) [Apple HIG].
+- Material Android touch targets must measure at least 48 by 48 dp (`hit-target`) [Material 3].
+
+## States
+
+- Interactive components must define default, hover, pressed, focus-visible, and disabled states (`states`) [Material 3].
+- Components with async data or collections must define loading, empty, and error states (`states`) [Material 3].
+- Material 3 state layer opacities: hover 8%, focus 10%, pressed 10%, dragged 16% (`states`) [Material 3].
+
+## Elevation
+
+- Limit elevation to few levels (3 to 5) [Material 3].
+- In dark mode, express elevation with lighter surfaces, not only shadows (`dark-mode`) [Material 3].
+
+## Motion
+
+- UI transition durations must be roughly 100 to 300ms [Material 3] [Apple HIG].
+- Respect reduced motion preferences by disabling or simplifying movement [WCAG 2.2 SC 2.3.3].
+
+## Consistency
+
+- The same thing looks and behaves the same everywhere [Design system practice].
+- Icon stroke weight matches adjacent text weight [Apple HIG] [Material 3].
+- Use one icon set across the entire system [Design system practice].
+
+## Token naming
+
+- Separate tokens into primitive palette values and semantic tokens with role names [Figma] [Material 3].
+- Every token path a component lists must exist in tokens.json (`token-ref`) [Design system practice].
+- Token paths use dot notation (e.g. `color.text.primary`, `surface.raised`) [W3C DTCG].
+- Tokens use DTCG format with `$value` and `$type` properties [W3C DTCG].
+- Dark values are declared in `$extensions` under `design-agent.modes.dark` (`dark-mode`) [W3C DTCG].
