@@ -17,6 +17,11 @@ Web platform overlay rules extending core invariants for web implementations.
 
 - Implement dark mode using `@media (prefers-color-scheme: dark)` combined with a manual override via a `data-theme` attribute on the root element (`dark-mode`) [W3C CSS].
 
+## Borders and Dividers
+
+- Input fields use `color.border.*` for their outline (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
+- List and table separators use `color.divider.*` [Design system practice].
+
 ## Focus and Interactive States
 
 - Keyboard focus indicators must use `:focus-visible` with an outline of at least 2px thickness and at least 3:1 contrast against adjacent background colors (`contrast-ui`, `states`) [WCAG 2.2 SC 2.4.11] [WCAG 2.2 SC 2.4.13].

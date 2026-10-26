@@ -29,7 +29,7 @@ Ask for references: Pinterest boards (user connects their account; only their ow
 
 ### 3. Tokens
 Build primitives first, then semantic tokens in light and dark modes:
-- `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
+- `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.divider.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
 - `space.*`, `radius.*`, `font.*`, `size.control.*`, `shadow.*`, `motion.*`
 - **Tools**: Call `tokens_set`. Fix every `validate` error. Call `canvas_open`, then call `await_review` for gate `tokens`.
 - **Exit Condition**: `validate` passes with zero errors and user approves the `tokens` gate.

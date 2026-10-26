@@ -26,6 +26,9 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Every foreground role has a paired on-role (e.g. `on-primary` on `primary`) (`contrast-on`) [Material 3].
 - Light and dark modes are defined for every semantic token (`dark-mode`) [Material 3].
 - One accent hue; a second accent hue is permitted only with a stated semantic role (`accent-count`) [Material 3].
+- `color.border.*` is for borders that identify a control or its state (input outlines, checkbox boxes, selected state); 3:1 against adjacent surfaces (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
+- `color.divider.*` is for decorative separators and card outlines that are not the only way to identify a component; no contrast minimum, still needs a dark value (`dark-mode`) [Design system practice].
+- Rule of thumb: if removing the line would hide what is clickable or its state, it is a border; otherwise it is a divider [Design system practice].
 - Do not use pure black `#000` for dark backgrounds of large surfaces unless OLED is the intent [Material 3] [Apple HIG].
 - Avoid pure gray text on colored backgrounds; tint neutral text toward the background hue [Material 3].
 
@@ -34,6 +37,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Text requires at least 4.5:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
 - Large text (24px regular or 18.66px bold) requires at least 3:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
 - Non-text UI components and graphical objects require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
+- Control borders (`color.border.*`) must achieve 3:1 contrast against adjacent surfaces; decorative separators (`color.divider.*`) have no contrast minimum (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
 - Focus indicators require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
 
 ## Typography
@@ -77,6 +81,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 ## Token naming
 
 - Separate tokens into primitive palette values and semantic tokens with role names [Figma] [Material 3].
+- Semantic color groups: `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.divider.*`, `color.focus.*`, `color.accent.*`, `color.on.*` [Design system practice].
 - Every token path a component lists must exist in tokens.json (`token-ref`) [Design system practice].
 - Token paths use dot notation (e.g. `color.text.primary`, `surface.raised`) [W3C DTCG].
 - Tokens use DTCG format with `$value` and `$type` properties [W3C DTCG].
