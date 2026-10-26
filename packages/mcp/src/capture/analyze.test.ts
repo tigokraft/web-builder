@@ -333,4 +333,38 @@ describe("analyze", () => {
     expect(colorTrait).not.toContain("#ffffff on #ffffff");
     expect(colorTrait).toContain("#18181b on #ffffff");
   });
+
+  it("shares of the text role sum to 1 within 0.001 across colors", () => {
+    const text1 = makeElement({
+      kind: "text",
+      color: "rgb(24, 24, 27)",
+      textLength: 100,
+    });
+    const text2 = makeElement({
+      kind: "text",
+      color: "rgb(94, 106, 210)",
+      textLength: 50,
+    });
+    const text3 = makeElement({
+      kind: "text",
+      color: "rgb(239, 68, 68)",
+      textLength: 25,
+    });
+
+    const page = makePage([text1, text2, text3]);
+    const measured = measure([page]);
+
+    const textShares: number[] = [];
+    for (const color of measured.colors) {
+      const textRole = color.roles.find((r) => r.role === "text");
+      if (textRole) {
+        textShares.push(textRole.share);
+        expect(textRole.weight).toBeGreaterThan(0);
+      }
+    }
+
+    expect(textShares.length).toBeGreaterThan(1);
+    const sum = textShares.reduce((acc, s) => acc + s, 0);
+    expect(sum).toBeCloseTo(1, 3);
+  });
 });

@@ -4,6 +4,7 @@ import type { ElementSample, PageSample, ViewportName } from "./types.js";
 export interface ColorRoleShare {
   role: "text" | "surface" | "accent" | "border";
   share: number;
+  weight: number;
   hex?: string;
 }
 
@@ -584,6 +585,23 @@ export function measure(pages: PageSample[]): MeasuredStyle {
     return topMember;
   }
 
+  // Total role weights across all clusters
+  const totalRoleWeights: Record<
+    "text" | "surface" | "accent" | "border",
+    number
+  > = {
+    text: 0,
+    surface: 0,
+    accent: 0,
+    border: 0,
+  };
+  for (const cluster of clusters) {
+    totalRoleWeights.text += cluster.roleWeights.text;
+    totalRoleWeights.surface += cluster.roleWeights.surface;
+    totalRoleWeights.accent += cluster.roleWeights.accent;
+    totalRoleWeights.border += cluster.roleWeights.border;
+  }
+
   // Calculate roles and shares
   const measuredColors: MeasuredColor[] = clusters
     .map((cluster) => {
@@ -602,9 +620,12 @@ export function measure(pages: PageSample[]): MeasuredStyle {
         if (rw > 0 && cluster.totalWeight > 0) {
           const topMember = getTopMemberForRole(cluster, r);
           roleHex[r] = topMember.hex;
+          const totalRoleWeight = totalRoleWeights[r] ?? 0;
+          const share = totalRoleWeight > 0 ? rw / totalRoleWeight : 0;
           roles.push({
             role: r,
-            share: rw / cluster.totalWeight,
+            share,
+            weight: rw,
             hex: topMember.hex,
           });
         }
@@ -841,7 +862,7 @@ export function traitsFrom(measured: MeasuredStyle): string[] {
   // 3. Color: choose surface first, then text cluster with contrast >= 3 against that surface
   // Report the member hex with the highest weight for that role
   const surfaceWeight = (c: MeasuredColor) =>
-    c.totalWeight * (c.roles.find((r) => r.role === "surface")?.share ?? 0);
+    c.roles.find((r) => r.role === "surface")?.weight ?? 0;
   const surfaceCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "surface"))
     .sort(
@@ -854,7 +875,7 @@ export function traitsFrom(measured: MeasuredStyle): string[] {
     : null;
 
   const textWeight = (c: MeasuredColor) =>
-    c.totalWeight * (c.roles.find((r) => r.role === "text")?.share ?? 0);
+    c.roles.find((r) => r.role === "text")?.weight ?? 0;
   const textCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "text"))
     .filter((c) => {
@@ -870,7 +891,7 @@ export function traitsFrom(measured: MeasuredStyle): string[] {
   const textHex = textCol ? colorHexForRole(textCol, "text") : null;
 
   const accentWeight = (c: MeasuredColor) =>
-    c.totalWeight * (c.roles.find((r) => r.role === "accent")?.share ?? 0);
+    c.roles.find((r) => r.role === "accent")?.weight ?? 0;
   const accentCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "accent"))
     .sort(
