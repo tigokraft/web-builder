@@ -7,6 +7,7 @@ import TokenSheet from "./components/TokenSheet.svelte";
 import Canvas from "./components/Canvas.svelte";
 import ComponentPreview from "./components/ComponentPreview.svelte";
 import ScreenPreview from "./components/ScreenPreview.svelte";
+import InspirationBoard from "./components/InspirationBoard.svelte";
 import CommentPanel from "./components/CommentPanel.svelte";
 import CommentPins from "./components/CommentPins.svelte";
 import ReviewBar from "./components/ReviewBar.svelte";
@@ -18,6 +19,7 @@ import type {
   } from "./lib/types";
 function $$render() {
 
+  
   
   
   
@@ -176,7 +178,9 @@ function $$render() {
 
   let isCanvasView = $derived(
     (store.view === "kit" && (store.state?.components?.length ?? 0) > 0) ||
-      (store.view === "screens" && (store.state?.screens?.length ?? 0) > 0)
+      (store.view === "screens" && (store.state?.screens?.length ?? 0) > 0) ||
+      (store.view === "inspiration" &&
+        (store.state?.project?.inspiration?.length ?? 0) > 0)
   );
 ;
 async () => {
@@ -210,7 +214,7 @@ async () => {
         if(errorCount === 0 && warningCount === 0){
            { svelteHTML.createElement("span", { "class":`val-text`,});  }
         }else{
-           { svelteHTML.createElement("span", { "class":`val-text`,});errorCount;  warningCount;  }
+           { svelteHTML.createElement("span", {  "class":`val-text`,});errorCount; errorCount === 1 ? "error" : "errors"; warningCount; warningCount === 1 ? "warning" : "warnings"; }
         }
        }
      }
@@ -246,9 +250,13 @@ async () => {
            Canvas}
         }
       } else if (store.view === "inspiration"){
-         { svelteHTML.createElement("div", { "class":`empty-state`,});
-           { svelteHTML.createElement("p", { "class":`empty-text`,});         }
-         }
+        if((store.state?.project?.inspiration?.length ?? 0) === 0){
+           { svelteHTML.createElement("div", { "class":`empty-state`,});
+             { svelteHTML.createElement("p", { "class":`empty-text`,});         }
+           }
+        }else{
+           { const $$_draoBnoitaripsnI3C = __sveltets_2_ensureComponent(InspirationBoard); new $$_draoBnoitaripsnI3C({ target: __sveltets_2_any(), props: {}});}
+        }
       } else if (store.view === "screens"){
         if((store.state?.screens?.length ?? 0) === 0){
            { svelteHTML.createElement("div", { "class":`empty-state`,});

@@ -7,11 +7,17 @@
 
   interface CanvasProps {
     frames: CanvasFrame[];
+    header?: Snippet<[CanvasFrame]>;
     body?: Snippet<[CanvasFrame]>;
     children?: Snippet<[CanvasFrame]>;
   }
 
-  let { frames = [], body, children }: CanvasProps = $props();
+  let {
+    frames = [],
+    header: headerSnippet,
+    body: bodySnippet,
+    children,
+  }: CanvasProps = $props();
 
   let containerEl = $state<HTMLDivElement | null>(null);
   let isSpacePressed = $state(false);
@@ -283,8 +289,15 @@
         style="left: {frame.x}px; top: {frame.y}px;"
       >
         <Frame {frame}>
-          {#if body}
-            {@render body(frame)}
+          {#snippet header()}
+            {#if headerSnippet}
+              {@render headerSnippet(frame)}
+            {:else}
+              {frame.title}
+            {/if}
+          {/snippet}
+          {#if bodySnippet}
+            {@render bodySnippet(frame)}
           {:else if children}
             {@render children(frame)}
           {/if}

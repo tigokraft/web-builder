@@ -6,6 +6,7 @@
   import Canvas from "./components/Canvas.svelte";
   import ComponentPreview from "./components/ComponentPreview.svelte";
   import ScreenPreview from "./components/ScreenPreview.svelte";
+  import InspirationBoard from "./components/InspirationBoard.svelte";
   import CommentPanel from "./components/CommentPanel.svelte";
   import CommentPins from "./components/CommentPins.svelte";
   import ReviewBar from "./components/ReviewBar.svelte";
@@ -161,7 +162,9 @@
 
   let isCanvasView = $derived(
     (store.view === "kit" && (store.state?.components?.length ?? 0) > 0) ||
-      (store.view === "screens" && (store.state?.screens?.length ?? 0) > 0)
+      (store.view === "screens" && (store.state?.screens?.length ?? 0) > 0) ||
+      (store.view === "inspiration" &&
+        (store.state?.project?.inspiration?.length ?? 0) > 0)
   );
 </script>
 
@@ -208,7 +211,9 @@
         {#if errorCount === 0 && warningCount === 0}
           <span class="val-text">0 issues</span>
         {:else}
-          <span class="val-text">{errorCount} errors, {warningCount} warnings</span>
+          <span class="val-text"
+            >{errorCount} {errorCount === 1 ? "error" : "errors"}, {warningCount} {warningCount === 1 ? "warning" : "warnings"}</span
+          >
         {/if}
       </button>
     </div>
@@ -248,9 +253,13 @@
           </Canvas>
         {/if}
       {:else if store.view === "inspiration"}
-        <div class="empty-state">
-          <p class="empty-text">Inspiration appears here after the agent adds moodboard items</p>
-        </div>
+        {#if (store.state?.project?.inspiration?.length ?? 0) === 0}
+          <div class="empty-state">
+            <p class="empty-text">Inspiration appears here after the agent adds moodboard items</p>
+          </div>
+        {:else}
+          <InspirationBoard />
+        {/if}
       {:else if store.view === "screens"}
         {#if (store.state?.screens?.length ?? 0) === 0}
           <div class="empty-state">

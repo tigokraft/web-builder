@@ -86,3 +86,86 @@ export interface CanvasFrame {
   width: number;
   height: number;
 }
+
+export interface CapturePage {
+  url?: string;
+  viewport?: string;
+  title?: string;
+}
+
+export interface MeasuredFontFamily {
+  family?: string;
+  share?: number;
+  usedFor?: string;
+}
+
+export interface MeasuredFontSize {
+  px?: number;
+  share?: number;
+}
+
+export interface MeasuredColorRole {
+  role?: string;
+  share?: number;
+}
+
+export interface MeasuredColor {
+  hex?: string;
+  roles?: MeasuredColorRole[];
+  chroma?: number;
+  lightness?: number;
+}
+
+export interface MeasuredRadius {
+  value?: number | "full";
+  share?: number;
+  on?: string;
+}
+
+export interface MeasuredSpacing {
+  onGridShare?: number;
+  commonSteps?: number[];
+}
+
+export interface MeasuredControls {
+  medianHeight?: number;
+}
+
+export interface MeasuredData {
+  fonts?: {
+    families?: MeasuredFontFamily[];
+    sizes?: MeasuredFontSize[];
+    weights?: number[];
+    bodyLineHeight?: number;
+    bodySize?: {
+      desktop?: number;
+      mobile?: number;
+    };
+  };
+  colors?: MeasuredColor[];
+  radii?: MeasuredRadius[];
+  spacing?: MeasuredSpacing;
+  shadows?: {
+    distinctCount?: number;
+  };
+  controls?: MeasuredControls;
+}
+
+export interface SuggestedData {
+  tokens?: import("@design-agent/rules").TokensFile | Record<string, unknown>;
+  validation?: import("@design-agent/rules").ValidationResult;
+}
+
+export interface InspirationCapture {
+  url?: string;
+  pages?: CapturePage[];
+  screenshots?: Array<{
+    path?: string;
+    viewport?: string;
+    url?: string;
+  }>;
+  measured?: MeasuredData;
+  traits?: string[];
+  suggested?: SuggestedData;
+  skipped?: boolean;
+}

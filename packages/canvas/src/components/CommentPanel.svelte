@@ -68,6 +68,9 @@
     } else if (thread.target.kind === "screen") {
       store.setView("screens");
       store.select({ kind: "screen", id: thread.target.id });
+    } else if (thread.target.kind === "inspiration") {
+      store.setView("inspiration");
+      store.select({ kind: "inspiration", id: thread.target.id });
     } else if (thread.target.kind === "token") {
       store.setView("tokens");
       store.select({ kind: "token", id: thread.target.id });

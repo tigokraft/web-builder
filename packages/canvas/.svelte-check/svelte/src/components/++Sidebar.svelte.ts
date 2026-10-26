@@ -45,6 +45,42 @@ function $$render() {
     store.setView("screens");
     store.select({ kind: "screen", id });
   }
+
+  function selectInspiration(id: string) {
+    store.setView("inspiration");
+    store.select({ kind: "inspiration", id });
+  }
+
+  function getHost(item: import("../lib/types").Inspiration): string {
+    if (item.kind !== "url") {
+      return item.source;
+    }
+    try {
+      const src =
+        item.source.startsWith("http://") || item.source.startsWith("https://")
+          ? item.source
+          : `https://${item.source}`;
+      const u = new URL(src);
+      return u.hostname.replace(/^www\./, "");
+    } catch {
+      return item.source;
+    }
+  }
+
+  function formatStatus(status?: string): string {
+    switch (status) {
+      case "pending":
+        return "Capturing";
+      case "captured":
+        return "Captured";
+      case "failed":
+        return "Failed";
+      default:
+        return status
+          ? status.charAt(0).toUpperCase() + status.slice(1)
+          : "Captured";
+    }
+  }
 ;
 async () => {
 
@@ -56,6 +92,21 @@ async () => {
          { svelteHTML.createElement("span", { "class":`section-title`,});  }
          { svelteHTML.createElement("span", { "class":`count-badge`,});inspirationCount; }
        }
+
+      if((store.state?.project?.inspiration?.length ?? 0) > 0){
+         { svelteHTML.createElement("div", { "class":`sub-list`,});
+             for(let item of __sveltets_2_ensureArray(store.state?.project?.inspiration ?? [])){item.id;
+             { svelteHTML.createElement("button", {      "class":`sub-item`,"onclick":() => selectInspiration(item.id),});store.view === "inspiration" &&
+                store.selection?.kind === "inspiration" &&
+                store.selection.id === item.id;
+               { svelteHTML.createElement("span", { "class":`item-name`,});getHost(item); }
+               { svelteHTML.createElement("span", {     "class":`status-tag`,});item.status === "pending";item.status === "failed";
+                formatStatus(item.status);
+               }
+             }
+          }
+         }
+      }
      }
 
     

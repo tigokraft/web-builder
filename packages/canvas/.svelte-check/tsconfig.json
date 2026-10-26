@@ -26,6 +26,8 @@
     "../src/components/ComponentPreview.svelte",
     "../src/components/Composer.svelte",
     "../src/components/Frame.svelte",
+    "../src/components/InspirationBoard.svelte",
+    "../src/components/InspirationCard.svelte",
     "../src/components/IssueList.svelte",
     "../src/components/ReviewBar.svelte",
     "../src/components/ScreenPreview.svelte",

@@ -40,6 +40,42 @@
     store.setView("screens");
     store.select({ kind: "screen", id });
   }
+
+  function selectInspiration(id: string) {
+    store.setView("inspiration");
+    store.select({ kind: "inspiration", id });
+  }
+
+  function getHost(item: import("../lib/types").Inspiration): string {
+    if (item.kind !== "url") {
+      return item.source;
+    }
+    try {
+      const src =
+        item.source.startsWith("http://") || item.source.startsWith("https://")
+          ? item.source
+          : `https://${item.source}`;
+      const u = new URL(src);
+      return u.hostname.replace(/^www\./, "");
+    } catch {
+      return item.source;
+    }
+  }
+
+  function formatStatus(status?: string): string {
+    switch (status) {
+      case "pending":
+        return "Capturing";
+      case "captured":
+        return "Captured";
+      case "failed":
+        return "Failed";
+      default:
+        return status
+          ? status.charAt(0).toUpperCase() + status.slice(1)
+          : "Captured";
+    }
+  }
 </script>
 
 <aside class="sidebar">
@@ -54,6 +90,29 @@
         <span class="section-title">Inspiration</span>
         <span class="count-badge">{inspirationCount}</span>
       </button>
+
+      {#if (store.state?.project?.inspiration?.length ?? 0) > 0}
+        <div class="sub-list">
+          {#each store.state?.project?.inspiration ?? [] as item (item.id)}
+            <button
+              class="sub-item"
+              class:selected={store.view === "inspiration" &&
+                store.selection?.kind === "inspiration" &&
+                store.selection.id === item.id}
+              onclick={() => selectInspiration(item.id)}
+            >
+              <span class="item-name">{getHost(item)}</span>
+              <span
+                class="status-tag"
+                class:is-pending={item.status === "pending"}
+                class:is-failed={item.status === "failed"}
+              >
+                {formatStatus(item.status)}
+              </span>
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
 
     <!-- Tokens -->
@@ -225,5 +284,21 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .status-tag {
+    font-size: var(--ui-font-size-xs);
+    color: var(--ui-text-muted);
+    margin-left: auto;
+    padding-left: var(--ui-space-1);
+    flex-shrink: 0;
+  }
+
+  .status-tag.is-pending {
+    color: var(--ui-warning-text);
+  }
+
+  .status-tag.is-failed {
+    color: var(--ui-danger-text);
   }
 </style>

@@ -9,6 +9,7 @@ import Frame from "./Frame.svelte";
 
   interface CanvasProps {
     frames: CanvasFrame[];
+    header?: Snippet<[CanvasFrame]>;
     body?: Snippet<[CanvasFrame]>;
     children?: Snippet<[CanvasFrame]>;
   };function $$render() {
@@ -20,7 +21,12 @@ import Frame from "./Frame.svelte";
   
 
 
-  let { frames = [], body, children }: CanvasProps = $props();
+  let {
+    frames = [],
+    header: headerSnippet,
+    body: bodySnippet,
+    children,
+  }: CanvasProps = $props();
 
   let containerEl = $state<HTMLDivElement | null>(null);
   let isSpacePressed = $state(false);
@@ -273,9 +279,16 @@ async () => {
    { svelteHTML.createElement("div", {     "class":`canvas-layer`,"style":`transform: translate(${store.canvasTransform.x}px, ${store.canvasTransform.y}px) scale(${store.canvasTransform.scale}); transform-origin: 0 0;`,});
        for(let frame of __sveltets_2_ensureArray(frames)){frame.id;
        { svelteHTML.createElement("div", {     "class":`canvas-frame-slot`,"style":`left: ${frame.x}px; top: ${frame.y}px;`,});
-         { const $$_emarF3C = __sveltets_2_ensureComponent(Frame); new $$_emarF3C({ target: __sveltets_2_any(), props: {children:() => { return __sveltets_2_any(0); },frame,}});
-          if(body){
-            ;__sveltets_2_ensureSnippet(body(frame));
+         { const $$_emarF3C = __sveltets_2_ensureComponent(Frame); const $$_emarF3 = new $$_emarF3C({ target: __sveltets_2_any(), props: {children:() => { return __sveltets_2_any(0); },frame,header:() => { async ()/*Ωignore_positionΩ*/ => {
+            if(headerSnippet){
+              ;__sveltets_2_ensureSnippet(headerSnippet(frame));
+            }else{
+              frame.title;
+            }
+          };return __sveltets_2_any(0)},}});/*Ωignore_startΩ*/const {header} = $$_emarF3.$$prop_def;/*Ωignore_endΩ*/
+          
+          if(bodySnippet){
+            ;__sveltets_2_ensureSnippet(bodySnippet(frame));
           } else if (children){
             ;__sveltets_2_ensureSnippet(children(frame));
           }

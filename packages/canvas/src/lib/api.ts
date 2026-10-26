@@ -5,6 +5,7 @@ import type {
   Review,
   ReviewDecision,
   ChangeEventData,
+  InspirationCapture,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -18,6 +19,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function getState(): Promise<CanvasState> {
   return request<CanvasState>("/api/state");
+}
+
+export async function getInspirationCapture(
+  id: string
+): Promise<InspirationCapture> {
+  return request<InspirationCapture>(
+    `/api/inspiration/${encodeURIComponent(id)}`
+  );
 }
 
 export async function createComment(data: {

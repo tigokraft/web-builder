@@ -12,6 +12,7 @@ import type { CanvasFrame } from "../lib/types";
     title?: string;
     width?: number;
     height?: number;
+    header?: Snippet;
     children?: Snippet;
   };function $$render() {
 
@@ -27,6 +28,7 @@ import type { CanvasFrame } from "../lib/types";
     title = frame?.title ?? "",
     width = frame?.width,
     height = frame?.height,
+    header,
     children,
   }: FrameProps = $props();
 
@@ -45,7 +47,13 @@ import type { CanvasFrame } from "../lib/types";
 async () => {
 
  { svelteHTML.createElement("div", {  "class":`frame`,});__sveltets_2_ensureType(String, Number, width ? `${width}px` : undefined);
-   { svelteHTML.createElement("div", { "class":`frame-title`,});title; }
+   { svelteHTML.createElement("div", { "class":`frame-title`,});
+    if(header){
+      ;__sveltets_2_ensureSnippet(header());
+    }else{
+      title;
+    }
+   }
    { svelteHTML.createElement("div", {                 "class":`frame-body`,...__sveltets_2_empty({"data-target-kind":kind}),...__sveltets_2_empty({"data-target-id":id}),"onclick":handleClick,"role":`button`,"tabindex":0,"onkeydown":(e) => {
       if (e.key === "Enter" || e.key === " ") {
         if (store.commentMode) return;

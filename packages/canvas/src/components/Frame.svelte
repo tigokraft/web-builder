@@ -10,6 +10,7 @@
     title?: string;
     width?: number;
     height?: number;
+    header?: Snippet;
     children?: Snippet;
   }
 
@@ -20,6 +21,7 @@
     title = frame?.title ?? "",
     width = frame?.width,
     height = frame?.height,
+    header,
     children,
   }: FrameProps = $props();
 
@@ -37,7 +39,13 @@
 </script>
 
 <div class="frame" style:width={width ? `${width}px` : undefined}>
-  <div class="frame-title">{title}</div>
+  <div class="frame-title">
+    {#if header}
+      {@render header()}
+    {:else}
+      {title}
+    {/if}
+  </div>
   <div
     class="frame-body"
     class:selected={isSelected}
