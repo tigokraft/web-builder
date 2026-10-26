@@ -302,4 +302,73 @@ describe("design-agent MCP server", () => {
     const project3 = await store.readProject();
     expect(project3?.stage).toBe("tokens");
   });
+
+  it("screen with seamless copy blocks await_review gate screens", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Screen Review Project",
+        platforms: ["web"],
+      },
+    });
+
+    const validTokens = {
+      color: {
+        text: {
+          primary: {
+            $value: "#000000",
+            $type: "color",
+          },
+        },
+        bg: {
+          primary: {
+            $value: "#ffffff",
+            $type: "color",
+          },
+        },
+      },
+    };
+
+    await client.callTool({
+      name: "tokens_set",
+      arguments: {
+        tokens: validTokens,
+      },
+    });
+
+    const screenRes = await client.callTool({
+      name: "screen_upsert",
+      arguments: {
+        screen: {
+          id: "checkout",
+          name: "Checkout Screen",
+          html: "<main><h1>Checkout</h1><p>Enjoy a seamless payment flow.</p></main>",
+          components: [],
+        },
+      },
+    });
+
+    expect(screenRes.isError).toBeFalsy();
+
+    const reviewRes = await client.callTool({
+      name: "await_review",
+      arguments: {
+        gate: "screens",
+      },
+    });
+
+    expect(reviewRes.isError).toBe(true);
+    const contentItem = reviewRes.content[0];
+    expect(contentItem).toBeDefined();
+    const text = (contentItem as { text: string }).text;
+    expect(text).toContain("Cannot open review gate \"screens\"");
+    const jsonStr = text.slice(text.indexOf("\n\n") + 2);
+    const parsed = JSON.parse(jsonStr);
+    expect(
+      parsed.issues.some(
+        (i: { rule: string; severity: string }) =>
+          i.rule === "banned-phrase" && i.severity === "error"
+      )
+    ).toBe(true);
+  });
 });

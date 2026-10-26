@@ -560,6 +560,40 @@ export function createServer({
           }
         }
 
+        if (args.gate === "screens") {
+          const componentsFile = await store.readComponents();
+          const screens = await store.readScreens();
+
+          const compCopyErrors = componentsFile.components.flatMap((c) => {
+            const text = extractVisibleText(c.html);
+            if (!text) return [];
+            const res = lintCopy(text, { context: "ui", label: c.id });
+            return res.issues.filter((i) => i.severity === "error");
+          });
+
+          const screenCopyErrors = screens.flatMap((s) => {
+            const text = extractVisibleText(s.html);
+            if (!text) return [];
+            const res = lintCopy(text, { context: "ui", label: s.id });
+            return res.issues.filter((i) => i.severity === "error");
+          });
+
+          const combinedErrors = [
+            ...tokenErrors,
+            ...compErrors,
+            ...compCopyErrors,
+            ...screenCopyErrors,
+          ];
+
+          if (combinedErrors.length > 0) {
+            return formatError(
+              `Cannot open review gate "screens": validation has ${combinedErrors.length} error(s) across tokens, components, and copy. Fix them first.`,
+              combinedErrors,
+              "Fix validation errors before requesting review; the gate cannot open with errors."
+            );
+          }
+        }
+
         const timeoutMs = (args.timeoutSeconds ?? 50) * 1000;
         const result = await reviews.awaitReview(args.gate, timeoutMs);
 
