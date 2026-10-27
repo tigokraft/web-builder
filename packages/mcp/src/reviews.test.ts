@@ -20,7 +20,7 @@ describe("ReviewService", () => {
   });
 
   afterEach(async () => {
-    await fsPromises.rm(tempDir, { recursive: true, force: true });
+    await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("awaitReview returns pending after a short timeout", async () => {

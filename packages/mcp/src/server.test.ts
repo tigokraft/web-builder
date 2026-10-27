@@ -74,7 +74,7 @@ describe("design-agent MCP server", () => {
 
   afterEach(async () => {
     await client.close();
-    await fsPromises.rm(tempDir, { recursive: true, force: true });
+    await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("listTools contains all tool names", async () => {

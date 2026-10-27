@@ -38,7 +38,7 @@ describe("startHttpServer", () => {
 
   afterEach(async () => {
     await server.close();
-    await fsPromises.rm(tempDir, { recursive: true, force: true });
+    await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("starts on port 0 and returns state shape on GET /api/state", async () => {

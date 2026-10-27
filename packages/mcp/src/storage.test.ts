@@ -41,7 +41,7 @@ describe("DesignStore", () => {
   });
 
   afterEach(async () => {
-    await fsPromises.rm(tempDir, { recursive: true, force: true });
+    await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("returns default values when files are missing", async () => {
