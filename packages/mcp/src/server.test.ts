@@ -407,6 +407,81 @@ describe("design-agent MCP server", () => {
     ).toBe(true);
   });
 
+  it("component with seamless copy blocks await_review gate kit", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Kit Review Project",
+        platforms: ["web"],
+      },
+    });
+
+    const validTokens = {
+      color: {
+        text: {
+          primary: {
+            $value: "#000000",
+            $type: "color",
+          },
+        },
+        bg: {
+          primary: {
+            $value: "#ffffff",
+            $type: "color",
+          },
+        },
+      },
+    };
+
+    await client.callTool({
+      name: "tokens_set",
+      arguments: {
+        tokens: validTokens,
+      },
+    });
+
+    const compRes = await client.callTool({
+      name: "component_upsert",
+      arguments: {
+        component: {
+          id: "badge",
+          name: "Badge",
+          description: "Status badge component",
+          variants: ["default"],
+          states: [],
+          tokens: [],
+          html: "<span>Enjoy a seamless payment flow.</span>",
+        },
+      },
+    });
+
+    expect(compRes.isError).toBeFalsy();
+
+    const reviewRes = await client.callTool({
+      name: "await_review",
+      arguments: {
+        gate: "kit",
+      },
+    });
+
+    expect(reviewRes.isError).toBe(true);
+    const contentItem = reviewRes.content[0];
+    expect(contentItem).toBeDefined();
+    const text = (contentItem as { text: string }).text;
+    expect(text).toContain("Cannot open review gate \"kit\"");
+    const jsonStr = text.slice(text.indexOf("\n\n") + 2);
+    const parsed = JSON.parse(jsonStr);
+    expect(
+      parsed.issues.some(
+        (i: { rule: string; severity: string }) =>
+          i.rule === "banned-phrase" && i.severity === "error"
+      )
+    ).toBe(true);
+
+    const comments = await store.readComments();
+    expect(comments.reviews.some((r) => r.gate === "kit")).toBe(false);
+  });
+
   it("inspiration_add url returns traits and marks the item captured", async () => {
     await client.callTool({
       name: "project_set",

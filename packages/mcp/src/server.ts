@@ -4,6 +4,8 @@ import * as path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type {
+  ComponentsFile,
+  CopyIssue,
   Inspiration,
   ProjectFile,
   Stage,
@@ -70,6 +72,15 @@ export function extractVisibleText(html: string): string {
     .replace(/&#39;/g, "'")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function componentCopyErrors(componentsFile: ComponentsFile): CopyIssue[] {
+  return componentsFile.components.flatMap((c) => {
+    const text = extractVisibleText(c.html);
+    if (!text) return [];
+    const res = lintCopy(text, { context: "ui", label: c.id });
+    return res.issues.filter((i) => i.severity === "error");
+  });
 }
 
 function formatResult(summary: string, data: unknown) {
@@ -740,10 +751,16 @@ export function createServer({
         }
 
         if (args.gate === "kit") {
-          const combinedErrors = [...tokenErrors, ...compErrors];
+          const componentsFile = await store.readComponents();
+          const compCopyErrors = componentCopyErrors(componentsFile);
+          const combinedErrors = [
+            ...tokenErrors,
+            ...compErrors,
+            ...compCopyErrors,
+          ];
           if (combinedErrors.length > 0) {
             return formatError(
-              `Cannot open review gate "kit": validation has ${combinedErrors.length} error(s) across tokens and components. Fix them first.`,
+              `Cannot open review gate "kit": validation has ${combinedErrors.length} error(s) across tokens, components, and copy. Fix them first.`,
               combinedErrors,
               "Fix validation errors before requesting review; the gate cannot open with errors."
             );
@@ -754,12 +771,7 @@ export function createServer({
           const componentsFile = await store.readComponents();
           const screens = await store.readScreens();
 
-          const compCopyErrors = componentsFile.components.flatMap((c) => {
-            const text = extractVisibleText(c.html);
-            if (!text) return [];
-            const res = lintCopy(text, { context: "ui", label: c.id });
-            return res.issues.filter((i) => i.severity === "error");
-          });
+          const compCopyErrors = componentCopyErrors(componentsFile);
 
           const screenCopyErrors = screens.flatMap((s) => {
             const text = extractVisibleText(s.html);
