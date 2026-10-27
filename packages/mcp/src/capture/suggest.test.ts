@@ -236,6 +236,85 @@ describe("suggestTokens", () => {
     expect(colorTokens.border).toBeUndefined();
   });
 
+  it("prefers highest-contrast text candidate among heavily used text colors", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "#08090a",
+    });
+
+    const grayText = makeElement({
+      kind: "text",
+      color: "#8a8f98",
+      textLength: 100,
+      fontSize: 14,
+    });
+
+    const bodyText = makeElement({
+      kind: "text",
+      color: "#d0d6e0",
+      textLength: 70,
+      fontSize: 14,
+    });
+
+    const page = makePage([body, grayText, bodyText]);
+    const measured = measure([page]);
+    const { tokens } = suggestTokens(measured, ["web"]);
+
+    const colorTokens = tokens["color"] as {
+      surface: { base: { $value: string } };
+      text: {
+        primary: { $value: string };
+        secondary?: { $value: string };
+      };
+    };
+
+    expect(colorTokens.surface.base.$value).toBe("#08090a");
+    expect(colorTokens.text.primary.$value).toBe("#d0d6e0");
+    expect(colorTokens.text.secondary?.$value).toBe("#8a8f98");
+  });
+
+  it("keeps heavier text candidate as primary when higher-contrast candidate is below half weight", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "#08090a",
+    });
+
+    const grayText = makeElement({
+      kind: "text",
+      color: "#8a8f98",
+      textLength: 100,
+      fontSize: 14,
+    });
+
+    const bodyText = makeElement({
+      kind: "text",
+      color: "#d0d6e0",
+      textLength: 30,
+      fontSize: 14,
+    });
+
+    const page = makePage([body, grayText, bodyText]);
+    const measured = measure([page]);
+    const { tokens } = suggestTokens(measured, ["web"]);
+
+    const colorTokens = tokens["color"] as {
+      surface: { base: { $value: string } };
+      text: {
+        primary: { $value: string };
+        secondary?: { $value: string };
+      };
+    };
+
+    expect(colorTokens.surface.base.$value).toBe("#08090a");
+    expect(colorTokens.text.primary.$value).toBe("#8a8f98");
+  });
+
   it("splits border tokens: divider.default for decorative borders and border.default for 3:1 control borders", () => {
     // Linear-like fixture: divider #202122 on #08090a, no 3:1 border
     const body = makeElement({

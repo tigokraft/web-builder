@@ -66,9 +66,11 @@ export function suggestTokens(
     }
   }
 
-  // 2. Text colors: cluster with highest text-role weight among clusters with contrast at least 3 against surface
+  // 2. Text colors: highest-contrast cluster among text clusters with weight >= 50% of top weight and contrast >= 3 against surface
   const textWeight = (c: MeasuredColor) =>
     c.roles.find((r) => r.role === "text")?.weight ?? 0;
+  const textContrast = (c: MeasuredColor) =>
+    contrastRatio(colorHexForRole(c, "text"), baseSurfaceHex) ?? 0;
   const validTextCandidates = measured.colors
     .filter((c) => c.roles.some((r) => r.role === "text"))
     .filter((c) => {
@@ -80,8 +82,20 @@ export function suggestTokens(
       (a, b) => textWeight(b) - textWeight(a) || a.hex.localeCompare(b.hex)
     );
 
-  let primaryTextHex = validTextCandidates[0]
-    ? colorHexForRole(validTextCandidates[0], "text")
+  const topTextCandidate = validTextCandidates[0];
+  const topTextWeight = topTextCandidate ? textWeight(topTextCandidate) : 0;
+  const primaryCandidates = validTextCandidates
+    .filter((c) => textWeight(c) >= topTextWeight * 0.5)
+    .sort(
+      (a, b) =>
+        textContrast(b) - textContrast(a) ||
+        textWeight(b) - textWeight(a) ||
+        a.hex.localeCompare(b.hex)
+    );
+
+  const primaryCandidate = primaryCandidates[0];
+  let primaryTextHex = primaryCandidate
+    ? colorHexForRole(primaryCandidate, "text")
     : undefined;
 
   if (!primaryTextHex) {
