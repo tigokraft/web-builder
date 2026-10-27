@@ -70,3 +70,8 @@ export interface ExtractedPage {
   elements: ElementSample[];
   links: PageLink[];
 }
+
+export interface CaptureSkipped {
+  url: string;
+  reason: string;
+}

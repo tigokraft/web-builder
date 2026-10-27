@@ -3,11 +3,12 @@ import type { DesignStore } from "../storage.js";
 import { measure, traitsFrom, type MeasuredStyle } from "./analyze.js";
 import { launchBrowser } from "./browser.js";
 import { extractPage } from "./extract-page.js";
-import { pickLinks } from "./links.js";
+import { normalizePageUrl, pickLinks } from "./links.js";
 import { fetchRobots, isAllowed } from "./robots.js";
 import { suggestTokens } from "./suggest.js";
 import {
   VIEWPORTS,
+  type CaptureSkipped,
   type PageLink,
   type PageSample,
   type Viewport,
@@ -26,9 +27,22 @@ export interface CaptureScreenshot {
   url: string;
 }
 
-export interface CaptureSkipped {
-  url: string;
-  reason: string;
+export type { CaptureSkipped };
+
+export interface DuplicatePageError extends Error {
+  code: "DUPLICATE_PAGE";
+  finalUrl: string;
+}
+
+function isDuplicatePageError(err: unknown): err is DuplicatePageError {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code: unknown }).code === "DUPLICATE_PAGE" &&
+    "finalUrl" in err &&
+    typeof (err as { finalUrl: unknown }).finalUrl === "string"
+  );
 }
 
 export interface CaptureResult {
@@ -96,6 +110,7 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
   const screenshots: CaptureScreenshot[] = [];
   const skipped: CaptureSkipped[] = [];
   const pageSamples: PageSample[] = [];
+  const capturedFinalUrls = new Set<string>();
 
   let screenshotIndex = 0;
   let startLinks: PageLink[] = [];
@@ -103,7 +118,8 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
   try {
     const visitPage = async (
       targetUrl: string,
-      viewport: Viewport
+      viewport: Viewport,
+      checkDuplicates = false
     ): Promise<PageSample> => {
       const isMobile = viewport.name === "mobile";
       const context = await browser.newContext({
@@ -124,11 +140,32 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
           timeout: navigationTimeoutMs,
         });
 
+        const initialFinalUrl = normalizePageUrl(page.url());
+        if (checkDuplicates && capturedFinalUrls.has(initialFinalUrl)) {
+          const err = new Error(
+            `Duplicate page: ${initialFinalUrl}`
+          ) as DuplicatePageError;
+          err.code = "DUPLICATE_PAGE";
+          err.finalUrl = initialFinalUrl;
+          throw err;
+        }
+
         try {
           await page.waitForLoadState("networkidle", { timeout: 5000 });
         } catch {
           // ignore timeout
         }
+
+        const finalUrl = normalizePageUrl(page.url());
+        if (checkDuplicates && capturedFinalUrls.has(finalUrl)) {
+          const err = new Error(
+            `Duplicate page: ${finalUrl}`
+          ) as DuplicatePageError;
+          err.code = "DUPLICATE_PAGE";
+          err.finalUrl = finalUrl;
+          throw err;
+        }
+        capturedFinalUrls.add(finalUrl);
 
         await page.evaluate(async (step: number) => {
           const getScrollHeight = () =>
@@ -205,28 +242,46 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
     }
 
     // 3. Up to followLinks same-origin links at desktop only
-    const candidateLinks = pickLinks(startLinks, options.url, followLinks);
-    for (const linkUrl of candidateLinks) {
-      let linkParsed: URL;
-      try {
-        linkParsed = new URL(linkUrl);
-      } catch {
-        skipped.push({ url: linkUrl, reason: "invalid-url" });
-        continue;
-      }
+    let distinctCaptures = 0;
+    if (followLinks > 0) {
+      const candidateLinks = pickLinks(startLinks, options.url);
+      for (const linkUrl of candidateLinks) {
+        if (distinctCaptures >= followLinks) {
+          break;
+        }
 
-      if (!isAllowed(robots, linkParsed.pathname + linkParsed.search)) {
-        skipped.push({ url: linkUrl, reason: "robots" });
-        continue;
-      }
+        let linkParsed: URL;
+        try {
+          linkParsed = new URL(linkUrl);
+        } catch {
+          skipped.push({ url: linkUrl, reason: "invalid-url" });
+          continue;
+        }
 
-      await sleep(1000);
-      try {
-        const linkSample = await visitPage(linkUrl, VIEWPORTS.desktop);
-        pageSamples.push(linkSample);
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        skipped.push({ url: linkUrl, reason: message });
+        if (!isAllowed(robots, linkParsed.pathname + linkParsed.search)) {
+          skipped.push({ url: linkUrl, reason: "robots" });
+          continue;
+        }
+
+        await sleep(1000);
+        try {
+          const linkSample = await visitPage(linkUrl, VIEWPORTS.desktop, true);
+          pageSamples.push(linkSample);
+          distinctCaptures++;
+          if (distinctCaptures >= followLinks) {
+            break;
+          }
+        } catch (err: unknown) {
+          if (isDuplicatePageError(err)) {
+            skipped.push({
+              url: linkUrl,
+              reason: `duplicate of ${err.finalUrl}`,
+            });
+            continue;
+          }
+          const message = err instanceof Error ? err.message : String(err);
+          skipped.push({ url: linkUrl, reason: message });
+        }
       }
     }
   } finally {

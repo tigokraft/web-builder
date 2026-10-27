@@ -33,6 +33,19 @@ function normalizePath(pathname: string): string {
   return trimmed === "" ? "/" : trimmed;
 }
 
+export function normalizePageUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+
+  parsed.hash = "";
+  parsed.pathname = normalizePath(parsed.pathname);
+  return parsed.href;
+}
+
 function hasExcludedSegmentOrPrefix(pathname: string): boolean {
   const lower = pathname.toLowerCase();
   const segments = lower.split("/").filter(Boolean);
@@ -88,7 +101,7 @@ function hasExcludedExtension(pathname: string): boolean {
 export function pickLinks(
   links: PageLink[],
   startUrl: string,
-  max: number
+  max: number = Number.POSITIVE_INFINITY
 ): string[] {
   if (max <= 0) {
     return [];

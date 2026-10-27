@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickLinks } from "./links.js";
+import { normalizePageUrl, pickLinks } from "./links.js";
 import type { PageLink } from "./types.js";
 
 describe("pickLinks", () => {
@@ -102,5 +102,47 @@ describe("pickLinks", () => {
       "https://example.com/page-b",
       "https://example.com/page-c",
     ]);
+  });
+});
+
+describe("normalizePageUrl", () => {
+  it("strips hash from url", () => {
+    expect(normalizePageUrl("https://example.com/page#section")).toBe(
+      "https://example.com/page"
+    );
+    expect(normalizePageUrl("https://example.com/#top")).toBe(
+      "https://example.com/"
+    );
+  });
+
+  it("applies trailing slash rule: strips trailing slash on subpaths but preserves root slash", () => {
+    expect(normalizePageUrl("https://example.com/page/")).toBe(
+      "https://example.com/page"
+    );
+    expect(normalizePageUrl("https://example.com/nested/path/")).toBe(
+      "https://example.com/nested/path"
+    );
+    expect(normalizePageUrl("https://example.com/")).toBe(
+      "https://example.com/"
+    );
+    expect(normalizePageUrl("https://example.com")).toBe(
+      "https://example.com/"
+    );
+  });
+
+  it("preserves query parameters while stripping hash and normalizing trailing slash", () => {
+    expect(normalizePageUrl("https://example.com/page?query=1&sort=asc")).toBe(
+      "https://example.com/page?query=1&sort=asc"
+    );
+    expect(
+      normalizePageUrl("https://example.com/page/?query=1&sort=asc#section")
+    ).toBe("https://example.com/page?query=1&sort=asc");
+    expect(normalizePageUrl("https://example.com/?query=1#section")).toBe(
+      "https://example.com/?query=1"
+    );
+  });
+
+  it("returns unchanged url when string cannot be parsed as a URL", () => {
+    expect(normalizePageUrl("not-a-valid-url")).toBe("not-a-valid-url");
   });
 });
