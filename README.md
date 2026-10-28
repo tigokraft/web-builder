@@ -2,6 +2,22 @@
 
 Provider-agnostic agent skill, MCP server, and Svelte canvas that makes coding agents build a validated UI kit before building apps.
 
+## Install
+
+Initialize client configuration and skill:
+
+```bash
+npx design-agent-mcp init --client <client>
+```
+
+Run MCP server and local canvas directly:
+
+```bash
+npx -y design-agent-mcp
+```
+
+See [packages/mcp/README.md](packages/mcp/README.md) for configuration options and client setup.
+
 ## Layout
 
 - `skill/`: Agent skill definition and prompt workflow rules.
@@ -26,3 +42,4 @@ Review gates require explicit user approval after tokens, kit, and screens.
 - `pnpm install`
 - `pnpm test`
 - `pnpm build`
+- `pnpm --filter design-agent-mcp pack` builds the tarball.
