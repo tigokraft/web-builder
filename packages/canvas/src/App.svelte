@@ -11,6 +11,7 @@
   import CommentPins from "./components/CommentPins.svelte";
   import ReviewBar from "./components/ReviewBar.svelte";
   import Composer from "./components/Composer.svelte";
+  import { computeKitFrames } from "./lib/layout";
   import type {
     CanvasFrame,
     CommentTarget,
@@ -124,20 +125,19 @@
     return PLATFORM_SIZES.web!;
   });
 
-  let kitFrames = $derived<CanvasFrame[]>(
-    (store.state?.components ?? []).map((comp, idx) => {
-      const col = idx % 3;
-      const row = Math.floor(idx / 3);
-      return {
-        id: comp.id,
-        kind: "component",
-        title: comp.name,
-        x: col * (360 + 48),
-        y: row * (320 + 48),
-        width: 360,
-        height: 320,
+  let measuredHeights = $state<Record<string, number>>({});
+
+  function handlePreviewHeight(id: string, height: number): void {
+    if (measuredHeights[id] !== height) {
+      measuredHeights = {
+        ...measuredHeights,
+        [id]: height,
       };
-    })
+    }
+  }
+
+  let kitFrames = $derived<CanvasFrame[]>(
+    computeKitFrames(store.state?.components ?? [], measuredHeights)
   );
 
   let screenFrames = $derived<CanvasFrame[]>(
@@ -247,7 +247,10 @@
             {#snippet body(frame)}
               {@const comp = componentMap.get(frame.id)}
               {#if comp}
-                <ComponentPreview component={comp} />
+                <ComponentPreview
+                  component={comp}
+                  onheight={(h) => handlePreviewHeight(comp.id, h)}
+                />
               {/if}
             {/snippet}
           </Canvas>

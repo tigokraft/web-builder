@@ -5,12 +5,14 @@
 
   interface ComponentPreviewProps {
     component: Component;
+    onheight?: (height: number) => void;
   }
 
-  let { component }: ComponentPreviewProps = $props();
+  let { component, onheight }: ComponentPreviewProps = $props();
 
   let iframeEl = $state<HTMLIFrameElement | null>(null);
   let height = $state<number>(320);
+  let lastReportedHeight: number | null = null;
 
   function escapeHtml(str: string): string {
     return str
@@ -117,7 +119,12 @@
       typeof event.data.height === "number" &&
       event.data.height > 0
     ) {
-      height = event.data.height;
+      const nextHeight = event.data.height;
+      if (nextHeight !== lastReportedHeight) {
+        lastReportedHeight = nextHeight;
+        height = nextHeight;
+        onheight?.(nextHeight);
+      }
     }
   }
 
