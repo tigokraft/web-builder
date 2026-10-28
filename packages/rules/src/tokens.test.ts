@@ -213,6 +213,83 @@ describe("tokens validator", () => {
       expect(contrastIssues[0].message).toContain("Dark mode");
       expect(result.ok).toBe(false);
     });
+
+    it("exempts low-contrast color.text.disabled from contrast-text checks in light and dark", () => {
+      const tokens: TokensFile = {
+        color: {
+          text: {
+            disabled: {
+              $value: "#aaaaaa",
+              $extensions: { "design-agent": { modes: { dark: "#444444" } } },
+            },
+          },
+          surface: {
+            base: {
+              $value: "#ffffff",
+              $extensions: { "design-agent": { modes: { dark: "#000000" } } },
+            },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      const contrastIssues = result.issues.filter(
+        (i) => i.rule === "contrast-text"
+      );
+      expect(contrastIssues).toHaveLength(0);
+    });
+
+    it("exempts low-contrast color.text.disabled.* tokens from contrast-text checks", () => {
+      const tokens: TokensFile = {
+        color: {
+          text: {
+            disabled: {
+              subtle: {
+                $value: "#aaaaaa",
+                $extensions: { "design-agent": { modes: { dark: "#444444" } } },
+              },
+            },
+          },
+          surface: {
+            base: {
+              $value: "#ffffff",
+              $extensions: { "design-agent": { modes: { dark: "#000000" } } },
+            },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      const contrastIssues = result.issues.filter(
+        (i) => i.rule === "contrast-text"
+      );
+      expect(contrastIssues).toHaveLength(0);
+    });
+
+    it("fails when color.text.secondary at the same value has contrast below 4.5 against surface", () => {
+      const tokens: TokensFile = {
+        color: {
+          text: {
+            secondary: {
+              $value: "#aaaaaa",
+              $extensions: { "design-agent": { modes: { dark: "#444444" } } },
+            },
+          },
+          surface: {
+            base: {
+              $value: "#ffffff",
+              $extensions: { "design-agent": { modes: { dark: "#000000" } } },
+            },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      const contrastIssues = result.issues.filter(
+        (i) => i.rule === "contrast-text"
+      );
+      expect(contrastIssues.length).toBeGreaterThan(0);
+      expect(contrastIssues[0].severity).toBe("error");
+      expect(contrastIssues[0].path).toBe("color.text.secondary");
+      expect(result.ok).toBe(false);
+    });
   });
 
   describe("rule: contrast-ui", () => {
@@ -376,6 +453,21 @@ describe("tokens validator", () => {
       expect(darkIssues.length).toBeGreaterThan(0);
       expect(darkIssues[0].severity).toBe("warning");
       expect(darkIssues[0].path).toBe("color.divider.subtle");
+    });
+
+    it("warns when a disabled text token lacks dark mode value", () => {
+      const tokens: TokensFile = {
+        color: {
+          text: {
+            disabled: { $value: "#aaaaaa" },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      const darkIssues = result.issues.filter((i) => i.rule === "dark-mode");
+      expect(darkIssues.length).toBeGreaterThan(0);
+      expect(darkIssues[0].severity).toBe("warning");
+      expect(darkIssues[0].path).toBe("color.text.disabled");
     });
   });
 

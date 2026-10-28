@@ -195,8 +195,13 @@ export function validateTokens(
     return resolveDarkMode(t.token, tokenMap);
   }
 
-  // 4. (contrast-text) every color under color.text.* checked against every color under color.surface.* and color.bg.*, in light values and in dark mode values when present: WCAG 2.x contrast ratio (relative luminance with sRGB linearization) must be at least 4.5. error. Message includes the ratio with 2 decimals.
-  const textTokens = flattened.filter((t) => t.path.startsWith("color.text."));
+  // 4. (contrast-text) every color under color.text.* (except color.text.disabled and color.text.disabled.*) checked against every color under color.surface.* and color.bg.*, in light values and in dark mode values when present: WCAG 2.x contrast ratio (relative luminance with sRGB linearization) must be at least 4.5. error. Message includes the ratio with 2 decimals.
+  const textTokens = flattened.filter(
+    (t) =>
+      t.path.startsWith("color.text.") &&
+      t.path !== "color.text.disabled" &&
+      !t.path.startsWith("color.text.disabled.")
+  );
   const surfaceTokens = flattened.filter(
     (t) => t.path.startsWith("color.surface.") || t.path.startsWith("color.bg.")
   );

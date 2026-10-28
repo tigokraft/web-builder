@@ -35,6 +35,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 ## Contrast
 
 - Text requires at least 4.5:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
+- `color.text.disabled` is exempt from `contrast-text` [WCAG 2.2 SC 1.4.3 (inactive components)]; it should still read as dimmer than `color.text.secondary`.
 - Large text (24px regular or 18.66px bold) requires at least 3:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
 - Non-text UI components and graphical objects require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
 - Control borders (`color.border.*`) must achieve 3:1 contrast against adjacent surfaces; decorative separators (`color.divider.*`) have no contrast minimum (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
