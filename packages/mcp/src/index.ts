@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { startHttpServer } from "./http.js";
@@ -10,9 +11,14 @@ export const root = process.env["DESIGN_AGENT_ROOT"] || process.cwd();
 export const port = process.env["DESIGN_AGENT_PORT"]
   ? parseInt(process.env["DESIGN_AGENT_PORT"], 10)
   : 4777;
-export const staticDir = fileURLToPath(
-  new URL("../../canvas/dist", import.meta.url)
-);
+
+const bundledCanvas = new URL("./canvas", import.meta.url);
+const bundledCanvasIndex = new URL("./canvas/index.html", import.meta.url);
+const fallbackCanvas = new URL("../../canvas/dist", import.meta.url);
+
+export const staticDir = existsSync(bundledCanvasIndex)
+  ? fileURLToPath(bundledCanvas)
+  : fileURLToPath(fallbackCanvas);
 
 export const store = new DesignStore(root);
 export const reviews = new ReviewService(store);

@@ -1,18 +1,33 @@
 {
-  "name": "@design-agent/mcp",
+  "name": "design-agent-mcp",
   "version": "0.1.0",
+  "description": "Agent-driven design system, UI kit, and screen canvas MCP server",
+  "license": "MIT",
   "type": "module",
-  "bin": {
-    "design-agent-mcp": "./dist/index.js"
+  "keywords": [
+    "mcp",
+    "design-system",
+    "ui-kit",
+    "agent"
+  ],
+  "engines": {
+    "node": ">=22"
   },
-  "main": "./dist/index.js",
+  "files": [
+    "bundle",
+    "README.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "design-agent-mcp": "./bundle/cli.js"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc && node scripts/bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "npm run build"
   },
   "dependencies": {
-    "@design-agent/rules": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "4.6.7"
   },
@@ -20,8 +35,12 @@
     "playwright-core": "1.64.1"
   },
   "devDependencies": {
+    "@design-agent/canvas": "workspace:*",
+    "@design-agent/rules": "workspace:*",
     "@types/node": "26.6.5",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "vitest": "5.0.5"
   }
 }
+
