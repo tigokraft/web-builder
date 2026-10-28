@@ -165,7 +165,44 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
           err.finalUrl = finalUrl;
           throw err;
         }
+
+        const rawCanonical = await page.evaluate((): string | null => {
+          const link = document.querySelector<HTMLLinkElement>(
+            'link[rel="canonical"]'
+          );
+          return link?.href || null;
+        });
+
+        let canonicalUrl: string | null = null;
+        if (rawCanonical) {
+          try {
+            const parsedCanonical = new URL(rawCanonical);
+            const parsedFinal = new URL(finalUrl);
+            if (parsedCanonical.origin === parsedFinal.origin) {
+              canonicalUrl = normalizePageUrl(rawCanonical);
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        if (
+          checkDuplicates &&
+          canonicalUrl !== null &&
+          capturedFinalUrls.has(canonicalUrl)
+        ) {
+          const err = new Error(
+            `Duplicate page: ${canonicalUrl}`
+          ) as DuplicatePageError;
+          err.code = "DUPLICATE_PAGE";
+          err.finalUrl = canonicalUrl;
+          throw err;
+        }
+
         capturedFinalUrls.add(finalUrl);
+        if (canonicalUrl !== null) {
+          capturedFinalUrls.add(canonicalUrl);
+        }
 
         await page.evaluate(async (step: number) => {
           const getScrollHeight = () =>
