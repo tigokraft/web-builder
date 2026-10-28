@@ -276,7 +276,7 @@ describe("suggestTokens", () => {
     expect(colorTokens.text.secondary?.$value).toBe("#8a8f98");
   });
 
-  it("keeps heavier text candidate as primary when higher-contrast candidate is below half weight", () => {
+  it("keeps heavier text candidate as primary when higher-contrast candidate is below 25% weight", () => {
     const body = makeElement({
       tag: "body",
       kind: "container",
@@ -295,7 +295,7 @@ describe("suggestTokens", () => {
     const bodyText = makeElement({
       kind: "text",
       color: "#d0d6e0",
-      textLength: 30,
+      textLength: 20,
       fontSize: 14,
     });
 
@@ -313,6 +313,74 @@ describe("suggestTokens", () => {
 
     expect(colorTokens.surface.base.$value).toBe("#08090a");
     expect(colorTokens.text.primary.$value).toBe("#8a8f98");
+  });
+
+  it("selects highest-contrast white over gray from live capture fixture with 25% weight window", () => {
+    const body = makeElement({
+      tag: "body",
+      kind: "container",
+      width: 1440,
+      height: 900,
+      backgroundColor: "#08090a",
+    });
+
+    const grayText = makeElement({
+      kind: "text",
+      color: "#8a8f98",
+      textLength: 93,
+      fontSize: 14,
+    });
+
+    const bodyText = makeElement({
+      kind: "text",
+      color: "#d0d6e0",
+      textLength: 42,
+      fontSize: 14,
+    });
+
+    const whiteText = makeElement({
+      kind: "text",
+      color: "#ffffff",
+      textLength: 30,
+      fontSize: 14,
+    });
+
+    const darkGrayText = makeElement({
+      kind: "text",
+      color: "#62666d",
+      textLength: 19,
+      fontSize: 14,
+    });
+
+    const accentText = makeElement({
+      kind: "text",
+      color: "#f7bf8b",
+      textLength: 2,
+      fontSize: 14,
+    });
+
+    const page = makePage([
+      body,
+      grayText,
+      bodyText,
+      whiteText,
+      darkGrayText,
+      accentText,
+    ]);
+    const measured = measure([page]);
+    const { tokens } = suggestTokens(measured, ["web"]);
+
+    const colorTokens = tokens["color"] as {
+      surface: { base: { $value: string } };
+      text: {
+        primary: { $value: string };
+        secondary?: { $value: string };
+      };
+    };
+
+    expect(colorTokens.surface.base.$value).toBe("#08090a");
+    expect(colorTokens.text.primary.$value).toBe("#ffffff");
+    expect(colorTokens.text.secondary?.$value).toBe("#8a8f98");
   });
 
   it("splits border tokens: divider.default for decorative borders and border.default for 3:1 control borders", () => {

@@ -66,7 +66,7 @@ export function suggestTokens(
     }
   }
 
-  // 2. Text colors: highest-contrast cluster among text clusters with weight >= 50% of top weight and contrast >= 3 against surface
+  // 2. Text colors: highest-contrast cluster among text clusters with weight >= 25% of top weight and contrast >= 3 against surface
   const textWeight = (c: MeasuredColor) =>
     c.roles.find((r) => r.role === "text")?.weight ?? 0;
   const textContrast = (c: MeasuredColor) =>
@@ -85,7 +85,7 @@ export function suggestTokens(
   const topTextCandidate = validTextCandidates[0];
   const topTextWeight = topTextCandidate ? textWeight(topTextCandidate) : 0;
   const primaryCandidates = validTextCandidates
-    .filter((c) => textWeight(c) >= topTextWeight * 0.5)
+    .filter((c) => textWeight(c) >= topTextWeight * 0.25)
     .sort(
       (a, b) =>
         textContrast(b) - textContrast(a) ||
