@@ -20,8 +20,13 @@ export type MeasuredLayout = {
   elements: MeasuredElement[];
 };
 
-export type LayoutMetrics = {
+export type LayoutBand = {
+  index: number;
+  top: number;
+  bottom: number;
   whitespaceRatio: number;
+  textInkRatio: number;
+  mediaRatio: number;
   distinctFontSizes: number;
   alignmentEdges: number;
   distinctColors: number;
@@ -29,20 +34,73 @@ export type LayoutMetrics = {
   edges: number[];
 };
 
+export type LayoutMetrics = {
+  whitespaceRatio: number;
+  textInkRatio?: number;
+  mediaRatio?: number;
+  distinctFontSizes: number;
+  alignmentEdges: number;
+  distinctColors: number;
+  fontSizes: number[];
+  edges: number[];
+  bands?: LayoutBand[];
+};
+
+export type LayoutProfileName = "marketing" | "dashboard" | "mobile";
+
+export type LayoutProfileValues = {
+  minWhitespaceRatio: number;
+  firstViewportMinWhitespaceRatio: number;
+  maxWhitespaceRatio: number;
+  maxDistinctFontSizes: number;
+  maxAlignmentEdges: number;
+  maxDistinctColors: number;
+};
+
+export const LAYOUT_PROFILES: Record<LayoutProfileName, LayoutProfileValues> = {
+  marketing: {
+    minWhitespaceRatio: 0.45,
+    firstViewportMinWhitespaceRatio: 0.30,
+    maxWhitespaceRatio: 0.95,
+    maxDistinctFontSizes: 6,
+    maxAlignmentEdges: 10,
+    maxDistinctColors: 5,
+  },
+  dashboard: {
+    minWhitespaceRatio: 0.35,
+    firstViewportMinWhitespaceRatio: 0.35,
+    maxWhitespaceRatio: 0.95,
+    maxDistinctFontSizes: 8,
+    maxAlignmentEdges: 20,
+    maxDistinctColors: 7,
+  },
+  mobile: {
+    minWhitespaceRatio: 0.40,
+    firstViewportMinWhitespaceRatio: 0.40,
+    maxWhitespaceRatio: 0.95,
+    maxDistinctFontSizes: 7,
+    maxAlignmentEdges: 8,
+    maxDistinctColors: 6,
+  },
+} as const;
+
 export type LayoutThresholds = {
+  profile?: LayoutProfileName;
   minWhitespaceRatio?: number;
+  firstViewportMinWhitespaceRatio?: number;
+  maxWhitespaceRatio?: number;
   maxDistinctFontSizes?: number;
   maxAlignmentEdges?: number;
   maxDistinctColors?: number;
   severity?: IssueSeverity;
 };
 
-export const DEFAULT_LAYOUT_THRESHOLDS = {
-  minWhitespaceRatio: 0.3,
-  maxDistinctFontSizes: 6,
-  maxAlignmentEdges: 8,
-  maxDistinctColors: 6,
-} as const satisfies LayoutThresholds;
+export const DEFAULT_LAYOUT_THRESHOLDS: LayoutThresholds = LAYOUT_PROFILES.dashboard;
+
+export interface EvaluateLayoutOptions {
+  targetKind?: "screen" | "component";
+  defaultProfile?: LayoutProfileName;
+}
 
 function normalizeHexColor(raw: string): string | undefined {
   let c = raw.trim().toLowerCase();
@@ -63,64 +121,163 @@ function normalizeHexColor(raw: string): string | undefined {
   return undefined;
 }
 
-export function computeLayoutMetrics(layout: MeasuredLayout): LayoutMetrics {
-  const docWidth = layout.viewport.width;
-  const docHeight = layout.documentHeight;
-  const totalArea = docWidth * docHeight;
+function computeCoverage(
+  elements: MeasuredElement[],
+  width: number,
+  y0: number,
+  y1: number
+): {
+  whitespaceRatio: number;
+  textInkRatio: number;
+  mediaRatio: number;
+} {
+  const area = width * (y1 - y0);
+  if (area <= 0) {
+    return { whitespaceRatio: 1, textInkRatio: 0, mediaRatio: 0 };
+  }
 
-  let whitespaceRatio = 1;
+  const textCells = new Set<string>();
+  const mediaCells = new Set<string>();
+  const coveredCells = new Set<string>();
 
-  if (totalArea > 0) {
-    const coveredCells = new Set<string>();
+  const startColBound = 0;
+  const endColBound = Math.max(0, Math.ceil(width / 8) - 1);
+  const startRowBound = Math.floor(y0 / 8);
+  const endRowBound = Math.max(startRowBound, Math.ceil(y1 / 8) - 1);
 
-    for (const element of layout.elements) {
-      if (element.kind !== "text" && element.kind !== "media") {
-        continue;
-      }
+  for (const element of elements) {
+    if (element.kind !== "text" && element.kind !== "media") {
+      continue;
+    }
 
-      const bx0 = Math.max(0, element.x);
-      const by0 = Math.max(0, element.y);
-      const bx1 = Math.min(docWidth, element.x + element.width);
-      const by1 = Math.min(docHeight, element.y + element.height);
+    const bx0 = Math.max(0, element.x);
+    const by0 = Math.max(y0, element.y);
+    const bx1 = Math.min(width, element.x + element.width);
+    const by1 = Math.min(y1, element.y + element.height);
 
-      if (bx1 <= bx0 || by1 <= by0) {
-        continue;
-      }
+    if (bx1 <= bx0 || by1 <= by0) {
+      continue;
+    }
 
-      const startCol = Math.max(0, Math.floor(bx0 / 8));
-      const endCol = Math.min(Math.ceil(docWidth / 8) - 1, Math.floor(bx1 / 8));
-      const startRow = Math.max(0, Math.floor(by0 / 8));
-      const endRow = Math.min(Math.ceil(docHeight / 8) - 1, Math.floor(by1 / 8));
+    const startCol = Math.max(startColBound, Math.floor(bx0 / 8));
+    const endCol = Math.min(endColBound, Math.floor(bx1 / 8));
+    const startRow = Math.max(startRowBound, Math.floor(by0 / 8));
+    const endRow = Math.min(endRowBound, Math.floor(by1 / 8));
 
-      for (let col = startCol; col <= endCol; col++) {
-        const cellX0 = col * 8;
-        const cellX1 = cellX0 + 8;
-        const ix0 = Math.max(cellX0, bx0);
-        const ix1 = Math.min(cellX1, bx1);
-        const iw = ix1 - ix0;
-        if (iw <= 0) continue;
+    for (let col = startCol; col <= endCol; col++) {
+      const cellX0 = col * 8;
+      const cellX1 = cellX0 + 8;
+      const ix0 = Math.max(cellX0, bx0);
+      const ix1 = Math.min(cellX1, bx1);
+      const iw = ix1 - ix0;
+      if (iw <= 0) continue;
 
-        for (let row = startRow; row <= endRow; row++) {
-          const cellY0 = row * 8;
-          const cellY1 = cellY0 + 8;
-          const iy0 = Math.max(cellY0, by0);
-          const iy1 = Math.min(cellY1, by1);
-          const ih = iy1 - iy0;
-          if (ih <= 0) continue;
+      for (let row = startRow; row <= endRow; row++) {
+        const cellY0 = row * 8;
+        const cellY1 = cellY0 + 8;
+        const iy0 = Math.max(cellY0, by0);
+        const iy1 = Math.min(cellY1, by1);
+        const ih = iy1 - iy0;
+        if (ih <= 0) continue;
 
-          if (iw * ih >= 32) {
-            coveredCells.add(`${col},${row}`);
+        if (iw * ih >= 32) {
+          const key = `${col},${row}`;
+          coveredCells.add(key);
+          if (element.kind === "text") {
+            textCells.add(key);
+          } else if (element.kind === "media") {
+            mediaCells.add(key);
           }
         }
       }
     }
-
-    const coveredArea = coveredCells.size * 64;
-    whitespaceRatio = Math.max(0, Math.min(1, 1 - coveredArea / totalArea));
   }
 
+  const coveredArea = coveredCells.size * 64;
+  const textCoveredArea = textCells.size * 64;
+  const mediaCoveredArea = mediaCells.size * 64;
+
+  const whitespaceRatio = Math.max(0, Math.min(1, 1 - coveredArea / area));
+  const textInkRatio = Math.max(0, Math.min(1, textCoveredArea / area));
+  const mediaRatio = Math.max(0, Math.min(1, mediaCoveredArea / area));
+
+  return { whitespaceRatio, textInkRatio, mediaRatio };
+}
+
+function computeEdges(
+  elements: MeasuredElement[],
+  viewportWidth: number
+): { edges: number[]; alignmentEdges: number } {
+  const valid = elements.filter((el) => {
+    if (el.kind !== "text" && el.kind !== "media") {
+      return false;
+    }
+    if (el.x >= viewportWidth) {
+      return false;
+    }
+    if (el.x + el.width <= 0) {
+      return false;
+    }
+    return true;
+  });
+
+  const textElements = valid
+    .filter((el) => el.kind === "text")
+    .sort((a, b) => a.y - b.y);
+
+  const lines: MeasuredElement[][] = [];
+  for (const el of textElements) {
+    const currentLine = lines[lines.length - 1];
+    if (
+      !currentLine ||
+      currentLine[0] === undefined ||
+      el.y - currentLine[0].y > 2
+    ) {
+      lines.push([el]);
+    } else {
+      currentLine.push(el);
+    }
+  }
+
+  const candidateEdges: number[] = [];
+  for (const line of lines) {
+    let leftmost = line[0]!;
+    for (let i = 1; i < line.length; i++) {
+      const box = line[i]!;
+      if (box.x < leftmost.x) {
+        leftmost = box;
+      }
+    }
+    candidateEdges.push(leftmost.x);
+  }
+
+  for (const el of valid) {
+    if (el.kind === "media") {
+      candidateEdges.push(el.x);
+    }
+  }
+
+  candidateEdges.sort((a, b) => a - b);
+  const edges: number[] = [];
+  for (const x of candidateEdges) {
+    const lastEdge = edges[edges.length - 1];
+    if (lastEdge === undefined || x - lastEdge > 2) {
+      edges.push(x);
+    }
+  }
+
+  return {
+    edges,
+    alignmentEdges: edges.length,
+  };
+}
+
+function computeFontSizes(elements: MeasuredElement[]): {
+  fontSizes: number[];
+  distinctFontSizes: number;
+} {
   const fontSizesSet = new Set<number>();
-  for (const element of layout.elements) {
+  for (const element of elements) {
     if (
       element.kind === "text" &&
       typeof element.fontSize === "number" &&
@@ -132,31 +289,14 @@ export function computeLayoutMetrics(layout: MeasuredLayout): LayoutMetrics {
     }
   }
   const fontSizes = Array.from(fontSizesSet).sort((a, b) => a - b);
-  const distinctFontSizes = fontSizes.length;
+  return { fontSizes, distinctFontSizes: fontSizes.length };
+}
 
-  const candidateEdges: number[] = [];
-  for (const element of layout.elements) {
-    if (element.kind !== "text" && element.kind !== "media") {
-      continue;
-    }
-    if (element.width < 8) {
-      continue;
-    }
-    candidateEdges.push(element.x);
-  }
-  candidateEdges.sort((a, b) => a - b);
-
-  const edges: number[] = [];
-  for (const x of candidateEdges) {
-    const lastEdge = edges[edges.length - 1];
-    if (lastEdge === undefined || x - lastEdge > 2) {
-      edges.push(x);
-    }
-  }
-  const alignmentEdges = edges.length;
-
+function computeColors(elements: MeasuredElement[]): {
+  distinctColors: number;
+} {
   const colorsSet = new Set<string>();
-  for (const element of layout.elements) {
+  for (const element of elements) {
     if (element.kind === "text" && element.color) {
       const normalized = normalizeHexColor(element.color);
       if (normalized) {
@@ -164,109 +304,342 @@ export function computeLayoutMetrics(layout: MeasuredLayout): LayoutMetrics {
       }
     }
   }
-  const distinctColors = colorsSet.size;
+  return { distinctColors: colorsSet.size };
+}
+
+export function computeLayoutMetrics(layout: MeasuredLayout): LayoutMetrics {
+  const docWidth = layout.viewport.width;
+  const bandHeight = layout.viewport.height > 0 ? layout.viewport.height : 800;
+  const docHeight = Math.max(layout.documentHeight, bandHeight);
+  const numBands = Math.max(1, Math.ceil(docHeight / bandHeight));
+
+  const pageCoverage = computeCoverage(
+    layout.elements,
+    docWidth,
+    0,
+    Math.max(docHeight, layout.documentHeight)
+  );
+  const pageFontSizes = computeFontSizes(layout.elements);
+  const pageColors = computeColors(layout.elements);
+  const pageEdges = computeEdges(layout.elements, docWidth);
+
+  const bandElementGroups: MeasuredElement[][] = Array.from(
+    { length: numBands },
+    () => []
+  );
+
+  for (const element of layout.elements) {
+    let bandIndex = Math.floor(element.y / bandHeight);
+    if (bandIndex < 0) {
+      bandIndex = 0;
+    } else if (bandIndex >= numBands) {
+      bandIndex = numBands - 1;
+    }
+    const group = bandElementGroups[bandIndex];
+    if (group) {
+      group.push(element);
+    }
+  }
+
+  const bands: LayoutBand[] = [];
+  for (let i = 0; i < numBands; i++) {
+    const top = i * bandHeight;
+    const bottom = (i + 1) * bandHeight;
+    const elementsInBand = bandElementGroups[i] ?? [];
+
+    const bandCoverage = computeCoverage(layout.elements, docWidth, top, bottom);
+    const bandFontSizes = computeFontSizes(elementsInBand);
+    const bandColors = computeColors(elementsInBand);
+    const bandEdges = computeEdges(elementsInBand, docWidth);
+
+    bands.push({
+      index: i,
+      top,
+      bottom,
+      whitespaceRatio: bandCoverage.whitespaceRatio,
+      textInkRatio: bandCoverage.textInkRatio,
+      mediaRatio: bandCoverage.mediaRatio,
+      distinctFontSizes: bandFontSizes.distinctFontSizes,
+      alignmentEdges: bandEdges.alignmentEdges,
+      distinctColors: bandColors.distinctColors,
+      fontSizes: bandFontSizes.fontSizes,
+      edges: bandEdges.edges,
+    });
+  }
 
   return {
-    whitespaceRatio,
-    distinctFontSizes,
-    alignmentEdges,
-    distinctColors,
-    fontSizes,
-    edges,
+    whitespaceRatio: pageCoverage.whitespaceRatio,
+    textInkRatio: pageCoverage.textInkRatio,
+    mediaRatio: pageCoverage.mediaRatio,
+    distinctFontSizes: pageFontSizes.distinctFontSizes,
+    alignmentEdges: pageEdges.alignmentEdges,
+    distinctColors: pageColors.distinctColors,
+    fontSizes: pageFontSizes.fontSizes,
+    edges: pageEdges.edges,
+    bands,
   };
 }
 
 export function evaluateLayout(
   metrics: LayoutMetrics,
   guardrailThresholds: LayoutThresholds | undefined,
-  path: string
+  path: string,
+  options?: EvaluateLayoutOptions
 ): Issue[] {
   const issues: Issue[] = [];
+  const targetKind = options?.targetKind ?? "screen";
+  const defaultProfileName = options?.defaultProfile ?? "dashboard";
+  const defaultProfile = LAYOUT_PROFILES[defaultProfileName];
+  const guardrailProfile = guardrailThresholds?.profile
+    ? LAYOUT_PROFILES[guardrailThresholds.profile]
+    : undefined;
 
-  const whitespaceLimit =
-    guardrailThresholds?.minWhitespaceRatio ??
-    DEFAULT_LAYOUT_THRESHOLDS.minWhitespaceRatio;
-  const whitespaceSeverity =
-    guardrailThresholds?.minWhitespaceRatio !== undefined
-      ? guardrailThresholds.severity ?? "error"
-      : "warning";
-  const whitespaceSource =
-    guardrailThresholds?.minWhitespaceRatio !== undefined
-      ? "guardrails"
-      : "defaults";
+  const bands =
+    metrics.bands && metrics.bands.length > 0
+      ? metrics.bands
+      : [
+          {
+            index: 0,
+            top: 0,
+            bottom: 800,
+            whitespaceRatio: metrics.whitespaceRatio,
+            textInkRatio: metrics.textInkRatio ?? 0,
+            mediaRatio: metrics.mediaRatio ?? 0,
+            distinctFontSizes: metrics.distinctFontSizes,
+            alignmentEdges: metrics.alignmentEdges,
+            distinctColors: metrics.distinctColors,
+            fontSizes: metrics.fontSizes,
+            edges: metrics.edges,
+          },
+        ];
 
-  if (metrics.whitespaceRatio < whitespaceLimit) {
-    issues.push({
-      rule: "layout-whitespace",
-      severity: whitespaceSeverity,
-      path,
-      message: `Whitespace ratio ${metrics.whitespaceRatio} is below minimum threshold ${whitespaceLimit} (from ${whitespaceSource}).`,
-      fix: "Increase spacing tokens to increase whitespace.",
-    });
+  if (targetKind !== "component") {
+    // 1. Minimum whitespace ratio (Band 0 uses firstViewportMinWhitespaceRatio)
+    let band0Limit: number;
+    let band0Severity: IssueSeverity;
+    let band0Source: "guardrails" | "defaults";
+
+    if (guardrailThresholds?.firstViewportMinWhitespaceRatio !== undefined) {
+      band0Limit = guardrailThresholds.firstViewportMinWhitespaceRatio;
+      band0Severity = guardrailThresholds.severity ?? "error";
+      band0Source = "guardrails";
+    } else if (guardrailThresholds?.minWhitespaceRatio !== undefined) {
+      band0Limit = guardrailThresholds.minWhitespaceRatio;
+      band0Severity = guardrailThresholds.severity ?? "error";
+      band0Source = "guardrails";
+    } else if (guardrailProfile?.firstViewportMinWhitespaceRatio !== undefined) {
+      band0Limit = guardrailProfile.firstViewportMinWhitespaceRatio;
+      band0Severity = guardrailThresholds?.severity ?? "error";
+      band0Source = "guardrails";
+    } else {
+      band0Limit = defaultProfile.firstViewportMinWhitespaceRatio;
+      band0Severity = "warning";
+      band0Source = "defaults";
+    }
+
+    let otherBandsLimit: number;
+    let otherBandsSeverity: IssueSeverity;
+    let otherBandsSource: "guardrails" | "defaults";
+
+    if (guardrailThresholds?.minWhitespaceRatio !== undefined) {
+      otherBandsLimit = guardrailThresholds.minWhitespaceRatio;
+      otherBandsSeverity = guardrailThresholds.severity ?? "error";
+      otherBandsSource = "guardrails";
+    } else if (guardrailProfile?.minWhitespaceRatio !== undefined) {
+      otherBandsLimit = guardrailProfile.minWhitespaceRatio;
+      otherBandsSeverity = guardrailThresholds?.severity ?? "error";
+      otherBandsSource = "guardrails";
+    } else {
+      otherBandsLimit = defaultProfile.minWhitespaceRatio;
+      otherBandsSeverity = "warning";
+      otherBandsSource = "defaults";
+    }
+
+    let worstWhitespaceBand: LayoutBand | undefined;
+    let worstWhitespaceLimit = 0;
+    let worstWhitespaceSeverity: IssueSeverity = "warning";
+    let worstWhitespaceSource: "guardrails" | "defaults" = "defaults";
+    let maxWhitespaceDeficit = -1;
+
+    for (const b of bands) {
+      const limit = b.index === 0 ? band0Limit : otherBandsLimit;
+      const severity = b.index === 0 ? band0Severity : otherBandsSeverity;
+      const source = b.index === 0 ? band0Source : otherBandsSource;
+
+      if (b.whitespaceRatio < limit) {
+        const deficit = limit - b.whitespaceRatio;
+        if (deficit > maxWhitespaceDeficit) {
+          maxWhitespaceDeficit = deficit;
+          worstWhitespaceBand = b;
+          worstWhitespaceLimit = limit;
+          worstWhitespaceSeverity = severity;
+          worstWhitespaceSource = source;
+        }
+      }
+    }
+
+    if (worstWhitespaceBand) {
+      issues.push({
+        rule: "layout-whitespace",
+        severity: worstWhitespaceSeverity,
+        path,
+        message: `Whitespace ratio ${worstWhitespaceBand.whitespaceRatio} in band ${worstWhitespaceBand.index} (y: ${worstWhitespaceBand.top}-${worstWhitespaceBand.bottom}) is below minimum threshold ${worstWhitespaceLimit} (from ${worstWhitespaceSource}).`,
+        fix: "Increase spacing tokens to increase whitespace.",
+      });
+    }
+
+    // 2. Maximum whitespace ratio (blank render check, applies to band 0 only)
+    let maxWhitespaceLimit: number;
+    let maxWhitespaceSeverity: IssueSeverity;
+    let maxWhitespaceSource: "guardrails" | "defaults";
+
+    if (guardrailThresholds?.maxWhitespaceRatio !== undefined) {
+      maxWhitespaceLimit = guardrailThresholds.maxWhitespaceRatio;
+      maxWhitespaceSeverity = guardrailThresholds.severity ?? "error";
+      maxWhitespaceSource = "guardrails";
+    } else if (guardrailProfile?.maxWhitespaceRatio !== undefined) {
+      maxWhitespaceLimit = guardrailProfile.maxWhitespaceRatio;
+      maxWhitespaceSeverity = guardrailThresholds?.severity ?? "error";
+      maxWhitespaceSource = "guardrails";
+    } else {
+      maxWhitespaceLimit = defaultProfile.maxWhitespaceRatio;
+      maxWhitespaceSeverity = "warning";
+      maxWhitespaceSource = "defaults";
+    }
+
+    const band0 = bands[0];
+    if (band0 && band0.whitespaceRatio > maxWhitespaceLimit) {
+      issues.push({
+        rule: "layout-blank",
+        severity: maxWhitespaceSeverity,
+        path,
+        message: `Whitespace ratio ${band0.whitespaceRatio} in band 0 (y: ${band0.top}-${band0.bottom}) exceeds maximum threshold ${maxWhitespaceLimit} (from ${maxWhitespaceSource}). Possible blank render.`,
+        fix: "Verify that content rendered and containers are not collapsed.",
+      });
+    }
   }
 
-  const fontSizesLimit =
-    guardrailThresholds?.maxDistinctFontSizes ??
-    DEFAULT_LAYOUT_THRESHOLDS.maxDistinctFontSizes;
-  const fontSizesSeverity =
-    guardrailThresholds?.maxDistinctFontSizes !== undefined
-      ? guardrailThresholds.severity ?? "error"
-      : "warning";
-  const fontSizesSource =
-    guardrailThresholds?.maxDistinctFontSizes !== undefined
-      ? "guardrails"
-      : "defaults";
+  // 3. Distinct font sizes
+  let fontSizesLimit: number;
+  let fontSizesSeverity: IssueSeverity;
+  let fontSizesSource: "guardrails" | "defaults";
 
-  if (metrics.distinctFontSizes > fontSizesLimit) {
+  if (guardrailThresholds?.maxDistinctFontSizes !== undefined) {
+    fontSizesLimit = guardrailThresholds.maxDistinctFontSizes;
+    fontSizesSeverity = guardrailThresholds.severity ?? "error";
+    fontSizesSource = "guardrails";
+  } else if (guardrailProfile?.maxDistinctFontSizes !== undefined) {
+    fontSizesLimit = guardrailProfile.maxDistinctFontSizes;
+    fontSizesSeverity = guardrailThresholds?.severity ?? "error";
+    fontSizesSource = "guardrails";
+  } else {
+    fontSizesLimit = defaultProfile.maxDistinctFontSizes;
+    fontSizesSeverity = "warning";
+    fontSizesSource = "defaults";
+  }
+
+  let worstFontSizesBand: LayoutBand | undefined;
+  for (const b of bands) {
+    if (b.distinctFontSizes > fontSizesLimit) {
+      if (
+        !worstFontSizesBand ||
+        b.distinctFontSizes > worstFontSizesBand.distinctFontSizes
+      ) {
+        worstFontSizesBand = b;
+      }
+    }
+  }
+
+  if (worstFontSizesBand) {
     issues.push({
       rule: "layout-font-sizes",
       severity: fontSizesSeverity,
       path,
-      message: `Distinct font sizes (${metrics.distinctFontSizes}) exceeds maximum threshold ${fontSizesLimit} (from ${fontSizesSource}).`,
+      message: `Distinct font sizes (${worstFontSizesBand.distinctFontSizes}) in band ${worstFontSizesBand.index} (y: ${worstFontSizesBand.top}-${worstFontSizesBand.bottom}) exceeds maximum threshold ${fontSizesLimit} (from ${fontSizesSource}).`,
       fix: "Remove a font size.",
     });
   }
 
-  const alignmentLimit =
-    guardrailThresholds?.maxAlignmentEdges ??
-    DEFAULT_LAYOUT_THRESHOLDS.maxAlignmentEdges;
-  const alignmentSeverity =
-    guardrailThresholds?.maxAlignmentEdges !== undefined
-      ? guardrailThresholds.severity ?? "error"
-      : "warning";
-  const alignmentSource =
-    guardrailThresholds?.maxAlignmentEdges !== undefined
-      ? "guardrails"
-      : "defaults";
+  // 4. Alignment edges (skipped for components)
+  if (targetKind !== "component") {
+    let alignmentLimit: number;
+    let alignmentSeverity: IssueSeverity;
+    let alignmentSource: "guardrails" | "defaults";
 
-  if (metrics.alignmentEdges > alignmentLimit) {
-    issues.push({
-      rule: "layout-alignment",
-      severity: alignmentSeverity,
-      path,
-      message: `Alignment edges (${metrics.alignmentEdges}) exceeds maximum threshold ${alignmentLimit} (from ${alignmentSource}).`,
-      fix: "Align to an existing edge.",
-    });
+    if (guardrailThresholds?.maxAlignmentEdges !== undefined) {
+      alignmentLimit = guardrailThresholds.maxAlignmentEdges;
+      alignmentSeverity = guardrailThresholds.severity ?? "error";
+      alignmentSource = "guardrails";
+    } else if (guardrailProfile?.maxAlignmentEdges !== undefined) {
+      alignmentLimit = guardrailProfile.maxAlignmentEdges;
+      alignmentSeverity = guardrailThresholds?.severity ?? "error";
+      alignmentSource = "guardrails";
+    } else {
+      alignmentLimit = defaultProfile.maxAlignmentEdges;
+      alignmentSeverity = "warning";
+      alignmentSource = "defaults";
+    }
+
+    let worstAlignmentBand: LayoutBand | undefined;
+    for (const b of bands) {
+      if (b.alignmentEdges > alignmentLimit) {
+        if (
+          !worstAlignmentBand ||
+          b.alignmentEdges > worstAlignmentBand.alignmentEdges
+        ) {
+          worstAlignmentBand = b;
+        }
+      }
+    }
+
+    if (worstAlignmentBand) {
+      issues.push({
+        rule: "layout-alignment",
+        severity: alignmentSeverity,
+        path,
+        message: `Alignment edges (${worstAlignmentBand.alignmentEdges}) in band ${worstAlignmentBand.index} (y: ${worstAlignmentBand.top}-${worstAlignmentBand.bottom}) exceeds maximum threshold ${alignmentLimit} (from ${alignmentSource}).`,
+        fix: "Align to an existing edge.",
+      });
+    }
   }
 
-  const colorsLimit =
-    guardrailThresholds?.maxDistinctColors ??
-    DEFAULT_LAYOUT_THRESHOLDS.maxDistinctColors;
-  const colorsSeverity =
-    guardrailThresholds?.maxDistinctColors !== undefined
-      ? guardrailThresholds.severity ?? "error"
-      : "warning";
-  const colorsSource =
-    guardrailThresholds?.maxDistinctColors !== undefined
-      ? "guardrails"
-      : "defaults";
+  // 5. Distinct colors
+  let colorsLimit: number;
+  let colorsSeverity: IssueSeverity;
+  let colorsSource: "guardrails" | "defaults";
 
-  if (metrics.distinctColors > colorsLimit) {
+  if (guardrailThresholds?.maxDistinctColors !== undefined) {
+    colorsLimit = guardrailThresholds.maxDistinctColors;
+    colorsSeverity = guardrailThresholds.severity ?? "error";
+    colorsSource = "guardrails";
+  } else if (guardrailProfile?.maxDistinctColors !== undefined) {
+    colorsLimit = guardrailProfile.maxDistinctColors;
+    colorsSeverity = guardrailThresholds?.severity ?? "error";
+    colorsSource = "guardrails";
+  } else {
+    colorsLimit = defaultProfile.maxDistinctColors;
+    colorsSeverity = "warning";
+    colorsSource = "defaults";
+  }
+
+  let worstColorsBand: LayoutBand | undefined;
+  for (const b of bands) {
+    if (b.distinctColors > colorsLimit) {
+      if (
+        !worstColorsBand ||
+        b.distinctColors > worstColorsBand.distinctColors
+      ) {
+        worstColorsBand = b;
+      }
+    }
+  }
+
+  if (worstColorsBand) {
     issues.push({
       rule: "layout-colors",
       severity: colorsSeverity,
       path,
-      message: `Distinct text colors (${metrics.distinctColors}) exceeds maximum threshold ${colorsLimit} (from ${colorsSource}).`,
+      message: `Distinct text colors (${worstColorsBand.distinctColors}) in band ${worstColorsBand.index} (y: ${worstColorsBand.top}-${worstColorsBand.bottom}) exceeds maximum threshold ${colorsLimit} (from ${colorsSource}).`,
       fix: "Reduce text color variants.",
     });
   }

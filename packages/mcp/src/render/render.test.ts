@@ -228,11 +228,11 @@ describe("renderTarget", () => {
   });
 
   it("turns layout warnings into errors when guardrail thresholds are set", async () => {
-    // Layout with 8 distinct font sizes (exceeding default limit of 6)
+    // Layout with 9 distinct font sizes (exceeding default limit of 8)
     currentLayout = {
       viewport: { width: 480, height: 800 },
       documentHeight: 800,
-      elements: [10, 12, 14, 16, 18, 20, 22, 24].map((size, idx) => ({
+      elements: [10, 12, 14, 16, 18, 20, 22, 24, 26].map((size, idx) => ({
         x: 10,
         y: idx * 40,
         width: 100,
@@ -278,5 +278,70 @@ describe("renderTarget", () => {
     );
     expect(fontIssuesError.length).toBeGreaterThan(0);
     expect(fontIssuesError.every((i) => i.severity === "error")).toBe(true);
+  });
+
+  it("selects mobile defaultProfile when platform is ios or android", async () => {
+    await store.writeProject({
+      name: "Mobile Project",
+      platforms: ["ios"],
+      stage: "screens",
+      inspiration: [],
+    });
+
+    // 8 distinct font sizes: passes dashboard (limit 8), but exceeds mobile (limit 7)
+    currentLayout = {
+      viewport: { width: 393, height: 852 },
+      documentHeight: 852,
+      elements: [10, 12, 14, 16, 18, 20, 22, 24].map((size, idx) => ({
+        x: 10,
+        y: idx * 40,
+        width: 100,
+        height: 20,
+        kind: "text" as const,
+        fontSize: size,
+        color: "#000000",
+        text: `Size ${size}`,
+      })),
+    };
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "home" },
+      viewports: ["mobile"],
+      theme: "light",
+    });
+
+    const fontIssues = result.issues.filter((i) => i.rule === "layout-font-sizes");
+    expect(fontIssues.length).toBeGreaterThan(0);
+    expect(fontIssues[0]?.severity).toBe("warning");
+    expect(fontIssues[0]?.message).toContain("maximum threshold 7");
+  });
+
+  it("skips whitespace and edge rules when rendering component target", async () => {
+    // Layout that has low whitespace (< 0.35) and high alignment edges (> 20)
+    currentLayout = {
+      viewport: { width: 480, height: 800 },
+      documentHeight: 800,
+      elements: [
+        { x: 0, y: 0, width: 480, height: 750, kind: "media" }, // very low whitespace
+        ...Array.from({ length: 25 }, (_, idx) => ({
+          x: idx * 10,
+          y: idx * 20,
+          width: 50,
+          height: 15,
+          kind: "media" as const,
+        })),
+      ],
+    };
+
+    const result = await renderTarget(store, {
+      target: { kind: "component", id: "btn" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const layoutIssues = result.issues.filter(
+      (i) => i.rule === "layout-whitespace" || i.rule === "layout-alignment" || i.rule === "layout-blank"
+    );
+    expect(layoutIssues).toHaveLength(0);
   });
 });

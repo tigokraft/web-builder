@@ -34,7 +34,10 @@ export type GuardrailsColor = z.infer<typeof GuardrailsColorSchema>;
 
 // Layout section
 export const GuardrailsLayoutSchema = z.object({
+  profile: z.enum(["marketing", "dashboard", "mobile"]).optional(),
   minWhitespaceRatio: z.number().min(0).max(1).optional(),
+  firstViewportMinWhitespaceRatio: z.number().min(0).max(1).optional(),
+  maxWhitespaceRatio: z.number().min(0).max(1).optional(),
   maxDistinctFontSizes: z.number().int().optional(),
   maxAlignmentEdges: z.number().int().optional(),
   maxDistinctColors: z.number().int().optional(),

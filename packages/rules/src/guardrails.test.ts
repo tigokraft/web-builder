@@ -27,7 +27,10 @@ describe("guardrails schema", () => {
         severity: "error",
       },
       layout: {
+        profile: "marketing",
         minWhitespaceRatio: 0.3,
+        firstViewportMinWhitespaceRatio: 0.25,
+        maxWhitespaceRatio: 0.95,
         maxDistinctFontSizes: 5,
         maxAlignmentEdges: 8,
         maxDistinctColors: 6,
@@ -69,6 +72,24 @@ describe("guardrails schema", () => {
       layout: { maxDistinctFontSizes: 3.5 },
     });
     expect(floatFontSizes.success).toBe(false);
+
+    const invalidProfile = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: { profile: "unknown" },
+    });
+    expect(invalidProfile.success).toBe(false);
+
+    const overOneFirstViewport = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: { firstViewportMinWhitespaceRatio: 1.2 },
+    });
+    expect(overOneFirstViewport.success).toBe(false);
+
+    const negativeMaxWhitespace = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: { maxWhitespaceRatio: -0.1 },
+    });
+    expect(negativeMaxWhitespace.success).toBe(false);
   });
 });
 

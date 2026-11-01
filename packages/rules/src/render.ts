@@ -26,12 +26,14 @@ export function buildComponentDoc(input: BuildComponentDocInput): string {
       ? rawStates
       : ["default"];
 
+  const chromeAttr = measureHook ? " data-design-agent-chrome" : "";
+
   const statesHtml = states
     .map((state) => {
       const safeState = escapeHtml(state);
       return `
         <div class="state-container">
-          <div class="state-label">${safeState}</div>
+          <div class="state-label"${chromeAttr}>${safeState}</div>
           <div class="state-${safeState}" data-state="${safeState}">
             ${html}
           </div>
@@ -46,6 +48,7 @@ export function buildComponentDoc(input: BuildComponentDocInput): string {
 <html data-theme="${theme}">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     ${cssVars}
 
@@ -129,7 +132,8 @@ export function buildScreenDoc(input: BuildScreenDocInput): string {
   return `<!DOCTYPE html>
 <html data-theme="${theme}">
 <head>
-  <meta charset="utf-8">${titleHtml}
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">${titleHtml}
   <style>
     ${cssVars}
 

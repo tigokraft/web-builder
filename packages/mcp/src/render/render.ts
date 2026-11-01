@@ -110,6 +110,10 @@ export async function renderTarget(
   const guardrails = await store.readGuardrails();
 
   const firstPlatform = project?.platforms[0] ?? "web";
+  const defaultProfile =
+    firstPlatform === "ios" || firstPlatform === "android"
+      ? "mobile"
+      : "dashboard";
   const cssVars = tokens ? tokensToCss(tokens) : "";
 
   const targetHash = versionHash(
@@ -293,7 +297,11 @@ export async function renderTarget(
           const layoutIssues = evaluateLayout(
             metrics,
             guardrails?.layout,
-            evalPath
+            evalPath,
+            {
+              targetKind: doc.isComponent ? "component" : "screen",
+              defaultProfile,
+            }
           );
 
           const docGuardrailIssues = targetGuardrailIssues.filter((i) => {

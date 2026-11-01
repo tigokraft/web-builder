@@ -18,7 +18,11 @@ export function measureDocument(): MeasuredLayout {
     height: window.innerHeight,
   };
 
-  if (!root) {
+  if (
+    !root ||
+    root.hasAttribute("data-design-agent-chrome") ||
+    root.closest("[data-design-agent-chrome]") !== null
+  ) {
     return {
       viewport,
       documentHeight,
@@ -87,6 +91,12 @@ export function measureDocument(): MeasuredLayout {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node: Node): number {
       const el = node as Element;
+      if (
+        el.hasAttribute("data-design-agent-chrome") ||
+        el.closest("[data-design-agent-chrome]") !== null
+      ) {
+        return NodeFilter.FILTER_REJECT;
+      }
       const tag = el.tagName.toLowerCase();
       if (SKIP_TAGS.has(tag)) {
         return NodeFilter.FILTER_REJECT;
@@ -138,31 +148,39 @@ export function measureDocument(): MeasuredLayout {
       continue;
     }
 
-    let hasDirectText = false;
-    let textStr = "";
+    let hasEmittedText = false;
     for (let child = el.firstChild; child !== null; child = child.nextSibling) {
       if (child.nodeType === 3 /* Node.TEXT_NODE */) {
         const val = child.nodeValue ?? "";
-        if (val.trim().length > 0) {
-          hasDirectText = true;
-          textStr += (textStr ? " " : "") + val.trim();
+        if (val.trim().length === 0) {
+          continue;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        const rects = range.getClientRects();
+        const fontSize = parseFloat(style.fontSize) || 0;
+        const color = rgbOrRgbaToHex(style.color);
+        for (let i = 0; i < rects.length; i++) {
+          const r = rects[i];
+          if (!r || r.width <= 0 || r.height <= 0) {
+            continue;
+          }
+          elements.push({
+            x: r.left + scrollX,
+            y: r.top + scrollY,
+            width: r.width,
+            height: r.height,
+            kind: "text",
+            fontSize,
+            color,
+            text: val.trim(),
+          });
+          hasEmittedText = true;
         }
       }
     }
 
-    if (hasDirectText) {
-      const fontSize = parseFloat(style.fontSize) || 0;
-      const color = rgbOrRgbaToHex(style.color);
-      elements.push({
-        x,
-        y,
-        width,
-        height,
-        kind: "text",
-        fontSize,
-        color,
-        text: textStr,
-      });
+    if (hasEmittedText) {
       currentNode = walker.nextNode();
       continue;
     }

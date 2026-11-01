@@ -140,6 +140,39 @@ describe("render", () => {
       expect(withHook).toContain('<div class="preview-grid" data-design-agent-root>');
       expect(withHook).not.toContain('<div class="preview-grid">');
     });
+
+    it("adds data-design-agent-chrome attribute to state-label only when measureHook is true", () => {
+      const withoutHook = buildComponentDoc({
+        html: "<button>Click</button>",
+        states: ["default"],
+        cssVars: "",
+        theme: "light",
+        measureHook: false,
+      });
+      expect(withoutHook).toContain('<div class="state-label">default</div>');
+      expect(withoutHook).not.toContain("data-design-agent-chrome");
+
+      const withHook = buildComponentDoc({
+        html: "<button>Click</button>",
+        states: ["default"],
+        cssVars: "",
+        theme: "light",
+        measureHook: true,
+      });
+      expect(withHook).toContain(
+        '<div class="state-label" data-design-agent-chrome>default</div>'
+      );
+    });
+
+    it("always includes viewport meta tag in head", () => {
+      const doc = buildComponentDoc({
+        html: "<button>Click</button>",
+        theme: "light",
+      });
+      expect(doc).toContain(
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+      );
+    });
   });
 
   describe("buildScreenDoc", () => {
@@ -234,6 +267,16 @@ describe("render", () => {
       });
       expect(withHook).toContain("data-design-agent-root");
       expect(withHook).toContain('<div data-design-agent-root>');
+    });
+
+    it("always includes viewport meta tag in head", () => {
+      const doc = buildScreenDoc({
+        html: "<div>Screen content</div>",
+        theme: "light",
+      });
+      expect(doc).toContain(
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+      );
     });
   });
 });
