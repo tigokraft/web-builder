@@ -258,7 +258,7 @@ Submit self-critique for kit or screen. Requires matching render hash. The hash 
 
 ## await_review
 
-Request human review at a gate (`guardrails`, `tokens`, `kit`, or `screens`).
+Request human review at a gate (`guardrails`, `tokens`, `kit`, or `screens`). Refuses to open a gate while user comments are unanswered; reply to every open thread with `reply_comment` before retrying.
 
 ```json
 {
@@ -268,7 +268,7 @@ Request human review at a gate (`guardrails`, `tokens`, `kit`, or `screens`).
 
 ## get_feedback
 
-Check for open and unsent canvas review comments between gates. Takes no parameters.
+Check for open and unsent canvas review comments between gates. Takes no parameters. Comment targets include kind `"kit"` with id `"kit"` for kit-wide notes.
 
 ```json
 {}

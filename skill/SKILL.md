@@ -17,6 +17,8 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
 - Every declared state must look different from default.
 - Never mark a gate approved yourself.
+- Read skill reference files with the Read tool; do not use Bash or shell commands at all.
+- Contrast, layout metrics and state checks come from `validate` and `render_check`; do not compute them yourself.
 
 ## Workflow Stages
 
@@ -79,7 +81,8 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 - `await_review` blocks until the user presses "Send to agent" on the canvas.
 - When `await_review` returns pending, call `await_review` again.
-- Read every comment, change what it asks, and call `reply_comment` once per thread with one or two sentences describing what changed.
+- After a changes decision, call `get_feedback` before editing and again right before calling `await_review`; reply to every open thread with `reply_comment`.
+- `await_review` refuses to open a gate while user comments are unanswered and lists them.
 - Call `get_feedback` between gates to inspect unblocked user notes or comments.
 
 ## Tool Calls
