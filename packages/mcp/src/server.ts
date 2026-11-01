@@ -40,6 +40,7 @@ import {
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex, renderTarget } from "./render/render.js";
 import { guardrailsHash, stableStringify } from "./guardrails-hash.js";
+import { diffTokens, formatTokenDiff } from "./token-diff.js";
 export { guardrailsHash } from "./guardrails-hash.js";
 
 
@@ -510,15 +511,21 @@ export function createServer({
     {
       title: "Set Design Tokens",
       description:
-        "Write or merge DTCG design tokens. Call during the tokens stage.",
+        "Deep-merge DTCG design tokens into the existing token file (the default). Pass replace: true to overwrite the whole file; tokens not in the call are then removed. The result lists token groups added, changed and removed, and the total token count. The merge parameter is deprecated and ignored. Call during the tokens stage.",
       inputSchema: {
         tokens: z
           .record(z.string(), z.unknown())
           .describe("Design tokens in W3C DTCG tree format"),
+        replace: z
+          .boolean()
+          .optional()
+          .describe(
+            "Overwrite the whole token file instead of merging. Default false."
+          ),
         merge: z
           .boolean()
-          .default(false)
-          .describe("Deep merge into existing tokens when true"),
+          .optional()
+          .describe("Deprecated and ignored. Merging is the default."),
       },
     },
     async (args) => {
@@ -554,16 +561,16 @@ export function createServer({
           );
         }
 
+        const replace = args.replace === true;
+        const existing = await store.readTokens();
         let finalTokens: TokensFile = args.tokens;
-        if (args.merge) {
-          const existing = await store.readTokens();
-          if (existing) {
-            finalTokens = deepMerge(
-              existing as Record<string, unknown>,
-              args.tokens
-            );
-          }
+        if (!replace && existing) {
+          finalTokens = deepMerge(
+            existing as Record<string, unknown>,
+            args.tokens
+          );
         }
+        const diff = diffTokens(existing, finalTokens);
         await store.writeTokens(finalTokens);
         const proj = await store.readProject();
         if (proj && (proj.stage === "brief" || proj.stage === "inspiration")) {
@@ -578,8 +585,17 @@ export function createServer({
         const warnings = validation.issues.filter(
           (i) => i.severity === "warning"
         ).length;
-        const summary = `Tokens saved: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
-        return formatResult(summary, validation);
+        const summary = `${formatTokenDiff(diff, replace)}\nValidation: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
+        return formatResult(summary, {
+          ...validation,
+          mode: replace ? "replace" : "merge",
+          changes: {
+            added: diff.added,
+            changed: diff.changed,
+            removed: diff.removed,
+          },
+          totalTokens: diff.totalTokens,
+        });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to set tokens: ${message}`);

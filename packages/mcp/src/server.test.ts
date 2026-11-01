@@ -200,7 +200,7 @@ describe("design-agent MCP server", () => {
     expect(contentItem).toBeDefined();
     expect(contentItem?.type).toBe("text");
     const text = (contentItem as { text: string }).text;
-    expect(text).toContain("Tokens saved:");
+    expect(text).toContain("Tokens merged.");
     expect(text).toContain("error");
 
     const jsonStr = text.slice(text.indexOf("\n\n") + 2);
@@ -771,6 +771,120 @@ describe("design-agent MCP server", () => {
     const content = res.content[0] as { text: string };
     expect(content.text).toContain('Cannot open review gate "guardrails"');
     expect(content.text).toContain("no guardrails file exists");
+  });
+
+  describe("tokens_set merge and replace", () => {
+    const colors = {
+      color: {
+        text: { primary: { $value: "#000000", $type: "color" } },
+        bg: { primary: { $value: "#ffffff", $type: "color" } },
+      },
+    };
+    const fonts = {
+      font: { size: { body: { $value: "16px", $type: "dimension" } } },
+    };
+
+    function parseResult(res: Awaited<ReturnType<Client["callTool"]>>) {
+      const text = (res.content as { text: string }[])[0]?.text ?? "";
+      return {
+        text,
+        data: JSON.parse(text.slice(text.indexOf("\n\n") + 2)),
+      };
+    }
+
+    it("keeps both groups across two calls without replace", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
+      const res = await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: fonts },
+      });
+      const { text, data } = parseResult(res);
+
+      const stored = (await store.readTokens()) as Record<string, unknown>;
+      expect(Object.keys(stored).sort()).toEqual(["color", "font"]);
+      expect(text).toContain("Tokens merged.");
+      expect(data.mode).toBe("merge");
+      expect(data.changes.added).toEqual([
+        { group: "font.size", paths: ["font.size.body"] },
+      ]);
+      expect(data.changes.changed).toEqual([]);
+      expect(data.changes.removed).toEqual([]);
+      expect(data.totalTokens).toBe(3);
+    });
+
+    it("reports changed and added paths grouped by top two segments", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
+      const res = await client.callTool({
+        name: "tokens_set",
+        arguments: {
+          tokens: {
+            color: {
+              text: {
+                primary: { $value: "#111111", $type: "color" },
+                secondary: { $value: "#222222", $type: "color" },
+              },
+            },
+          },
+        },
+      });
+      const { data } = parseResult(res);
+      expect(data.changes.changed).toEqual([
+        { group: "color.text", paths: ["color.text.primary"] },
+      ]);
+      expect(data.changes.added).toEqual([
+        { group: "color.text", paths: ["color.text.secondary"] },
+      ]);
+      expect(data.totalTokens).toBe(3);
+    });
+
+    it("ignores the deprecated merge flag", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
+      await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: fonts, merge: false },
+      });
+      const stored = (await store.readTokens()) as Record<string, unknown>;
+      expect(Object.keys(stored).sort()).toEqual(["color", "font"]);
+    });
+
+    it("replace: true overwrites and reports removed groups prominently", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
+      const res = await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: fonts, replace: true },
+      });
+      const { text, data } = parseResult(res);
+
+      const stored = (await store.readTokens()) as Record<string, unknown>;
+      expect(Object.keys(stored)).toEqual(["font"]);
+      expect(text.startsWith("WARNING: replace removed 2 tokens")).toBe(true);
+      expect(text).toContain("color.bg (1)");
+      expect(text).toContain("color.text (1)");
+      expect(data.mode).toBe("replace");
+      expect(data.changes.removed).toEqual([
+        { group: "color.bg", paths: ["color.bg.primary"] },
+        { group: "color.text", paths: ["color.text.primary"] },
+      ]);
+      expect(data.changes.added).toEqual([
+        { group: "font.size", paths: ["font.size.body"] },
+      ]);
+      expect(data.totalTokens).toBe(1);
+    });
+
+    it("validate rejects the file left holding only font sizes", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: fonts },
+      });
+      const res = await client.callTool({ name: "validate", arguments: {} });
+      const text = (res.content as { text: string }[])[0]?.text ?? "";
+      expect(text).toContain("tokens-incomplete");
+    });
   });
 
   it("tokens_set refuses before guardrails approval and after guardrails change", async () => {
