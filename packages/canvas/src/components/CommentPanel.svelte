@@ -82,6 +82,9 @@
           el?.scrollIntoView({ behavior: "smooth", block: "center" });
         }, 50);
       }
+    } else if (thread.target.kind === "kit") {
+      store.setView("kit");
+      store.select({ kind: "kit", id: thread.target.id });
     }
   }
 

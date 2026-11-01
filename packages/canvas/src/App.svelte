@@ -263,7 +263,7 @@
             <p class="empty-text">Kit appears here after the agent adds components</p>
           </div>
         {:else}
-          <div class="view-header">
+          <div class="view-header" data-target-kind="kit" data-target-id="kit">
             <div class="view-header-left">
               <span class="view-header-title">Kit</span>
               <button
