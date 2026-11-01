@@ -1387,4 +1387,343 @@ describe("design-agent MCP server", () => {
     expect(text).toContain("no screens exist");
     expect(text).toContain("screen_upsert");
   });
+
+  describe("tool argument aliases and examples", () => {
+    it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
+      const listResult = await client.listTools();
+      expect(listResult.tools.length).toBe(16);
+      for (const tool of listResult.tools) {
+        expect(tool.description).toBeDefined();
+        const lines = tool.description?.trim().split("\n") ?? [];
+        const lastLine = lines[lines.length - 1] ?? "";
+        expect(lastLine.startsWith("Example: ")).toBe(true);
+        const jsonStr = lastLine.slice("Example: ".length);
+        const parsed = JSON.parse(jsonStr) as unknown;
+        expect(typeof parsed).toBe("object");
+        expect(parsed).not.toBeNull();
+      }
+    });
+
+    it("reply_comment accepts commentId alias in a review round", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: completeTokens },
+      });
+
+      const revPromise = client.callTool({
+        name: "await_review",
+        arguments: { gate: "tokens", timeoutSeconds: 5 },
+      });
+      const pending = await waitForPendingReview(reviews, "tokens");
+      await reviews.submitReview(pending.id, "changes");
+      const revRes = await revPromise;
+      expect(revRes.isError).toBeFalsy();
+
+      const parent = await reviews.addComment({
+        target: { kind: "token", id: "color.text" },
+        body: "Raise text contrast.",
+      });
+
+      const replyRes = await client.callTool({
+        name: "reply_comment",
+        arguments: {
+          commentId: parent.id,
+          body: "Updated the design tokens as requested.",
+        },
+      });
+      expect(replyRes.isError).toBeFalsy();
+      const content = replyRes.content[0] as { text: string };
+      expect(content.text).toContain(`Replied to comment "${parent.id}"`);
+      const parsed = JSON.parse(content.text.slice(content.text.indexOf("\n\n") + 2));
+      expect(parsed.comment.parentId).toBe(parent.id);
+    });
+
+    it("reply_comment canonical parentId wins over commentId, and missing parentId returns error naming parentId", async () => {
+      const parent = await reviews.addComment({
+        target: { kind: "token", id: "color.text" },
+        body: "Raise text contrast.",
+      });
+
+      const resBoth = await client.callTool({
+        name: "reply_comment",
+        arguments: {
+          parentId: parent.id,
+          commentId: "comment-ignored",
+          body: "Updated the typography as requested.",
+        },
+      });
+      expect(resBoth.isError).toBeFalsy();
+      const content = resBoth.content[0] as { text: string };
+      expect(content.text).toContain(`Replied to comment "${parent.id}"`);
+      const parsed = JSON.parse(content.text.slice(content.text.indexOf("\n\n") + 2));
+      expect(parsed.comment.parentId).toBe(parent.id);
+
+      const resNone = await client.callTool({
+        name: "reply_comment",
+        arguments: {
+          body: "Missing parentId entirely.",
+        },
+      });
+      expect(resNone.isError).toBe(true);
+      const textNone = (resNone.content[0] as { text: string }).text;
+      expect(textNone).toContain("parentId");
+    });
+
+    it("inspiration_add accepts url alias and canonical source wins when both are given", async () => {
+      await client.callTool({
+        name: "project_set",
+        arguments: {
+          name: "Inspiration Alias Project",
+          platforms: ["web"],
+        },
+      });
+
+      const resAlias = await client.callTool({
+        name: "inspiration_add",
+        arguments: {
+          kind: "url",
+          url: "https://example.com/site-alias",
+          traits: ["alias-trait"],
+        },
+      });
+      expect(resAlias.isError).toBeFalsy();
+      const project1 = await store.readProject();
+      const item1 = project1?.inspiration.find(
+        (i) => i.source === "https://example.com/site-alias"
+      );
+      expect(item1).toBeDefined();
+      expect(item1?.status).toBe("captured");
+
+      const resBoth = await client.callTool({
+        name: "inspiration_add",
+        arguments: {
+          kind: "url",
+          source: "https://example.com/site-canonical",
+          url: "https://example.com/site-alias-ignored",
+          traits: ["canonical-trait"],
+        },
+      });
+      expect(resBoth.isError).toBeFalsy();
+      const project2 = await store.readProject();
+      const item2 = project2?.inspiration.find(
+        (i) => i.source === "https://example.com/site-canonical"
+      );
+      expect(item2).toBeDefined();
+
+      const resNone = await client.callTool({
+        name: "inspiration_add",
+        arguments: {
+          kind: "url",
+        },
+      });
+      expect(resNone.isError).toBe(true);
+      const textNone = (resNone.content[0] as { text: string }).text;
+      expect(textNone).toContain("source");
+    });
+
+    it("render_check accepts string target aliases (kit, component:ID, screen:ID)", async () => {
+      const resKitString = await client.callTool({
+        name: "render_check",
+        arguments: { target: "kit" },
+      });
+      const resKitObj = await client.callTool({
+        name: "render_check",
+        arguments: { target: { kind: "kit" } },
+      });
+      expect(resKitString.isError).toBe(resKitObj.isError);
+      expect(resKitString.content).toEqual(resKitObj.content);
+
+      const resCompString = await client.callTool({
+        name: "render_check",
+        arguments: { target: "component:btn" },
+      });
+      const resCompObj = await client.callTool({
+        name: "render_check",
+        arguments: { target: { kind: "component", id: "btn" } },
+      });
+      expect(resCompString.isError).toBe(resCompObj.isError);
+      expect(resCompString.content).toEqual(resCompObj.content);
+
+      const resScreenString = await client.callTool({
+        name: "render_check",
+        arguments: { target: "screen:home" },
+      });
+      const resScreenObj = await client.callTool({
+        name: "render_check",
+        arguments: { target: { kind: "screen", id: "home" } },
+      });
+      expect(resScreenString.isError).toBe(resScreenObj.isError);
+      expect(resScreenString.content).toEqual(resScreenObj.content);
+    });
+
+    it("critique_submit accepts renderHash and result pass/fail aliases, unlocking await_review", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: completeTokens },
+      });
+
+      const tokens = await store.readTokens();
+      const components = await store.readComponents();
+      const screens = await store.readScreens();
+      const kitHash = versionHash("kit", undefined, tokens, components, screens);
+
+      const rendersDir = path.join(tempDir, "design", "renders");
+      await fsPromises.mkdir(rendersDir, { recursive: true });
+      await fsPromises.writeFile(
+        path.join(rendersDir, "index.json"),
+        JSON.stringify(
+          {
+            entries: [
+              {
+                kind: "kit",
+                id: "kit",
+                hash: kitHash,
+                viewport: "desktop",
+                theme: "light",
+                file: "kit.png",
+                metrics: null,
+                issues: [],
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      const aliasChecklist = Array.from({ length: 10 }, (_, i) => ({
+        id: `check-${i + 1}`,
+        result: i % 2 === 0 ? "pass" : "fail",
+        evidence: `Evidence ${i + 1}`,
+      }));
+
+      const critiqueRes = await client.callTool({
+        name: "critique_submit",
+        arguments: {
+          target: { kind: "kit", id: "kit" },
+          renderHash: kitHash,
+          checklist: aliasChecklist,
+          strengths: ["Great palette"],
+          weaknesses: ["Needs secondary button"],
+          fixes: [],
+          rationale: [
+            { decision: "Inter", why: "Legible", rejected: ["Arial"], tradeoff: "None" },
+          ],
+        },
+      });
+      expect(critiqueRes.isError).toBeFalsy();
+      const text = (critiqueRes.content[0] as { text: string }).text;
+      expect(text).toContain('Critique submitted for kit "kit"');
+
+      const critiques = await store.readCritiques();
+      expect(critiques.critiques).toHaveLength(1);
+      const saved = critiques.critiques[0];
+      expect(saved?.hash).toBe(kitHash);
+      expect(saved?.checklist[0]?.pass).toBe(true);
+      expect(saved?.checklist[1]?.pass).toBe(false);
+
+      const waitPromise = client.callTool({
+        name: "await_review",
+        arguments: { gate: "kit", timeoutSeconds: 5 },
+      });
+      const pending = await waitForPendingReview(reviews, "kit");
+      await reviews.submitReview(pending.id, "approved");
+      const openRes = await waitPromise;
+      expect(openRes.isError).toBeFalsy();
+    });
+
+    it("critique_submit canonical fields take precedence when aliases are also provided", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: completeTokens },
+      });
+
+      const tokens = await store.readTokens();
+      const components = await store.readComponents();
+      const screens = await store.readScreens();
+      const kitHash = versionHash("kit", undefined, tokens, components, screens);
+
+      const rendersDir = path.join(tempDir, "design", "renders");
+      await fsPromises.mkdir(rendersDir, { recursive: true });
+      await fsPromises.writeFile(
+        path.join(rendersDir, "index.json"),
+        JSON.stringify(
+          {
+            entries: [
+              {
+                kind: "kit",
+                id: "kit",
+                hash: kitHash,
+                viewport: "desktop",
+                theme: "light",
+                file: "kit.png",
+                metrics: null,
+                issues: [],
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      const checklist = Array.from({ length: 10 }, (_, i) => ({
+        id: `check-${i + 1}`,
+        pass: true,
+        result: "fail",
+        evidence: `Evidence ${i + 1}`,
+      }));
+
+      const res = await client.callTool({
+        name: "critique_submit",
+        arguments: {
+          target: { kind: "kit", id: "kit" },
+          hash: kitHash,
+          renderHash: "stale-render-hash",
+          checklist,
+          strengths: ["Great palette"],
+          weaknesses: [],
+          fixes: [],
+          rationale: [
+            { decision: "Inter", why: "Legible", rejected: ["Arial"], tradeoff: "None" },
+          ],
+        },
+      });
+      expect(res.isError).toBeFalsy();
+      const saved = (await store.readCritiques()).critiques[0];
+      expect(saved?.hash).toBe(kitHash);
+      expect(saved?.checklist[0]?.pass).toBe(true);
+    });
+
+    it("critique_submit error names hash when neither hash nor renderHash is given", async () => {
+      const checklist = Array.from({ length: 10 }, (_, i) => ({
+        id: `check-${i + 1}`,
+        pass: true,
+        evidence: `Evidence ${i + 1}`,
+      }));
+      const res = await client.callTool({
+        name: "critique_submit",
+        arguments: {
+          target: { kind: "kit", id: "kit" },
+          checklist,
+          strengths: ["Clean"],
+          weaknesses: [],
+          fixes: [],
+          rationale: [
+            { decision: "Inter", why: "Clean", rejected: ["Arial"], tradeoff: "None" },
+          ],
+        },
+      });
+      expect(res.isError).toBe(true);
+      const text = (res.content[0] as { text: string }).text;
+      expect(text).toContain("hash");
+    });
+  });
 });

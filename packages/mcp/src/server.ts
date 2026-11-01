@@ -194,7 +194,7 @@ export function createServer({
     {
       title: "Configure Project",
       description:
-        "Configure project name and platforms. Call during the brief stage.",
+        'Configure project name and platforms. Call during the brief stage.\nExample: {"name": "App", "platforms": ["web"]}',
       inputSchema: {
         name: z.string().describe("Project name"),
         platforms: z
@@ -232,12 +232,13 @@ export function createServer({
     {
       title: "Add Inspiration",
       description:
-        "Add design inspiration source with concrete traits. For URLs, the server reads real computed CSS to extract traits and suggest tokens; confirm with the user which traits to keep. Call during the inspiration stage.",
+        'Add design inspiration source with concrete traits. For URLs, the server reads real computed CSS to extract traits and suggest tokens; confirm with the user which traits to keep. Call during the inspiration stage.\nExample: {"kind": "url", "source": "https://example.com"}',
       inputSchema: {
         kind: InspirationKindSchema.describe(
           "Inspiration source kind: pinterest, url, image, arena, dribbble"
         ),
-        source: z.string().describe("Source URL or file path"),
+        source: z.string().optional().describe("Source URL or file path"),
+        url: z.string().optional(),
         notes: z.string().optional().describe("Optional notes"),
         traits: z
           .array(z.string())
@@ -264,7 +265,10 @@ export function createServer({
     async (args) => {
       try {
         const id = crypto.randomUUID();
-        let source = args.source;
+        let source = args.source ?? args.url;
+        if (!source) {
+          return formatError("Failed to add inspiration: source is required.");
+        }
         if (args.kind === "image" && args.imageBase64) {
           const fileName = args.fileName || `inspiration-${id}.png`;
           const buffer = Buffer.from(args.imageBase64, "base64");
@@ -430,7 +434,8 @@ export function createServer({
     "inspiration_get",
     {
       title: "Get Inspiration",
-      description: "Get inspiration item and capture details by ID.",
+      description:
+        'Get inspiration item and capture details by ID.\nExample: {"id": "insp-1"}',
       inputSchema: {
         id: z.string().describe("Inspiration item ID"),
       },
@@ -473,7 +478,7 @@ export function createServer({
     {
       title: "Set Guardrails",
       description:
-        "Write guardrails configuration. Return validation issues against current tokens and components. Must be approved at the guardrails review gate before tokens can be set.",
+        'Write guardrails configuration. Return validation issues against current tokens and components. Must be approved at the guardrails review gate before tokens can be set.\nExample: {"guardrails": {"version": 1}}',
       inputSchema: {
         guardrails: GuardrailsFileSchema.describe(
           "Guardrails configuration"
@@ -511,7 +516,7 @@ export function createServer({
     {
       title: "Set Design Tokens",
       description:
-        "Deep-merge DTCG design tokens into the existing token file (the default). Pass replace: true to overwrite the whole file; tokens not in the call are then removed. The result lists token groups added, changed and removed, and the total token count. The merge parameter is deprecated and ignored. Call during the tokens stage.",
+        'Deep-merge DTCG design tokens into the existing token file (the default). Pass replace: true to overwrite the whole file; tokens not in the call are then removed. The result lists token groups added, changed and removed, and the total token count. The merge parameter is deprecated and ignored. Call during the tokens stage.\nExample: {"tokens": {"color": {"primary": {"$value": "#000000", "$type": "color"}}}}',
       inputSchema: {
         tokens: z
           .record(z.string(), z.unknown())
@@ -608,7 +613,7 @@ export function createServer({
     {
       title: "Upsert Component",
       description:
-        "Create or update a UI kit component and validate tokens and copy. Call during the kit stage.",
+        'Create or update a UI kit component and validate tokens and copy. Call during the kit stage.\nExample: {"component": {"id": "button", "name": "Button", "description": "Primary button", "variants": ["default"], "states": [], "tokens": [], "html": "<button>Click</button>"}}',
       inputSchema: {
         component: ComponentSchema.describe(
           "Component matching ComponentSchema"
@@ -664,7 +669,7 @@ export function createServer({
     {
       title: "Remove Component",
       description:
-        "Remove a component by ID from the UI kit. Call during the kit stage.",
+        'Remove a component by ID from the UI kit. Call during the kit stage.\nExample: {"id": "button"}',
       inputSchema: {
         id: z.string().describe("Component ID to remove"),
       },
@@ -688,7 +693,7 @@ export function createServer({
     {
       title: "Upsert Screen",
       description:
-        "Create or update a screen and validate referenced components. Call during the screens stage.",
+        'Create or update a screen and validate referenced components. Call during the screens stage.\nExample: {"screen": {"id": "home", "name": "Home", "html": "<main><h1>Home</h1></main>", "components": []}}',
       inputSchema: {
         screen: ScreenSchema.describe("Screen matching ScreenSchema"),
       },
@@ -752,7 +757,7 @@ export function createServer({
     {
       title: "Validate Design System",
       description:
-        "Run full validation across tokens, components, and copy. Call during tokens, kit, or screens stage before review.",
+        'Run full validation across tokens, components, and copy. Call during tokens, kit, or screens stage before review.\nExample: {}',
     },
     async () => {
       try {
@@ -813,7 +818,7 @@ export function createServer({
     {
       title: "Open Canvas",
       description:
-        "Get the canvas URL to share with the user. Call during brief, tokens, kit, or screens stage.",
+        'Get the canvas URL to share with the user. Call during brief, tokens, kit, or screens stage.\nExample: {}',
     },
     async () => {
       try {
@@ -831,16 +836,50 @@ export function createServer({
     }
   );
 
+  const critiqueShape = CritiqueSchema.omit({ createdAt: true }).shape;
+
   server.registerTool(
     "critique_submit",
     {
       title: "Submit Critique",
       description:
-        "Submit a structured design critique for a kit or screen. Requires a matching render in the render index.",
-      inputSchema: CritiqueSchema.omit({ createdAt: true }).shape,
+        'Submit a structured design critique for a kit or screen. Requires a matching render in the render index. At least 10 checklist items required.\nExample: {"target": {"kind": "kit", "id": "kit"}, "hash": "0123456789abcdef", "checklist": [{"id": "check-1", "pass": true, "evidence": "Evidence 1"}, {"id": "check-2", "pass": true, "evidence": "Evidence 2 (at least 10 required)"}], "strengths": ["Clear typography"], "weaknesses": [], "fixes": [], "rationale": [{"decision": "Font", "why": "Clean", "rejected": ["Comic Sans"], "tradeoff": "None"}]}',
+      inputSchema: {
+        ...critiqueShape,
+        hash: critiqueShape.hash.optional(),
+        renderHash: z.string().optional(),
+        checklist: z.preprocess(
+          (val) => {
+            if (!Array.isArray(val)) return val;
+            return val.map((item) => {
+              if (!isRecord(item)) return item;
+              if ("pass" in item && item["pass"] !== undefined) {
+                const { result: _result, ...rest } = item;
+                return rest;
+              }
+              const result = item["result"];
+              if (result === "pass" || result === "fail") {
+                const { result: _result, ...rest } = item;
+                return { ...rest, pass: result === "pass" };
+              }
+              return item;
+            });
+          },
+          critiqueShape.checklist
+        ),
+      },
     },
     async (args) => {
       try {
+        const hash = args.hash ?? args.renderHash;
+        if (!hash) {
+          return formatError(
+            "Cannot submit critique: hash is required.",
+            [],
+            "Call critique_submit with the version hash from render_check."
+          );
+        }
+
         if (args.target.kind === "kit" && args.target.id !== "kit") {
           return formatError(
             `Cannot submit critique: kit critique target must have id "kit", received "${args.target.id}".`,
@@ -873,9 +912,9 @@ export function createServer({
           );
         }
 
-        if (args.hash !== currentHash) {
+        if (hash !== currentHash) {
           return formatError(
-            `Cannot submit critique: critique hash "${args.hash}" differs from current version hash "${currentHash}" (stale, re-run render_check).`,
+            `Cannot submit critique: critique hash "${hash}" differs from current version hash "${currentHash}" (stale, re-run render_check).`,
             [],
             "Re-run render_check to get the latest render and hash, then re-submit the critique."
           );
@@ -900,7 +939,7 @@ export function createServer({
 
         const critique: Critique = {
           target: args.target,
-          hash: args.hash,
+          hash,
           checklist: args.checklist,
           strengths: args.strengths,
           weaknesses: args.weaknesses,
@@ -930,7 +969,7 @@ export function createServer({
     {
       title: "Await Review",
       description:
-        "Request and await human review at a design gate (guardrails, tokens, kit, screens). Call at the end of guardrails, tokens, kit, or screens stage.",
+        'Request and await human review at a design gate (guardrails, tokens, kit, screens). Call at the end of guardrails, tokens, kit, or screens stage.\nExample: {"gate": "guardrails"}',
       inputSchema: {
         gate: ReviewGateSchema.describe(
           "Review gate: guardrails, tokens, kit, or screens"
@@ -1232,7 +1271,7 @@ export function createServer({
     {
       title: "Get Feedback",
       description:
-        "Check for open and unsent review comments. Call between review gates during kit, screens, or build stage.",
+        'Check for open and unsent review comments. Call between review gates during kit, screens, or build stage.\nExample: {}',
     },
     async () => {
       try {
@@ -1251,16 +1290,21 @@ export function createServer({
     {
       title: "Reply to Comment",
       description:
-        "Reply to a review comment on canvas. Call during kit, screens, or build stage when addressing feedback.",
+        'Reply to a review comment on canvas. Call during kit, screens, or build stage when addressing feedback.\nExample: {"parentId": "comment-1", "body": "Addressed feedback."}',
       inputSchema: {
-        parentId: z.string().describe("ID of comment being replied to"),
+        parentId: z.string().optional().describe("ID of comment being replied to"),
+        commentId: z.string().optional(),
         body: z.string().describe("Reply comment message text"),
       },
     },
     async (args) => {
       try {
-        const comment = await reviews.replyComment(args.parentId, args.body);
-        return formatResult(`Replied to comment "${args.parentId}".`, {
+        const parentId = args.parentId ?? args.commentId;
+        if (!parentId) {
+          return formatError("Failed to reply to comment: parentId is required.");
+        }
+        const comment = await reviews.replyComment(parentId, args.body);
+        return formatResult(`Replied to comment "${parentId}".`, {
           comment,
         });
       } catch (err: unknown) {
@@ -1283,7 +1327,7 @@ export function createServer({
     {
       title: "Export Design Tokens",
       description:
-        "Export tokens to CSS, Tailwind, Swift, or Compose. Call during the build stage.",
+        'Export tokens to CSS, Tailwind, Swift, or Compose. Call during the build stage.\nExample: {"format": "css"}',
       inputSchema: {
         format: z
           .enum(["css", "tailwind", "swift", "compose"])
@@ -1330,21 +1374,39 @@ export function createServer({
     {
       title: "Render Check",
       description:
-        "Renders kit, component or screen documents headlessly, captures screenshots, measures layout metrics, and checks guardrails. Call before critique_submit and before opening kit or screens gates.",
+        'Renders kit, component or screen documents headlessly, captures screenshots, measures layout metrics, and checks guardrails. Call before critique_submit and before opening kit or screens gates.\nExample: {"target": {"kind": "kit"}}',
       inputSchema: {
-        target: z
-          .object({
-            kind: z
-              .enum(["kit", "component", "screen"])
-              .describe("Render target kind: kit, component, or screen"),
-            id: z
-              .string()
-              .optional()
-              .describe(
-                "Identifier of target component or screen (not needed for kit)"
-              ),
-          })
-          .describe("Target to render"),
+        target: z.preprocess(
+          (val) => {
+            if (val === "kit") {
+              return { kind: "kit" };
+            }
+            if (typeof val === "string") {
+              const colonIndex = val.indexOf(":");
+              if (colonIndex !== -1) {
+                const kind = val.slice(0, colonIndex);
+                const id = val.slice(colonIndex + 1);
+                if ((kind === "component" || kind === "screen") && id) {
+                  return { kind, id };
+                }
+              }
+            }
+            return val;
+          },
+          z
+            .object({
+              kind: z
+                .enum(["kit", "component", "screen"])
+                .describe("Render target kind: kit, component, or screen"),
+              id: z
+                .string()
+                .optional()
+                .describe(
+                  "Identifier of target component or screen (not needed for kit)"
+                ),
+            })
+            .describe("Target to render")
+        ),
         viewports: z
           .array(z.enum(["desktop", "mobile"]))
           .optional()
