@@ -46,6 +46,146 @@ export interface CanvasValidation {
   components: import("@design-agent/rules").ValidationResult;
 }
 
+export type GuardrailsStatus =
+  | "none"
+  | "unreviewed"
+  | "approved"
+  | "changed"
+  | "changes-requested";
+
+export interface GuardrailsFonts {
+  maxFamilies?: number;
+  allowedFamilies?: string[];
+  severity?: import("@design-agent/rules").IssueSeverity | string;
+}
+
+export interface GuardrailsRadius {
+  maxPx?: number;
+  allowedPx?: number[];
+  severity?: import("@design-agent/rules").IssueSeverity | string;
+}
+
+export interface GuardrailsColor {
+  maxAccents?: number;
+  severity?: import("@design-agent/rules").IssueSeverity | string;
+}
+
+export interface GuardrailsLayout {
+  profile?: string;
+  minWhitespaceRatio?: number;
+  firstViewportMinWhitespaceRatio?: number;
+  maxWhitespaceRatio?: number;
+  maxDistinctFontSizes?: number;
+  maxAlignmentEdges?: number;
+  maxDistinctColors?: number;
+  severity?: import("@design-agent/rules").IssueSeverity | string;
+}
+
+export interface GuardrailsForbidItem {
+  id?: string;
+  description: string;
+  pattern?: string;
+  severity?: import("@design-agent/rules").IssueSeverity | string;
+}
+
+export interface Guardrails {
+  version?: string | number;
+  fonts?: GuardrailsFonts;
+  radius?: GuardrailsRadius;
+  color?: GuardrailsColor;
+  layout?: GuardrailsLayout;
+  forbid?: GuardrailsForbidItem[];
+  notes?: string[];
+}
+
+export interface CritiqueTarget {
+  kind: "kit" | "screen";
+  id?: string;
+}
+
+export interface CritiqueChecklistItem {
+  id: string;
+  pass: boolean;
+  evidence?: string;
+}
+
+export interface CritiqueRationaleItem {
+  decision: string;
+  why: string;
+  rejected?: string;
+  tradeoff?: string;
+}
+
+export interface Critique {
+  target: CritiqueTarget;
+  hash: string;
+  checklist?: CritiqueChecklistItem[];
+  strengths?: string[];
+  weaknesses?: string[];
+  fixes?: string[];
+  rationale?: CritiqueRationaleItem[];
+  createdAt?: string;
+}
+
+export interface RenderResult {
+  kind: "kit" | "component" | "screen";
+  id: string;
+  hash: string;
+  viewport?: string;
+  theme?: string;
+  file?: string;
+  url?: string;
+  metrics?: Record<string, unknown>;
+  issues?: import("@design-agent/rules").Issue[];
+  createdAt?: string;
+}
+
+export interface CurrentHashes {
+  kit?: string | null;
+  screens?: Record<string, string>;
+}
+
+export type CritiqueStatus = "Missing" | "Stale" | "Current";
+
+export function getCritiqueForTarget(
+  critiques: Critique[] | undefined,
+  target: CritiqueTarget
+): Critique | undefined {
+  if (!critiques) return undefined;
+  return critiques.find((c) => {
+    if (target.kind === "kit") {
+      return c.target.kind === "kit";
+    }
+    return c.target.kind === "screen" && c.target.id === target.id;
+  });
+}
+
+export function getCurrentHashForTarget(
+  currentHashes: CurrentHashes | undefined,
+  target: CritiqueTarget
+): string | null {
+  if (!currentHashes) return null;
+  if (target.kind === "kit") {
+    return currentHashes.kit ?? null;
+  }
+  if (target.kind === "screen" && target.id) {
+    const screens = currentHashes.screens;
+    if (screens && target.id in screens) {
+      return screens[target.id] ?? null;
+    }
+  }
+  return null;
+}
+
+export function getCritiqueStatus(
+  critique: Critique | undefined,
+  currentHash: string | null
+): CritiqueStatus {
+  if (!critique) return "Missing";
+  if (currentHash && critique.hash === currentHash) return "Current";
+  return "Stale";
+}
+
 export interface CanvasState {
   project: import("@design-agent/rules").ProjectFile | null;
   tokens: import("@design-agent/rules").TokensFile | null;
@@ -55,6 +195,12 @@ export interface CanvasState {
   comments: import("@design-agent/rules").CommentsFile;
   validation: CanvasValidation;
   pendingReview: import("@design-agent/rules").Review | null;
+  guardrails?: Guardrails | null;
+  guardrailsIssues?: import("@design-agent/rules").Issue[];
+  guardrailsStatus?: GuardrailsStatus;
+  critiques?: Critique[];
+  renders?: RenderResult[];
+  currentHashes?: CurrentHashes;
 }
 
 export interface ChangeEventData {
@@ -62,7 +208,12 @@ export interface ChangeEventData {
   [key: string]: unknown;
 }
 
-export type CanvasView = "inspiration" | "tokens" | "kit" | "screens";
+export type CanvasView =
+  | "guardrails"
+  | "inspiration"
+  | "tokens"
+  | "kit"
+  | "screens";
 export type CanvasTheme = "light" | "dark";
 
 export interface CanvasSelection {

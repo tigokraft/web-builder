@@ -5,6 +5,7 @@ import type {
   CanvasTheme,
   CanvasSelection,
   CanvasTransform,
+  CritiqueTarget,
 } from "./types";
 
 export class CanvasStore {
@@ -20,6 +21,7 @@ export class CanvasStore {
   showResolved = $state<boolean>(false);
   rightPanelOpen = $state<boolean>(false);
   rightPanelTab = $state<"comments" | "issues">("comments");
+  activeCritiqueTarget = $state<CritiqueTarget | null>(null);
 
   #unsubscribe: (() => void) | null = null;
 
@@ -55,6 +57,9 @@ export class CanvasStore {
   }
 
   setView(view: CanvasView): void {
+    if (this.view !== view) {
+      this.activeCritiqueTarget = null;
+    }
     this.view = view;
   }
 
@@ -75,17 +80,29 @@ export class CanvasStore {
   }
 
   openThread(id: string): void {
+    this.activeCritiqueTarget = null;
     this.activeThreadId = id;
     this.rightPanelTab = "comments";
     this.rightPanelOpen = true;
   }
 
   openIssues(): void {
+    this.activeCritiqueTarget = null;
     this.rightPanelTab = "issues";
     this.rightPanelOpen = true;
   }
 
+  openCritique(target: CritiqueTarget): void {
+    this.rightPanelOpen = false;
+    this.activeCritiqueTarget = target;
+  }
+
+  closeCritique(): void {
+    this.activeCritiqueTarget = null;
+  }
+
   togglePanel(tab?: "comments" | "issues"): void {
+    this.activeCritiqueTarget = null;
     if (tab) {
       if (this.rightPanelOpen && this.rightPanelTab === tab) {
         this.rightPanelOpen = false;
@@ -100,6 +117,7 @@ export class CanvasStore {
 
   closePanel(): void {
     this.rightPanelOpen = false;
+    this.activeCritiqueTarget = null;
   }
 
   destroy(): void {

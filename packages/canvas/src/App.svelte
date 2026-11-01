@@ -3,6 +3,8 @@
   import { store } from "./lib/canvas-state.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import TokenSheet from "./components/TokenSheet.svelte";
+  import GuardrailsPanel from "./components/GuardrailsPanel.svelte";
+  import CritiquePanel from "./components/CritiquePanel.svelte";
   import Canvas from "./components/Canvas.svelte";
   import ComponentPreview from "./components/ComponentPreview.svelte";
   import ScreenPreview from "./components/ScreenPreview.svelte";
@@ -12,10 +14,16 @@
   import ReviewBar from "./components/ReviewBar.svelte";
   import Composer from "./components/Composer.svelte";
   import { computeKitFrames } from "./lib/layout";
+  import {
+    getCritiqueForTarget,
+    getCurrentHashForTarget,
+    getCritiqueStatus,
+  } from "./lib/types";
   import type {
     CanvasFrame,
     CommentTarget,
     CommentTargetKind,
+    CritiqueStatus,
   } from "./lib/types";
 
   let composerState = $state<{
@@ -28,6 +36,16 @@
     ...(store.state?.validation?.tokens?.issues ?? []),
     ...(store.state?.validation?.components?.issues ?? []),
   ]);
+
+  let kitCritique = $derived(
+    getCritiqueForTarget(store.state?.critiques, { kind: "kit" })
+  );
+  let kitCurrentHash = $derived(
+    getCurrentHashForTarget(store.state?.currentHashes, { kind: "kit" })
+  );
+  let kitCritiqueStatus = $derived<CritiqueStatus>(
+    getCritiqueStatus(kitCritique, kitCurrentHash)
+  );
 
   let errorCount = $derived(
     issues.filter((i) => i.severity === "error").length
@@ -235,6 +253,8 @@
         <div class="empty-state">
           <p class="empty-text error-text">{store.error}</p>
         </div>
+      {:else if store.view === "guardrails"}
+        <GuardrailsPanel />
       {:else if store.view === "tokens"}
         <TokenSheet />
       {:else if store.view === "kit"}
@@ -243,6 +263,19 @@
             <p class="empty-text">Kit appears here after the agent adds components</p>
           </div>
         {:else}
+          <div class="view-header">
+            <div class="view-header-left">
+              <span class="view-header-title">Kit</span>
+              <button
+                type="button"
+                class="critique-chip critique-chip-{kitCritiqueStatus.toLowerCase()}"
+                onclick={() => store.openCritique({ kind: "kit" })}
+                title="Open kit critique ({kitCritiqueStatus})"
+              >
+                Critique: {kitCritiqueStatus}
+              </button>
+            </div>
+          </div>
           <Canvas frames={kitFrames}>
             {#snippet body(frame)}
               {@const comp = componentMap.get(frame.id)}
@@ -281,7 +314,14 @@
       {/if}
     </main>
 
-    {#if store.rightPanelOpen}
+    {#if store.activeCritiqueTarget}
+      <aside class="panel critique-side-panel" aria-label="Critique panel">
+        <CritiquePanel
+          target={store.activeCritiqueTarget}
+          onClose={() => store.closeCritique()}
+        />
+      </aside>
+    {:else if store.rightPanelOpen}
       <aside class="panel" aria-label="Comments and issues panel">
         <CommentPanel {issues} onClose={() => store.closePanel()} />
       </aside>
@@ -489,5 +529,67 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .panel.critique-side-panel {
+    width: 360px;
+  }
+
+  .view-header {
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--ui-space-3);
+    border-bottom: 1px solid var(--ui-border);
+    background-color: var(--ui-surface);
+    flex-shrink: 0;
+  }
+
+  .view-header-left {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+  }
+
+  .view-header-title {
+    font-size: var(--ui-font-size-sm);
+    font-weight: 600;
+    color: var(--ui-text);
+  }
+
+  .critique-chip {
+    font-size: var(--ui-font-size-xs);
+    padding: 1px var(--ui-space-1);
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--ui-border);
+    background-color: var(--ui-surface);
+    color: var(--ui-text-muted);
+    cursor: pointer;
+    line-height: 1.4;
+    white-space: nowrap;
+    transition: background-color 0.1s ease, border-color 0.1s ease;
+  }
+
+  .critique-chip:hover {
+    background-color: var(--ui-surface-hover);
+  }
+
+  .critique-chip-current {
+    border-color: var(--ui-border-strong);
+    color: var(--ui-text);
+    background-color: var(--ui-surface-hover);
+  }
+
+  .critique-chip-stale {
+    border-color: var(--ui-warning);
+    background-color: var(--ui-warning-subtle);
+    color: var(--ui-warning-text);
+  }
+
+  .critique-chip-missing {
+    border-color: var(--ui-border);
+    color: var(--ui-text-muted);
+    background-color: var(--ui-surface);
   }
 </style>

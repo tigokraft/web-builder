@@ -11,6 +11,11 @@
   let kitCount = $derived(store.state?.components?.length ?? 0);
   let screensCount = $derived(store.state?.screens?.length ?? 0);
 
+  function openGuardrails() {
+    store.setView("guardrails");
+    store.select(null);
+  }
+
   function openInspiration() {
     store.setView("inspiration");
     store.select(null);
@@ -80,6 +85,17 @@
 
 <aside class="sidebar">
   <nav class="sections">
+    <!-- Guardrails -->
+    <div class="section">
+      <button
+        class="section-header"
+        class:active={store.view === "guardrails" && !store.selection}
+        onclick={openGuardrails}
+      >
+        <span class="section-title">Guardrails</span>
+      </button>
+    </div>
+
     <!-- Inspiration -->
     <div class="section">
       <button

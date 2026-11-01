@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { store } from "../lib/canvas-state.svelte";
-  import type { CanvasFrame } from "../lib/types";
+  import {
+    getCritiqueForTarget,
+    getCurrentHashForTarget,
+    getCritiqueStatus,
+  } from "../lib/types";
+  import type { CanvasFrame, CritiqueStatus } from "../lib/types";
 
   interface FrameProps {
     frame?: CanvasFrame;
@@ -29,12 +34,34 @@
     store.selection?.kind === kind && store.selection?.id === id
   );
 
+  let critique = $derived(
+    kind === "screen" && id
+      ? getCritiqueForTarget(store.state?.critiques, { kind: "screen", id })
+      : undefined
+  );
+  let currentHash = $derived(
+    kind === "screen" && id
+      ? getCurrentHashForTarget(store.state?.currentHashes, {
+          kind: "screen",
+          id,
+        })
+      : null
+  );
+  let critiqueStatus = $derived<CritiqueStatus | null>(
+    kind === "screen" && id ? getCritiqueStatus(critique, currentHash) : null
+  );
+
   function handleClick(e: MouseEvent) {
     if (store.commentMode) {
       return;
     }
     e.stopPropagation();
     store.select({ kind, id, source: "canvas" });
+  }
+
+  function handleCritiqueClick(e: MouseEvent) {
+    e.stopPropagation();
+    store.openCritique({ kind: "screen", id });
   }
 </script>
 
@@ -43,7 +70,17 @@
     {#if header}
       {@render header()}
     {:else}
-      {title}
+      <span class="frame-title-text">{title}</span>
+      {#if critiqueStatus}
+        <button
+          type="button"
+          class="critique-chip critique-chip-{critiqueStatus.toLowerCase()}"
+          onclick={handleCritiqueClick}
+          title="Open critique ({critiqueStatus})"
+        >
+          Critique: {critiqueStatus}
+        </button>
+      {/if}
     {/if}
   </div>
   <div
@@ -84,10 +121,53 @@
     font-size: var(--ui-font-size-sm);
     color: var(--ui-text-muted);
     line-height: var(--ui-line-height);
+    padding: 0 var(--ui-space-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-2);
+  }
+
+  .frame-title-text {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 0 var(--ui-space-1);
+  }
+
+  .critique-chip {
+    font-size: var(--ui-font-size-xs);
+    padding: 1px var(--ui-space-1);
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--ui-border);
+    background-color: var(--ui-surface);
+    color: var(--ui-text-muted);
+    cursor: pointer;
+    line-height: 1.4;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 0.1s ease, border-color 0.1s ease;
+  }
+
+  .critique-chip:hover {
+    background-color: var(--ui-surface-hover);
+  }
+
+  .critique-chip-current {
+    border-color: var(--ui-border-strong);
+    color: var(--ui-text);
+    background-color: var(--ui-surface-hover);
+  }
+
+  .critique-chip-stale {
+    border-color: var(--ui-warning);
+    background-color: var(--ui-warning-subtle);
+    color: var(--ui-warning-text);
+  }
+
+  .critique-chip-missing {
+    border-color: var(--ui-border);
+    color: var(--ui-text-muted);
+    background-color: var(--ui-surface);
   }
 
   .frame-body {
