@@ -9,33 +9,42 @@ Drive an agent-first design workflow where the agent drives design creation, the
 
 ## Hard Rules
 
+- Change design data only through the tools; never edit files under `design/` directly.
 - Never write app UI before the UI kit passes `validate` and the user approves it at the kit gate.
 - Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
+- Every declared state must look different from default.
 - Never mark a gate approved yourself.
 
 ## Workflow Stages
 
 ### 1. Brief
-Ask the user what the product is, who uses it, and which platforms to target (`web`, `iOS`, `Android`, `desktop`; multiple selections allowed). Ask directly; do not assume. Draft guardrails from the brief and inspiration (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)).
-- **Tools**: Call `project_set` with `name` and `platforms`. Call `guardrails_set`. Call `await_review` for gate `guardrails`.
-- **Exit Condition**: Project configuration is stored and user approves the `guardrails` gate before tokens are set.
+Ask the user what the product is, who uses it, and which platforms to target (`web`, `ios`, `android`, `desktop`; multiple selections allowed). Ask directly; do not assume.
+- **Tools**: Call `project_set` with `name` and `platforms`.
+- **Exit Condition**: Project configuration is stored.
 
 ### 2. Inspiration
 Ask for references: Pinterest boards (user connects their account; only their own boards are readable), live site URLs, screenshots, and Are.na channels. For URL references, the server opens the site in a headless browser (the URL plus up to 3 same-site pages, desktop and mobile), reads computed styles, and returns traits, measured values, and a draft token set; screenshots appear on the canvas Inspiration board. If `inspiration_add` returns pending, call `inspiration_get` with the id until it is captured. If it fails with a missing browser, tell the user the install command from the error. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Present the captured traits to the user and ask which to keep; the draft tokens are a starting point and still go through `validate` and the `tokens` gate.
 - **Tools**: Call `inspiration_add` with `kind` (`pinterest`, `url`, `image`, `arena`, or `dribbble`). Call `inspiration_get` with `id`.
 - **Exit Condition**: User confirms which concrete traits to retain.
 
-### 3. Tokens
+### 3. Guardrails
+Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`.
+- **Tools**: Call `guardrails_set`. Call `await_review` for gate `guardrails`.
+- **Exit Condition**: User approves the `guardrails` gate before tokens are set.
+
+### 4. Tokens
 Build primitives first, then semantic tokens in light and dark modes:
 - `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.divider.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
 - `space.*`, `radius.*`, `font.*`, `size.control.*`, `shadow.*`, `motion.*`
+`tokens_set` merges by default; `replace: true` replaces the whole file; the result lists groups added, changed, removed.
+`validate` rule `tokens-incomplete` requires tokens under `color.text`, `color.surface` or `color.bg`, `font.family`, `font.size`, `space` or `spacing`, and `radius`.
 - **Tools**: Call `tokens_set`. Fix every `validate` error. Call `canvas_open`, then call `await_review` for gate `tokens`.
 - **Exit Condition**: `validate` passes with zero errors and user approves the `tokens` gate.
 
-### 4. Kit
+### 5. Kit
 Build components in this exact order:
 1. button
 2. icon button
@@ -51,16 +60,17 @@ Build components in this exact order:
 12. toast
 13. empty state
 14. skeleton
+Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default.
 End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for the kit, then call `await_review`.
-- **Tools**: Call `component_upsert` for each component. Call `validate`. Call `render_check`. Call `critique_submit` with target `kit` and the latest render hash. Call `await_review` for gate `kit`.
+- **Tools**: Call `component_upsert` for each component. Call `validate`. Call `render_check`. Call `critique_submit` with target `{ kind: "kit", id: "kit" }` and the latest render hash. Call `await_review` for gate `kit`.
 - **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
-### 5. Screens
-Compose screens exclusively from approved kit components. End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
+### 6. Screens
+Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
 - **Tools**: Call `screen_upsert` for each screen. Call `render_check`. Call `critique_submit` for each screen with its latest render hash. Call `await_review` for gate `screens`.
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
-### 6. Build
+### 7. Build
 Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation. Recommend the lint plugin for CI.
 - **Tools**: Call `export` with target format (`css`, `tailwind`, `swift`, `compose`). Call `validate`.
 - **Exit Condition**: UI implementation matches screens, preview routes load in canvas iframes, and `validate` passes.
@@ -71,6 +81,10 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 - When `await_review` returns pending, call `await_review` again.
 - Read every comment, change what it asks, and call `reply_comment` once per thread with one or two sentences describing what changed.
 - Call `get_feedback` between gates to inspect unblocked user notes or comments.
+
+## Tool Calls
+
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 

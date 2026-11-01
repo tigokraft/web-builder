@@ -10,7 +10,7 @@ Guardrails define machine-enforced constraints in `design/guardrails.json`. They
 - `fonts`: `maxFamilies` (number), `allowedFamilies` (string array), `severity` (`"error"` | `"warning"`).
 - `radius`: `maxPx` (number), `allowedPx` (number array), `severity` (`"error"` | `"warning"`). Pill radii (>= 9999px) are exempt.
 - `color`: `maxAccents` (number), `severity` (`"error"` | `"warning"`).
-- `layout`: `profile` (`"marketing"` | `"dashboard"` | `"mobile"`), `minWhitespaceRatio` (number 0 to 1), `maxDistinctFontSizes` (number), `maxAlignmentEdges` (number), `maxDistinctColors` (number), `severity` (`"error"` | `"warning"`).
+- `layout`: `profile` (`"marketing"` | `"dashboard"` | `"mobile"` as project default), optional `profiles` map (`marketing`, `dashboard`, `mobile`) for per-profile threshold overrides, `minWhitespaceRatio` (number 0 to 1), `maxDistinctFontSizes` (number), `maxAlignmentEdges` (number), `maxDistinctColors` (number), `severity` (`"error"` | `"warning"`).
 - `forbid`: Array of objects with `id` (string), `description` (string), optional `pattern` (regex source string), and optional `severity` (`"error"` | `"warning"`).
 - `notes`: Array of plain-language strings.
 
@@ -19,11 +19,14 @@ Rules not modeled as explicit schema fields (such as font weight counts or banni
 ## Layout Measurement and Profiles
 
 - Layout metrics are measured per viewport-height band; the worst band across the rendered document is reported.
-- `profile` selects baseline layout defaults:
+- Baseline profile defaults:
   - `marketing`: `minWhitespaceRatio` 0.45 (first viewport 0.30), 6 font sizes, 10 alignment edges, 5 text colors.
   - `dashboard`: `minWhitespaceRatio` 0.35, 8 font sizes, 20 alignment edges, 7 text colors.
   - `mobile`: `minWhitespaceRatio` 0.40, 7 font sizes, 8 alignment edges, 6 text colors.
-- Explicit numbers configured in `layout` override the profile defaults.
+- Per-screen layout profile: `screen_upsert` takes `screen.profile` (`marketing`, `dashboard`, or `mobile`).
+- `guardrails` `layout.profile` is the project default.
+- `guardrails` `layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`.
+- Priority: `layout.profiles[screen.profile]` overrides top-level `layout` settings, which override baseline profile defaults.
 
 ## Severity Semantics
 
@@ -53,6 +56,58 @@ When `pattern` is omitted in a `forbid` entry, `validateGuardrails` resolves the
 - **Notes**: Capture non-measurable qualitative invariants (column width limits, header behavior, status indicators).
 
 ## JSON Examples
+
+### Multi-Profile Project (Marketing and Dashboard)
+
+Project default layout profile is `dashboard`. Screens override profile via `screen.profile` in `screen_upsert`:
+- Landing page (`screen.profile: "marketing"`): enforces `profiles.marketing` (`minWhitespaceRatio: 0.5`, 6 font sizes, 10 alignment edges).
+- Dashboard overview (`screen.profile: "dashboard"`): enforces `profiles.dashboard` (`minWhitespaceRatio: 0.35`, 8 font sizes, 18 alignment edges).
+
+```json
+{
+  "version": 1,
+  "fonts": {
+    "maxFamilies": 2,
+    "allowedFamilies": ["Inter", "Newsreader"],
+    "severity": "error"
+  },
+  "radius": {
+    "maxPx": 8,
+    "allowedPx": [0, 4, 8],
+    "severity": "error"
+  },
+  "color": {
+    "maxAccents": 1,
+    "severity": "error"
+  },
+  "layout": {
+    "profile": "dashboard",
+    "profiles": {
+      "marketing": {
+        "minWhitespaceRatio": 0.5,
+        "maxDistinctFontSizes": 6,
+        "maxAlignmentEdges": 10
+      },
+      "dashboard": {
+        "minWhitespaceRatio": 0.35,
+        "maxDistinctFontSizes": 8,
+        "maxAlignmentEdges": 18
+      }
+    },
+    "severity": "error"
+  },
+  "forbid": [
+    {
+      "id": "gradient",
+      "description": "Gradients prohibited on controls and surfaces."
+    }
+  ],
+  "notes": [
+    "Landing page uses marketing profile with high whitespace ratio.",
+    "Dashboard screens use dashboard profile with dense layout thresholds."
+  ]
+}
+```
 
 ### Calm Editorial Product
 

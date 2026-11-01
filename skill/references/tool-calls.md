@@ -1,0 +1,296 @@
+# Tool Calls
+
+Minimal JSON examples for each tool registered in the design-agent MCP server. Use canonical parameter names.
+
+## project_set
+
+Configure project name and target platforms during stage 1 (Brief).
+
+```json
+{
+  "name": "Acme App",
+  "platforms": ["web", "ios"]
+}
+```
+
+## inspiration_add
+
+Add an inspiration reference during stage 2 (Inspiration). Automated capture runs for URLs.
+
+```json
+{
+  "kind": "url",
+  "source": "https://example.com",
+  "traits": ["4px radius", "single warm accent"]
+}
+```
+
+## inspiration_get
+
+Check status or read extracted computed styles and traits for an inspiration item by ID.
+
+```json
+{
+  "id": "e3b0c442-98fc-1c14-9afb-4c8996fb9242"
+}
+```
+
+## guardrails_set
+
+Save guardrails during stage 3 (Guardrails).
+
+```json
+{
+  "guardrails": {
+    "version": 1,
+    "fonts": {
+      "maxFamilies": 2,
+      "allowedFamilies": ["Inter", "Newsreader"],
+      "severity": "error"
+    },
+    "radius": {
+      "maxPx": 8,
+      "allowedPx": [0, 4, 8],
+      "severity": "error"
+    },
+    "color": {
+      "maxAccents": 1,
+      "severity": "error"
+    },
+    "layout": {
+      "profile": "dashboard",
+      "profiles": {
+        "marketing": {
+          "minWhitespaceRatio": 0.5,
+          "maxDistinctFontSizes": 6,
+          "maxAlignmentEdges": 10
+        },
+        "dashboard": {
+          "minWhitespaceRatio": 0.35,
+          "maxDistinctFontSizes": 8,
+          "maxAlignmentEdges": 18
+        }
+      },
+      "severity": "error"
+    }
+  }
+}
+```
+
+## tokens_set
+
+Write design tokens during stage 4 (Tokens). Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
+
+```json
+{
+  "tokens": {
+    "color": {
+      "text": {
+        "primary": {
+          "$value": "#111827",
+          "$type": "color"
+        }
+      },
+      "surface": {
+        "base": {
+          "$value": "#ffffff",
+          "$type": "color"
+        }
+      }
+    },
+    "font": {
+      "family": {
+        "base": {
+          "$value": "Inter, sans-serif",
+          "$type": "fontFamily"
+        }
+      },
+      "size": {
+        "base": {
+          "$value": "16px",
+          "$type": "dimension"
+        }
+      }
+    },
+    "space": {
+      "4": {
+        "$value": "16px",
+        "$type": "dimension"
+      }
+    },
+    "radius": {
+      "sm": {
+        "$value": "4px",
+        "$type": "dimension"
+      }
+    }
+  }
+}
+```
+
+## component_upsert
+
+Create or update a kit component during stage 5 (Kit). Every declared state must look different from default.
+
+```json
+{
+  "component": {
+    "id": "button",
+    "name": "Button",
+    "html": "<button class=\"btn\">Submit</button>",
+    "states": {
+      "hover": "<button class=\"btn btn--hover\">Submit</button>",
+      "pressed": "<button class=\"btn btn--pressed\">Submit</button>",
+      "focus": "<button class=\"btn btn--focus\">Submit</button>",
+      "disabled": "<button class=\"btn\" disabled>Submit</button>"
+    }
+  }
+}
+```
+
+## component_remove
+
+Remove a component from the kit by ID.
+
+```json
+{
+  "id": "button"
+}
+```
+
+## screen_upsert
+
+Create or update a screen during stage 6 (Screens). Set `profile` to `marketing`, `dashboard`, or `mobile`.
+
+```json
+{
+  "screen": {
+    "id": "overview",
+    "name": "Overview",
+    "profile": "dashboard",
+    "components": ["button"],
+    "html": "<main class=\"p-6\"><h1 class=\"text-xl\">Overview</h1><button class=\"btn\">Submit</button></main>"
+  }
+}
+```
+
+## validate
+
+Run deterministic validation across tokens, components, copy, and guardrails. Takes no parameters.
+
+```json
+{}
+```
+
+## canvas_open
+
+Get the local canvas URL to share with the user. Takes no parameters.
+
+```json
+{}
+```
+
+## render_check
+
+Render target documents headlessly and measure metrics. `target` is an object with `kind` (`"kit"`, `"component"`, or `"screen"`) and optional `id`.
+
+```json
+{
+  "target": {
+    "kind": "kit"
+  }
+}
+```
+
+Screen render example:
+
+```json
+{
+  "target": {
+    "kind": "screen",
+    "id": "overview"
+  }
+}
+```
+
+## critique_submit
+
+Submit self-critique for kit or screen. Requires matching render hash. The hash is the value render_check returned for this target. Checklist requires at least 10 items each with `id`, `pass`, and `evidence` (2 shown below; minimum 10). Strengths and weaknesses hold at most 3 items each.
+
+```json
+{
+  "target": {
+    "kind": "kit",
+    "id": "kit"
+  },
+  "hash": "a1b2c3d4e5f60718",
+  "checklist": [
+    {
+      "id": "hierarchy-focal-point",
+      "pass": true,
+      "evidence": "Primary button in hero is dominant saliency peak under 8px blur."
+    },
+    {
+      "id": "space-alignment-edges",
+      "pass": true,
+      "evidence": "2 left alignment edges measured across controls column; within 3-edge limit."
+    }
+  ],
+  "strengths": [
+    "Single accent hue focuses attention on main call to action."
+  ],
+  "weaknesses": [
+    "Secondary button border contrast is near minimum threshold in dark mode."
+  ],
+  "fixes": [
+    "Boosted dark mode border token contrast."
+  ],
+  "rationale": [
+    {
+      "decision": "Single accent palette",
+      "why": "Restricts bright color to primary action for quick visual orientation.",
+      "rejected": ["Multi-color scheme that diluted focal hierarchy."],
+      "tradeoff": "Status tags rely on icons and text rather than distinct accents."
+    }
+  ]
+}
+```
+
+## await_review
+
+Request human review at a gate (`guardrails`, `tokens`, `kit`, or `screens`).
+
+```json
+{
+  "gate": "guardrails"
+}
+```
+
+## get_feedback
+
+Check for open and unsent canvas review comments between gates. Takes no parameters.
+
+```json
+{}
+```
+
+## reply_comment
+
+Reply to a pinned review comment thread on canvas. Use `parentId`, not `commentId`.
+
+```json
+{
+  "parentId": "c-101",
+  "body": "Updated button padding to 12px horizontal per feedback."
+}
+```
+
+## export
+
+Export design tokens to code formats (`css`, `tailwind`, `swift`, `compose`).
+
+```json
+{
+  "format": "css"
+}
+```

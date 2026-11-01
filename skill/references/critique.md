@@ -17,7 +17,7 @@ Run the loop on rendered UI to find defects, submit checkable evidence, and atta
 Do not verify these properties in self-critique; `validate` enforces them deterministically:
 - Contrast ratios: text (`contrast-text`) and graphical UI (`contrast-ui`) [WCAG 2.2 SC 1.4.3, 1.4.11].
 - Interactive target sizes: 24px, 44pt, or 48dp minimum bounds (`hit-target`) [WCAG 2.2 SC 2.5.8, Apple HIG, Material 3].
-- Component state coverage: default, hover, pressed, focus-visible, disabled, loading, empty, error (`states`) [Material 3].
+- Component state coverage: default, hover, pressed, focus-visible, disabled, loading, empty, error (`states`) [Material 3]. The `render_check` rule `states-identical` (error, blocks the kit gate) flags when a declared state renders the same as default.
 - Dark mode values: token definitions in `$extensions.design-agent.modes.dark` (`dark-mode`) [W3C DTCG].
 
 ## Checklist
@@ -54,6 +54,7 @@ Do not verify these properties in self-critique; `validate` enforces them determ
 
 ### Consistency
 
+- `consistency-states`: Each declared state differs visibly from default; loading, empty, and error carry their own content. *(Backed by render_check rule: `states-identical`)* [Material 3] [Syn]
 - `consistency-role-appearance`: Elements with the same role share identical radius, height, padding, and type scale. [Design system practice]
 - `consistency-control-heights`: Interactive control heights use at most 3 distinct values per screen. [Syn]
 - `consistency-kit-only`: Every visible UI element instantiates an approved kit component; one-offs are prohibited without approved rationale. [Design system practice]
