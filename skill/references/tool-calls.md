@@ -130,20 +130,24 @@ Write design tokens during stage 4 (Tokens). Merges by default; pass `"replace":
 
 ## component_upsert
 
-Create or update a kit component during stage 5 (Kit). Every declared state must look different from default.
+Create or update a kit component during stage 5 (Kit). Every declared state must look different from default. The component html is rendered once per state inside a wrapper div with class `state-NAME` and attribute `data-state="NAME"`.
 
 ```json
 {
   "component": {
     "id": "button",
     "name": "Button",
-    "html": "<button class=\"btn\">Submit</button>",
-    "states": {
-      "hover": "<button class=\"btn btn--hover\">Submit</button>",
-      "pressed": "<button class=\"btn btn--pressed\">Submit</button>",
-      "focus": "<button class=\"btn btn--focus\">Submit</button>",
-      "disabled": "<button class=\"btn\" disabled>Submit</button>"
-    }
+    "description": "Primary action button with interactive and loading states",
+    "variants": ["primary"],
+    "states": ["default", "hover", "pressed", "focus", "disabled", "loading"],
+    "tokens": [
+      "color.accent.base",
+      "color.accent.hover",
+      "color.accent.pressed",
+      "color.accent.focus",
+      "color.text.inverse"
+    ],
+    "html": "<style>.btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border: none; border-radius: 4px; background: var(--color-accent-base); color: var(--color-text-inverse); cursor: pointer; } [data-state=\"hover\"] .btn { background: var(--color-accent-hover); } [data-state=\"pressed\"] .btn { background: var(--color-accent-pressed); } [data-state=\"focus\"] .btn { outline: 2px solid var(--color-accent-focus); outline-offset: 2px; } [data-state=\"disabled\"] .btn { opacity: 0.5; cursor: not-allowed; } .btn .spinner { display: none; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; } [data-state=\"loading\"] .btn .spinner { display: inline-block; }</style><button class=\"btn\"><span class=\"spinner\" aria-hidden=\"true\"></span><span>Submit</span></button>"
   }
 }
 ```
@@ -192,13 +196,24 @@ Get the local canvas URL to share with the user. Takes no parameters.
 
 ## render_check
 
-Render target documents headlessly and measure metrics. `target` is an object with `kind` (`"kit"`, `"component"`, or `"screen"`) and optional `id`.
+Render target documents headlessly and measure metrics. `target` is an object with `kind` (`"kit"`, `"component"`, or `"screen"`) and optional `id`. The rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block kit and screens gates (intentional overlap is exempted by `data-allow-overlap`).
 
 ```json
 {
   "target": {
     "kind": "kit"
   }
+}
+```
+
+Kit render with desktop and mobile viewports:
+
+```json
+{
+  "target": {
+    "kind": "kit"
+  },
+  "viewports": ["desktop", "mobile"]
 }
 ```
 

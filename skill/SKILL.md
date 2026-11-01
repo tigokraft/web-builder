@@ -63,7 +63,10 @@ Build components in this exact order:
 13. empty state
 14. skeleton
 Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default.
-End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for the kit, then call `await_review`.
+
+The renderer repeats component `html` once per state inside a wrapper `div` with class `state-NAME` and attribute `data-state="NAME"`. Style states with selectors such as `[data-state="hover"] .btn` or `.state-hover .btn` inside a `<style>` element in the component HTML; loading, empty, and error states include their own visible elements hidden by default and displayed under their state wrapper (for example a spinner element hidden by default and displayed under `[data-state="loading"]`). The `render_check` rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block the kit and screens gates; intentional overlap is exempted by putting the `data-allow-overlap` attribute on a container.
+
+End with: call `render_check` with viewports desktop and mobile so components are checked at 360px, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for the kit, then call `await_review`.
 - **Tools**: Call `component_upsert` for each component. Call `validate`. Call `render_check`. Call `critique_submit` with target `{ kind: "kit", id: "kit" }` and the latest render hash. Call `await_review` for gate `kit`.
 - **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
