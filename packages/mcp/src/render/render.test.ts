@@ -10,6 +10,7 @@ import type {
 } from "@design-agent/rules";
 import { launchBrowser } from "../capture/browser.js";
 import { DesignStore, type Screen } from "../storage.js";
+import type { TextDefectFindings } from "./defects.js";
 import { readRenderIndex, renderTarget } from "./render.js";
 
 vi.mock("../capture/browser.js", () => {
@@ -17,6 +18,12 @@ vi.mock("../capture/browser.js", () => {
     launchBrowser: vi.fn(),
   };
 });
+
+const noDefects: TextDefectFindings = {
+  overlaps: [],
+  clipped: [],
+  overflow: null,
+};
 
 describe("renderTarget", () => {
   let tempDir: string;
@@ -60,6 +67,9 @@ describe("renderTarget", () => {
           fn.toString().includes("document.fonts")
         ) {
           return undefined;
+        }
+        if (typeof fn === "function" && fn.name === "detectTextDefects") {
+          return noDefects;
         }
         return currentLayout;
       }),
@@ -597,6 +607,9 @@ describe("renderTarget", () => {
           ) {
             return undefined;
           }
+          if (typeof fn === "function" && fn.name === "detectTextDefects") {
+            return noDefects;
+          }
           return currentLayout;
         }),
         screenshot: vi.fn().mockResolvedValue(fakePngBuffer),
@@ -727,5 +740,211 @@ describe("renderTarget", () => {
         true
       );
     });
+  });
+});
+
+describe("renderTarget text defects (real Chromium)", () => {
+  let tempDir: string;
+  let store: DesignStore;
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-defects-test-")
+    );
+    store = new DesignStore(tempDir);
+    const actual = await vi.importActual<typeof import("../capture/browser.js")>(
+      "../capture/browser.js"
+    );
+    vi.mocked(launchBrowser).mockImplementation(actual.launchBrowser);
+    await store.writeProject({
+      name: "Defects",
+      platforms: ["web"],
+      stage: "screens",
+      inspiration: [],
+    });
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  async function renderComponentHtml(
+    html: string,
+    viewport: "desktop" | "mobile" = "desktop"
+  ) {
+    await store.upsertComponent({
+      id: "probe",
+      name: "Probe",
+      description: "Probe",
+      variants: ["default"],
+      states: ["default"],
+      tokens: [],
+      html,
+    });
+    return renderTarget(store, {
+      target: { kind: "component", id: "probe" },
+      viewports: [viewport],
+      theme: "light",
+    });
+  }
+
+  function rules(result: { issues: Array<{ rule: string }> }, rule: string) {
+    return result.issues.filter((i) => i.rule === rule);
+  }
+
+  it("reports absolutely positioned texts that overlap", async () => {
+    const result = await renderComponentHtml(
+      `<div style="position:relative;height:60px">
+         <span style="position:absolute;left:0;top:0">Quarterly revenue</span>
+         <span style="position:absolute;left:20px;top:2px">Total balance</span>
+       </div>`
+    );
+    const issues = rules(result, "text-overlap");
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: "error",
+      path: "components.probe.desktop.light",
+    });
+    expect(issues[0]!.message).toContain("Quarterly revenue");
+    expect(issues[0]!.message).toContain("Total balance");
+    expect(issues[0]!.message).toContain("desktop light");
+    expect(issues[0]!.fix).toContain("data-allow-overlap");
+  });
+
+  it("does not report stacked paragraphs, tight lines or a normal flex row", async () => {
+    const result = await renderComponentHtml(
+      `<p style="margin:0;line-height:1">First line of copy</p>
+       <p style="margin:0;line-height:1">Second line of copy</p>
+       <p>Paragraph with <b>bold</b> and <a href="#">a link</a> inside.</p>
+       <div style="display:flex;justify-content:space-between;gap:8px">
+         <span>Coffee</span><span>$4.50</span>
+       </div>
+       <span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;overflow:hidden">JD</span>`
+    );
+    expect(rules(result, "text-overlap")).toEqual([]);
+    expect(rules(result, "text-clipped")).toEqual([]);
+    expect(rules(result, "horizontal-overflow")).toEqual([]);
+  });
+
+  it("reports a nowrap badge squeezed against an amount", async () => {
+    const result = await renderComponentHtml(
+      `<div style="display:flex;width:140px;gap:0">
+         <span style="white-space:nowrap;min-width:0;padding:2px 6px;background:#eee">Pending review</span>
+         <span style="white-space:nowrap">$1,234.50</span>
+       </div>`
+    );
+    const issues = rules(result, "text-overlap");
+    expect(issues).toHaveLength(1);
+    expect(issues[0]!.message).toContain("Pending review");
+    expect(issues[0]!.message).toContain("$1,234.50");
+  });
+
+  it("reports nowrap text cut off by overflow hidden", async () => {
+    const result = await renderComponentHtml(
+      `<div style="width:80px;overflow:hidden;white-space:nowrap">A very long label that does not fit</div>`
+    );
+    const issues = rules(result, "text-clipped");
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ severity: "error" });
+    expect(issues[0]!.message).toContain("A very long label");
+  });
+
+  it("accepts ellipsis and line clamp truncation and does not overlap the neighbour", async () => {
+    const result = await renderComponentHtml(
+      `<div style="display:flex;width:200px">
+         <div style="width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A very long label that does not fit</div>
+         <span>$9.99</span>
+       </div>
+       <div style="width:120px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">
+         Lots of words that wrap over many lines inside a narrow clamped box for sure
+       </div>
+       <span style="position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap">Screen reader only</span>`
+    );
+    expect(rules(result, "text-clipped")).toEqual([]);
+    expect(rules(result, "text-overlap")).toEqual([]);
+  });
+
+  it("reports content wider than the mobile viewport on a screen", async () => {
+    await store.upsertScreen({
+      id: "wide",
+      name: "Wide",
+      html: `<main><div style="width:600px;height:40px;background:#ccc">Fixed</div></main>`,
+      components: [],
+    });
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "wide" },
+      viewports: ["desktop", "mobile"],
+      theme: "light",
+    });
+    const issues = rules(result, "horizontal-overflow");
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: "error",
+      path: "screens.wide.mobile.light",
+    });
+    expect(issues[0]!.message).toContain("mobile light");
+    const mobile = result.entries.find((e) => e.viewport === "mobile");
+    expect(mobile!.issues.some((i) => i.rule === "horizontal-overflow")).toBe(
+      true
+    );
+  });
+
+  it("lets data-allow-overlap suppress an intentional overlap", async () => {
+    const result = await renderComponentHtml(
+      `<div data-allow-overlap style="position:relative;height:60px">
+         <span style="position:absolute;left:0;top:0">Quarterly revenue</span>
+         <span style="position:absolute;left:20px;top:2px">Total balance</span>
+       </div>`
+    );
+    expect(rules(result, "text-overlap")).toEqual([]);
+  });
+
+  it("collapses the same defect repeated across states", async () => {
+    await store.upsertComponent({
+      id: "probe",
+      name: "Probe",
+      description: "Probe",
+      variants: ["default"],
+      states: ["default", "hover", "focus"],
+      tokens: [],
+      html: `<div style="width:80px;overflow:hidden;white-space:nowrap">A very long label that does not fit</div>`,
+    });
+    const result = await renderTarget(store, {
+      target: { kind: "component", id: "probe" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+    expect(rules(result, "text-clipped")).toHaveLength(1);
+  });
+
+  it("puts component defects on the kit render entry so the kit gate blocks", async () => {
+    await store.upsertComponent({
+      id: "probe",
+      name: "Probe",
+      description: "Probe",
+      variants: ["default"],
+      states: ["default"],
+      tokens: [],
+      html: `<div style="position:relative;height:60px">
+               <span style="position:absolute;left:0;top:0">Quarterly revenue</span>
+               <span style="position:absolute;left:20px;top:2px">Total balance</span>
+             </div>`,
+    });
+    const result = await renderTarget(store, {
+      target: { kind: "kit" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+    const marker = result.entries.find((e) => e.kind === "kit" && e.id === "kit");
+    expect(
+      marker!.issues.some(
+        (i) => i.rule === "text-overlap" && i.severity === "error"
+      )
+    ).toBe(true);
   });
 });

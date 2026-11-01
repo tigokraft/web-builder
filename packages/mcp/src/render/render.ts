@@ -18,6 +18,7 @@ import type { Page } from "playwright-core";
 import { launchBrowser } from "../capture/browser.js";
 import { tokensToCss } from "../css.js";
 import type { DesignStore } from "../storage.js";
+import { detectTextDefects, type TextDefectFindings } from "./defects.js";
 import { type RenderTargetKind, versionHash } from "./hash.js";
 import { measureDocument } from "./measure.js";
 
@@ -207,6 +208,64 @@ async function findIdenticalStates(
   return issues;
 }
 
+const MAX_DEFECT_ISSUES_PER_RULE = 5;
+
+/**
+ * Turns raw in-page findings into error issues. States of a component repeat
+ * the same html, so identical findings are collapsed; each rule is capped so a
+ * broken layout does not bury the other issues.
+ */
+function defectIssues(
+  findings: TextDefectFindings,
+  evalPath: string,
+  viewport: ViewportName,
+  theme: "light" | "dark"
+): Issue[] {
+  const where = `at ${viewport} ${theme}`;
+  const issues: Issue[] = [];
+  const seen = new Set<string>();
+  const counts = new Map<string, number>();
+  const push = (issue: Issue): void => {
+    const key = `${issue.rule}:${issue.message}`;
+    if (seen.has(key)) return;
+    const count = counts.get(issue.rule) ?? 0;
+    if (count >= MAX_DEFECT_ISSUES_PER_RULE) return;
+    seen.add(key);
+    counts.set(issue.rule, count + 1);
+    issues.push(issue);
+  };
+
+  for (const o of findings.overlaps) {
+    push({
+      rule: "text-overlap",
+      severity: "error",
+      path: evalPath,
+      message: `Text "${o.a}" overlaps "${o.b}" ${where}.`,
+      fix: "Give the two texts their own space: fixed column widths, min-width: 0 with wrapping or ellipsis on the flexible one, a gap between them, or let the text wrap. Add data-allow-overlap on an ancestor only when the overlap is intentional.",
+    });
+  }
+  for (const c of findings.clipped) {
+    push({
+      rule: "text-clipped",
+      severity: "error",
+      path: evalPath,
+      message: `Text "${c.text}" is cut off by overflow hidden (${c.axis}) ${where}.`,
+      fix: "Let the text wrap, widen or lengthen its box, or add text-overflow: ellipsis (or -webkit-line-clamp) if truncation is intended.",
+    });
+  }
+  if (findings.overflow) {
+    const { scrollWidth, viewportWidth } = findings.overflow;
+    push({
+      rule: "horizontal-overflow",
+      severity: "error",
+      path: evalPath,
+      message: `Content is ${scrollWidth}px wide in a ${viewportWidth}px viewport ${where}, so the page scrolls sideways.`,
+      fix: "Replace fixed widths with max-width: 100% or fluid units, add min-width: 0 to flex and grid children, and let rows wrap or stack at narrow widths.",
+    });
+  }
+  return issues;
+}
+
 export async function renderTarget(
   store: DesignStore,
   input: RenderTargetInput
@@ -392,6 +451,7 @@ export async function renderTarget(
           let screenshotBuffer: Buffer;
           let layout: MeasuredLayout;
           let stateIssues: Issue[] = [];
+          let defects: TextDefectFindings;
 
           try {
             const page = await context.newPage();
@@ -404,6 +464,7 @@ export async function renderTarget(
             })) as Buffer;
 
             layout = await page.evaluate(measureDocument);
+            defects = await page.evaluate(detectTextDefects);
 
             if (doc.isComponent) {
               stateIssues = await findIdenticalStates(
@@ -445,13 +506,17 @@ export async function renderTarget(
             }
           });
 
+          const textIssues = defectIssues(defects, evalPath, viewport, theme);
+
           const entryIssues = [
             ...layoutIssues,
             ...docGuardrailIssues,
             ...stateIssues,
+            ...textIssues,
           ];
-          allIssues.push(...layoutIssues, ...stateIssues);
+          allIssues.push(...layoutIssues, ...stateIssues, ...textIssues);
           kitStateIssues.push(...stateIssues);
+          if (doc.isComponent) kitStateIssues.push(...textIssues);
 
           const fileName = `${doc.kind}-${doc.id}-${targetHash}-${viewport}-${theme}.png`;
           const fullPath = path.join(rendersDir, fileName);
