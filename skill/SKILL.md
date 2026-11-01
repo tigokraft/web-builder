@@ -10,6 +10,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 ## Hard Rules
 
 - Never write app UI before the UI kit passes `validate` and the user approves it at the kit gate.
+- Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
@@ -18,9 +19,9 @@ Drive an agent-first design workflow where the agent drives design creation, the
 ## Workflow Stages
 
 ### 1. Brief
-Ask the user what the product is, who uses it, and which platforms to target (`web`, `iOS`, `Android`, `desktop`; multiple selections allowed). Ask directly; do not assume.
-- **Tools**: Call `project_set` with `name` and `platforms`.
-- **Exit Condition**: Project configuration is stored and confirmed by the user.
+Ask the user what the product is, who uses it, and which platforms to target (`web`, `iOS`, `Android`, `desktop`; multiple selections allowed). Ask directly; do not assume. Draft guardrails from the brief and inspiration (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)).
+- **Tools**: Call `project_set` with `name` and `platforms`. Call `guardrails_set`. Call `await_review` for gate `guardrails`.
+- **Exit Condition**: Project configuration is stored and user approves the `guardrails` gate before tokens are set.
 
 ### 2. Inspiration
 Ask for references: Pinterest boards (user connects their account; only their own boards are readable), live site URLs, screenshots, and Are.na channels. For URL references, the server opens the site in a headless browser (the URL plus up to 3 same-site pages, desktop and mobile), reads computed styles, and returns traits, measured values, and a draft token set; screenshots appear on the canvas Inspiration board. If `inspiration_add` returns pending, call `inspiration_get` with the id until it is captured. If it fails with a missing browser, tell the user the install command from the error. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Present the captured traits to the user and ask which to keep; the draft tokens are a starting point and still go through `validate` and the `tokens` gate.
@@ -50,13 +51,14 @@ Build components in this exact order:
 12. toast
 13. empty state
 14. skeleton
-- **Tools**: Call `component_upsert` for each component. Call `validate`. Call `await_review` for gate `kit`.
-- **Exit Condition**: `validate` passes and user approves the `kit` gate.
+End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for the kit, then call `await_review`.
+- **Tools**: Call `component_upsert` for each component. Call `validate`. Call `render_check`. Call `critique_submit` with target `kit` and the latest render hash. Call `await_review` for gate `kit`.
+- **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
 ### 5. Screens
-Compose screens exclusively from approved kit components.
-- **Tools**: Call `screen_upsert` for each screen. Call `await_review` for gate `screens`.
-- **Exit Condition**: User approves the `screens` gate.
+Compose screens exclusively from approved kit components. End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
+- **Tools**: Call `screen_upsert` for each screen. Call `render_check`. Call `critique_submit` for each screen with its latest render hash. Call `await_review` for gate `screens`.
+- **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
 ### 6. Build
 Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation. Recommend the lint plugin for CI.
@@ -79,6 +81,11 @@ Load only the overlay files for the platforms selected in `project_set`:
 - Android: [references/material3.md](references/material3.md)
 Do not load references for unselected platforms.
 
+## Guardrails and Critique
+
+- Load [references/guardrails.md](references/guardrails.md) when drafting or editing guardrails.
+- Load [references/critique.md](references/critique.md) when running the self-critique loop.
+
 ## Writing
 
 Read [references/writing.md](references/writing.md). Follow these rules across UI copy, documentation, canvas replies, and your own messages:
@@ -93,6 +100,7 @@ Read [references/writing.md](references/writing.md). Follow these rules across U
 If the design-agent MCP server is unavailable, manage files and gates manually:
 - Store design data directly under repository `design/`:
   - `design/project.json`
+  - `design/guardrails.json`
   - `design/tokens.json` (in W3C DTCG format)
   - `design/components.json`
   - `design/screens/`
