@@ -59,6 +59,36 @@ function isNodeError(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && "code" in err;
 }
 
+class DirMutex {
+  private waitChain: Promise<void> = Promise.resolve();
+
+  async lock(): Promise<() => void> {
+    let release!: () => void;
+    const ticket = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const previous = this.waitChain;
+    this.waitChain = previous.then(
+      () => ticket,
+      () => ticket
+    );
+    await previous;
+    return release;
+  }
+}
+
+const dirMutexMap = new Map<string, DirMutex>();
+
+function getDirMutex(designDir: string): DirMutex {
+  const key = path.resolve(designDir);
+  let mutex = dirMutexMap.get(key);
+  if (!mutex) {
+    mutex = new DirMutex();
+    dirMutexMap.set(key, mutex);
+  }
+  return mutex;
+}
+
 export async function readRenderIndex(store: DesignStore): Promise<RenderIndex> {
   const filePath = path.join(store.designDir, "renders", "index.json");
   try {
@@ -222,13 +252,14 @@ export async function renderTarget(
     }
   }
 
+  const rendersDir = path.join(store.designDir, "renders");
+  await fsPromises.mkdir(rendersDir, { recursive: true });
+
   const { browser, close } = await launchBrowser();
 
   const newEntries: RenderIndexEntry[] = [];
   const pngBuffers: Buffer[] = [];
   const allIssues: Issue[] = [...targetGuardrailIssues];
-  const rendersDir = path.join(store.designDir, "renders");
-  await fsPromises.mkdir(rendersDir, { recursive: true });
 
   const componentSize = { width: 480, height: 800 };
   const mobileScreenSize = { width: 390, height: 844 };
@@ -363,23 +394,65 @@ export async function renderTarget(
     await close();
   }
 
-  const currentIndex = await readRenderIndex(store);
+  const mutex = getDirMutex(store.designDir);
+  const releaseLock = await mutex.lock();
 
-  function isTargetEntry(e: RenderIndexEntry): boolean {
-    if (input.target.kind === "kit") {
-      return e.kind === "kit";
+  try {
+    const currentIndex = await readRenderIndex(store);
+
+    function isTargetEntry(e: RenderIndexEntry): boolean {
+      if (input.target.kind === "kit") {
+        return e.kind === "kit";
+      }
+      return e.kind === input.target.kind && e.id === input.target.id;
     }
-    return e.kind === input.target.kind && e.id === input.target.id;
-  }
 
-  const olderEntries = currentIndex.entries.filter(isTargetEntry);
-  const remainingEntries = currentIndex.entries.filter((e) => !isTargetEntry(e));
+    const keptEntries: RenderIndexEntry[] = [];
+    const removedEntries: RenderIndexEntry[] = [];
 
-  const newFilesSet = new Set(newEntries.map((e) => e.file).filter(Boolean));
+    for (const e of currentIndex.entries) {
+      if (!isTargetEntry(e)) {
+        keptEntries.push(e);
+        continue;
+      }
 
-  for (const old of olderEntries) {
-    if (old.file && !newFilesSet.has(old.file)) {
-      const oldFullPath = path.resolve(store.root, old.file);
+      if (e.kind === "kit" && e.id === "kit") {
+        removedEntries.push(e);
+        continue;
+      }
+
+      if (e.hash !== targetHash) {
+        removedEntries.push(e);
+      } else {
+        const matchesNewEntry = newEntries.some(
+          (n) =>
+            n.kind === e.kind &&
+            n.id === e.id &&
+            n.viewport === e.viewport &&
+            n.theme === e.theme
+        );
+        if (matchesNewEntry) {
+          removedEntries.push(e);
+        } else {
+          keptEntries.push(e);
+        }
+      }
+    }
+
+    const finalEntries = [...keptEntries, ...newEntries];
+    const finalFilesSet = new Set(
+      finalEntries.map((e) => e.file).filter((f): f is string => Boolean(f))
+    );
+
+    const filesToDelete = new Set<string>();
+    for (const old of removedEntries) {
+      if (old.file && !finalFilesSet.has(old.file)) {
+        filesToDelete.add(old.file);
+      }
+    }
+
+    for (const relFile of filesToDelete) {
+      const oldFullPath = path.resolve(store.root, relFile);
       try {
         await fsPromises.unlink(oldFullPath);
       } catch (err: unknown) {
@@ -388,17 +461,18 @@ export async function renderTarget(
         }
       }
     }
-  }
 
-  const finalEntries = [...remainingEntries, ...newEntries];
-  const indexPath = path.join(rendersDir, "index.json");
-  const tempPath = path.join(rendersDir, `.tmp.${crypto.randomUUID()}`);
-  await fsPromises.writeFile(
-    tempPath,
-    JSON.stringify({ entries: finalEntries }, null, 2) + "\n",
-    "utf-8"
-  );
-  await fsPromises.rename(tempPath, indexPath);
+    const indexPath = path.join(rendersDir, "index.json");
+    const tempPath = path.join(rendersDir, `.tmp.${crypto.randomUUID()}`);
+    await fsPromises.writeFile(
+      tempPath,
+      JSON.stringify({ entries: finalEntries }, null, 2) + "\n",
+      "utf-8"
+    );
+    await fsPromises.rename(tempPath, indexPath);
+  } finally {
+    releaseLock();
+  }
 
   const deduplicated = deduplicateIssues(allIssues);
 

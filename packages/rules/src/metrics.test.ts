@@ -451,4 +451,196 @@ describe("metrics", () => {
     });
     expect(componentIssues.find((i) => i.rule === "layout-blank")).toBeUndefined();
   });
+
+  it("844px band boundary coverage", () => {
+    // 844 viewport height: band 0 has rows 0..105, band 1 has rows 106..210
+    // Total document height 1688 = 2 * 844
+    const layoutRow105: MeasuredLayout = {
+      viewport: { width: 390, height: 844 },
+      documentHeight: 1688,
+      elements: [
+        {
+          x: 0,
+          y: 840,
+          width: 390,
+          height: 8,
+          kind: "media",
+        },
+      ],
+    };
+    const metricsRow105 = computeLayoutMetrics(layoutRow105);
+    expect(metricsRow105.bands).toHaveLength(2);
+    const band0_105 = metricsRow105.bands![0]!;
+    const band1_105 = metricsRow105.bands![1]!;
+
+    // Row 105 belongs to band 0 only
+    expect(band0_105.mediaRatio).toBeGreaterThan(0);
+    expect(band0_105.whitespaceRatio).toBeLessThan(1);
+    expect(band1_105.mediaRatio).toBe(0);
+    expect(band1_105.whitespaceRatio).toBe(1);
+
+    // Row 106 (y: 848..856) belongs to band 1 only
+    const layoutRow106: MeasuredLayout = {
+      viewport: { width: 390, height: 844 },
+      documentHeight: 1688,
+      elements: [
+        {
+          x: 0,
+          y: 848,
+          width: 390,
+          height: 8,
+          kind: "media",
+        },
+      ],
+    };
+    const metricsRow106 = computeLayoutMetrics(layoutRow106);
+    expect(metricsRow106.bands).toHaveLength(2);
+    const band0_106 = metricsRow106.bands![0]!;
+    const band1_106 = metricsRow106.bands![1]!;
+
+    expect(band0_106.mediaRatio).toBe(0);
+    expect(band0_106.whitespaceRatio).toBe(1);
+    expect(band1_106.mediaRatio).toBeGreaterThan(0);
+    expect(band1_106.whitespaceRatio).toBeLessThan(1);
+
+    // Full coverage per band computes 0 whitespace / 1 media ratio
+    const layoutFullBand0: MeasuredLayout = {
+      viewport: { width: 390, height: 844 },
+      documentHeight: 1688,
+      elements: [
+        {
+          x: 0,
+          y: 0,
+          width: 390,
+          height: 848, // All 106 rows (0..105) of band 0
+          kind: "media",
+        },
+      ],
+    };
+    const metricsFullBand0 = computeLayoutMetrics(layoutFullBand0);
+    expect(metricsFullBand0.bands![0]!.whitespaceRatio).toBe(0);
+    expect(metricsFullBand0.bands![0]!.mediaRatio).toBe(1);
+    expect(metricsFullBand0.bands![1]!.whitespaceRatio).toBe(1);
+    expect(metricsFullBand0.bands![1]!.mediaRatio).toBe(0);
+  });
+
+  it("error band not demoted", () => {
+    // Band 0 violates an error threshold with a smaller deficit (0.05).
+    // Band 1 violates a warning threshold with a larger deficit (0.25).
+    // The error band must be reported and not demoted to the warning band.
+    const metrics: LayoutMetrics = {
+      whitespaceRatio: 0.2,
+      distinctFontSizes: 4,
+      alignmentEdges: 5,
+      distinctColors: 3,
+      fontSizes: [12, 14, 16, 18],
+      edges: [10, 20, 30, 40, 50],
+      bands: [
+        {
+          index: 0,
+          top: 0,
+          bottom: 800,
+          whitespaceRatio: 0.3, // Limit 0.35 -> deficit 0.05 (error from guardrails)
+          textInkRatio: 0.3,
+          mediaRatio: 0.4,
+          distinctFontSizes: 4,
+          alignmentEdges: 2,
+          distinctColors: 2,
+          fontSizes: [12, 14, 16, 18],
+          edges: [10, 20],
+        },
+        {
+          index: 1,
+          top: 800,
+          bottom: 1600,
+          whitespaceRatio: 0.1, // Limit 0.35 -> deficit 0.25 (warning from defaults)
+          textInkRatio: 0.4,
+          mediaRatio: 0.5,
+          distinctFontSizes: 4,
+          alignmentEdges: 3,
+          distinctColors: 2,
+          fontSizes: [12, 14, 16, 18],
+          edges: [30, 40, 50],
+        },
+      ],
+    };
+
+    const guardrails = {
+      firstViewportMinWhitespaceRatio: 0.35,
+    };
+
+    const issues = evaluateLayout(metrics, guardrails, "screens/home");
+    const whitespaceIssues = issues.filter(
+      (i) => i.rule === "layout-whitespace"
+    );
+    expect(whitespaceIssues).toHaveLength(1);
+    expect(whitespaceIssues[0]?.severity).toBe("error");
+    expect(whitespaceIssues[0]?.message).toContain("band 0");
+    expect(whitespaceIssues[0]?.message).toContain("0.3");
+
+    // When error band does not fail, warning band is reported
+    const metricsPassBand0: LayoutMetrics = {
+      ...metrics,
+      bands: [
+        {
+          ...metrics.bands![0]!,
+          whitespaceRatio: 0.4, // Passes 0.35
+        },
+        metrics.bands![1]!,
+      ],
+    };
+    const issuesWarning = evaluateLayout(
+      metricsPassBand0,
+      guardrails,
+      "screens/home"
+    );
+    const warningIssues = issuesWarning.filter(
+      (i) => i.rule === "layout-whitespace"
+    );
+    expect(warningIssues).toHaveLength(1);
+    expect(warningIssues[0]?.severity).toBe("warning");
+    expect(warningIssues[0]?.message).toContain("band 1");
+  });
+
+  it("guardrail severity applied to default profile thresholds", () => {
+    // When guardrails layout section exists and sets severity: "error" without explicit thresholds:
+    // Thresholds come from the default profile and their severity should be "error" instead of forced warning.
+    const metrics: LayoutMetrics = {
+      whitespaceRatio: 0.5,
+      distinctFontSizes: 10, // Exceeds default limit 8
+      alignmentEdges: 5,
+      distinctColors: 3,
+      fontSizes: [10, 12, 14, 16, 18, 20, 22, 24, 26, 28],
+      edges: [10, 20, 30, 40, 50],
+    };
+
+    const guardrails = {
+      severity: "error" as const,
+    };
+
+    const issuesWithGuardrails = evaluateLayout(
+      metrics,
+      guardrails,
+      "screens/home"
+    );
+    const fontIssue = issuesWithGuardrails.find(
+      (i) => i.rule === "layout-font-sizes"
+    );
+    expect(fontIssue).toBeDefined();
+    expect(fontIssue?.severity).toBe("error");
+    expect(fontIssue?.message).toContain("defaults");
+
+    // Without guardrails layout section, default profile thresholds remain warnings
+    const issuesWithoutGuardrails = evaluateLayout(
+      metrics,
+      undefined,
+      "screens/home"
+    );
+    const fontIssueWarning = issuesWithoutGuardrails.find(
+      (i) => i.rule === "layout-font-sizes"
+    );
+    expect(fontIssueWarning).toBeDefined();
+    expect(fontIssueWarning?.severity).toBe("warning");
+    expect(fontIssueWarning?.message).toContain("defaults");
+  });
 });

@@ -124,14 +124,15 @@ function normalizeHexColor(raw: string): string | undefined {
 function computeCoverage(
   elements: MeasuredElement[],
   width: number,
-  y0: number,
-  y1: number
+  startRow: number,
+  endRow: number
 ): {
   whitespaceRatio: number;
   textInkRatio: number;
   mediaRatio: number;
 } {
-  const area = width * (y1 - y0);
+  const numRows = endRow >= startRow ? endRow - startRow + 1 : 0;
+  const area = width * (numRows * 8);
   if (area <= 0) {
     return { whitespaceRatio: 1, textInkRatio: 0, mediaRatio: 0 };
   }
@@ -142,8 +143,10 @@ function computeCoverage(
 
   const startColBound = 0;
   const endColBound = Math.max(0, Math.ceil(width / 8) - 1);
-  const startRowBound = Math.floor(y0 / 8);
-  const endRowBound = Math.max(startRowBound, Math.ceil(y1 / 8) - 1);
+  const startRowBound = startRow;
+  const endRowBound = endRow;
+  const y0 = startRow * 8;
+  const y1 = (endRow + 1) * 8;
 
   for (const element of elements) {
     if (element.kind !== "text" && element.kind !== "media") {
@@ -161,8 +164,8 @@ function computeCoverage(
 
     const startCol = Math.max(startColBound, Math.floor(bx0 / 8));
     const endCol = Math.min(endColBound, Math.floor(bx1 / 8));
-    const startRow = Math.max(startRowBound, Math.floor(by0 / 8));
-    const endRow = Math.min(endRowBound, Math.floor(by1 / 8));
+    const elemStartRow = Math.max(startRowBound, Math.floor(by0 / 8));
+    const elemEndRow = Math.min(endRowBound, Math.floor(by1 / 8));
 
     for (let col = startCol; col <= endCol; col++) {
       const cellX0 = col * 8;
@@ -172,7 +175,7 @@ function computeCoverage(
       const iw = ix1 - ix0;
       if (iw <= 0) continue;
 
-      for (let row = startRow; row <= endRow; row++) {
+      for (let row = elemStartRow; row <= elemEndRow; row++) {
         const cellY0 = row * 8;
         const cellY1 = cellY0 + 8;
         const iy0 = Math.max(cellY0, by0);
@@ -313,11 +316,15 @@ export function computeLayoutMetrics(layout: MeasuredLayout): LayoutMetrics {
   const docHeight = Math.max(layout.documentHeight, bandHeight);
   const numBands = Math.max(1, Math.ceil(docHeight / bandHeight));
 
+  const totalPageEndRow = Math.max(
+    0,
+    Math.ceil(Math.max(docHeight, layout.documentHeight) / 8) - 1
+  );
   const pageCoverage = computeCoverage(
     layout.elements,
     docWidth,
     0,
-    Math.max(docHeight, layout.documentHeight)
+    totalPageEndRow
   );
   const pageFontSizes = computeFontSizes(layout.elements);
   const pageColors = computeColors(layout.elements);
@@ -347,7 +354,15 @@ export function computeLayoutMetrics(layout: MeasuredLayout): LayoutMetrics {
     const bottom = (i + 1) * bandHeight;
     const elementsInBand = bandElementGroups[i] ?? [];
 
-    const bandCoverage = computeCoverage(layout.elements, docWidth, top, bottom);
+    const startRow = Math.ceil((i * bandHeight) / 8);
+    const endRow = Math.ceil(((i + 1) * bandHeight) / 8) - 1;
+
+    const bandCoverage = computeCoverage(
+      layout.elements,
+      docWidth,
+      startRow,
+      endRow
+    );
     const bandFontSizes = computeFontSizes(elementsInBand);
     const bandColors = computeColors(elementsInBand);
     const bandEdges = computeEdges(elementsInBand, docWidth);
@@ -393,6 +408,8 @@ export function evaluateLayout(
   const guardrailProfile = guardrailThresholds?.profile
     ? LAYOUT_PROFILES[guardrailThresholds.profile]
     : undefined;
+  const defaultSeverity: IssueSeverity =
+    guardrailThresholds?.severity ?? "warning";
 
   const bands =
     metrics.bands && metrics.bands.length > 0
@@ -433,7 +450,7 @@ export function evaluateLayout(
       band0Source = "guardrails";
     } else {
       band0Limit = defaultProfile.firstViewportMinWhitespaceRatio;
-      band0Severity = "warning";
+      band0Severity = defaultSeverity;
       band0Source = "defaults";
     }
 
@@ -451,15 +468,20 @@ export function evaluateLayout(
       otherBandsSource = "guardrails";
     } else {
       otherBandsLimit = defaultProfile.minWhitespaceRatio;
-      otherBandsSeverity = "warning";
+      otherBandsSeverity = defaultSeverity;
       otherBandsSource = "defaults";
     }
 
-    let worstWhitespaceBand: LayoutBand | undefined;
-    let worstWhitespaceLimit = 0;
-    let worstWhitespaceSeverity: IssueSeverity = "warning";
-    let worstWhitespaceSource: "guardrails" | "defaults" = "defaults";
-    let maxWhitespaceDeficit = -1;
+    interface FailingWhitespaceBand {
+      band: LayoutBand;
+      limit: number;
+      severity: IssueSeverity;
+      source: "guardrails" | "defaults";
+      deficit: number;
+    }
+
+    let worstErrorWhitespaceBand: FailingWhitespaceBand | undefined;
+    let worstWarningWhitespaceBand: FailingWhitespaceBand | undefined;
 
     for (const b of bands) {
       const limit = b.index === 0 ? band0Limit : otherBandsLimit;
@@ -468,22 +490,41 @@ export function evaluateLayout(
 
       if (b.whitespaceRatio < limit) {
         const deficit = limit - b.whitespaceRatio;
-        if (deficit > maxWhitespaceDeficit) {
-          maxWhitespaceDeficit = deficit;
-          worstWhitespaceBand = b;
-          worstWhitespaceLimit = limit;
-          worstWhitespaceSeverity = severity;
-          worstWhitespaceSource = source;
+        const candidate: FailingWhitespaceBand = {
+          band: b,
+          limit,
+          severity,
+          source,
+          deficit,
+        };
+
+        if (severity === "error") {
+          if (
+            !worstErrorWhitespaceBand ||
+            deficit > worstErrorWhitespaceBand.deficit
+          ) {
+            worstErrorWhitespaceBand = candidate;
+          }
+        } else {
+          if (
+            !worstWarningWhitespaceBand ||
+            deficit > worstWarningWhitespaceBand.deficit
+          ) {
+            worstWarningWhitespaceBand = candidate;
+          }
         }
       }
     }
 
-    if (worstWhitespaceBand) {
+    const chosenWhitespaceBand =
+      worstErrorWhitespaceBand ?? worstWarningWhitespaceBand;
+
+    if (chosenWhitespaceBand) {
       issues.push({
         rule: "layout-whitespace",
-        severity: worstWhitespaceSeverity,
+        severity: chosenWhitespaceBand.severity,
         path,
-        message: `Whitespace ratio ${worstWhitespaceBand.whitespaceRatio} in band ${worstWhitespaceBand.index} (y: ${worstWhitespaceBand.top}-${worstWhitespaceBand.bottom}) is below minimum threshold ${worstWhitespaceLimit} (from ${worstWhitespaceSource}).`,
+        message: `Whitespace ratio ${chosenWhitespaceBand.band.whitespaceRatio} in band ${chosenWhitespaceBand.band.index} (y: ${chosenWhitespaceBand.band.top}-${chosenWhitespaceBand.band.bottom}) is below minimum threshold ${chosenWhitespaceBand.limit} (from ${chosenWhitespaceBand.source}).`,
         fix: "Increase spacing tokens to increase whitespace.",
       });
     }
@@ -503,7 +544,7 @@ export function evaluateLayout(
       maxWhitespaceSource = "guardrails";
     } else {
       maxWhitespaceLimit = defaultProfile.maxWhitespaceRatio;
-      maxWhitespaceSeverity = "warning";
+      maxWhitespaceSeverity = defaultSeverity;
       maxWhitespaceSource = "defaults";
     }
 
@@ -534,22 +575,33 @@ export function evaluateLayout(
     fontSizesSource = "guardrails";
   } else {
     fontSizesLimit = defaultProfile.maxDistinctFontSizes;
-    fontSizesSeverity = "warning";
+    fontSizesSeverity = defaultSeverity;
     fontSizesSource = "defaults";
   }
 
-  let worstFontSizesBand: LayoutBand | undefined;
+  let worstErrorFontBand: LayoutBand | undefined;
+  let worstWarningFontBand: LayoutBand | undefined;
   for (const b of bands) {
     if (b.distinctFontSizes > fontSizesLimit) {
-      if (
-        !worstFontSizesBand ||
-        b.distinctFontSizes > worstFontSizesBand.distinctFontSizes
-      ) {
-        worstFontSizesBand = b;
+      if (fontSizesSeverity === "error") {
+        if (
+          !worstErrorFontBand ||
+          b.distinctFontSizes > worstErrorFontBand.distinctFontSizes
+        ) {
+          worstErrorFontBand = b;
+        }
+      } else {
+        if (
+          !worstWarningFontBand ||
+          b.distinctFontSizes > worstWarningFontBand.distinctFontSizes
+        ) {
+          worstWarningFontBand = b;
+        }
       }
     }
   }
 
+  const worstFontSizesBand = worstErrorFontBand ?? worstWarningFontBand;
   if (worstFontSizesBand) {
     issues.push({
       rule: "layout-font-sizes",
@@ -576,22 +628,34 @@ export function evaluateLayout(
       alignmentSource = "guardrails";
     } else {
       alignmentLimit = defaultProfile.maxAlignmentEdges;
-      alignmentSeverity = "warning";
+      alignmentSeverity = defaultSeverity;
       alignmentSource = "defaults";
     }
 
-    let worstAlignmentBand: LayoutBand | undefined;
+    let worstErrorAlignmentBand: LayoutBand | undefined;
+    let worstWarningAlignmentBand: LayoutBand | undefined;
     for (const b of bands) {
       if (b.alignmentEdges > alignmentLimit) {
-        if (
-          !worstAlignmentBand ||
-          b.alignmentEdges > worstAlignmentBand.alignmentEdges
-        ) {
-          worstAlignmentBand = b;
+        if (alignmentSeverity === "error") {
+          if (
+            !worstErrorAlignmentBand ||
+            b.alignmentEdges > worstErrorAlignmentBand.alignmentEdges
+          ) {
+            worstErrorAlignmentBand = b;
+          }
+        } else {
+          if (
+            !worstWarningAlignmentBand ||
+            b.alignmentEdges > worstWarningAlignmentBand.alignmentEdges
+          ) {
+            worstWarningAlignmentBand = b;
+          }
         }
       }
     }
 
+    const worstAlignmentBand =
+      worstErrorAlignmentBand ?? worstWarningAlignmentBand;
     if (worstAlignmentBand) {
       issues.push({
         rule: "layout-alignment",
@@ -618,22 +682,33 @@ export function evaluateLayout(
     colorsSource = "guardrails";
   } else {
     colorsLimit = defaultProfile.maxDistinctColors;
-    colorsSeverity = "warning";
+    colorsSeverity = defaultSeverity;
     colorsSource = "defaults";
   }
 
-  let worstColorsBand: LayoutBand | undefined;
+  let worstErrorColorsBand: LayoutBand | undefined;
+  let worstWarningColorsBand: LayoutBand | undefined;
   for (const b of bands) {
     if (b.distinctColors > colorsLimit) {
-      if (
-        !worstColorsBand ||
-        b.distinctColors > worstColorsBand.distinctColors
-      ) {
-        worstColorsBand = b;
+      if (colorsSeverity === "error") {
+        if (
+          !worstErrorColorsBand ||
+          b.distinctColors > worstErrorColorsBand.distinctColors
+        ) {
+          worstErrorColorsBand = b;
+        }
+      } else {
+        if (
+          !worstWarningColorsBand ||
+          b.distinctColors > worstWarningColorsBand.distinctColors
+        ) {
+          worstWarningColorsBand = b;
+        }
       }
     }
   }
 
+  const worstColorsBand = worstErrorColorsBand ?? worstWarningColorsBand;
   if (worstColorsBand) {
     issues.push({
       rule: "layout-colors",

@@ -344,4 +344,162 @@ describe("renderTarget", () => {
     );
     expect(layoutIssues).toHaveLength(0);
   });
+
+  it("browser close on mkdir failure (mock)", async () => {
+    vi.mocked(launchBrowser).mockClear();
+    const rendersDir = path.join(store.designDir, "renders");
+    await fsPromises.writeFile(rendersDir, "blocking-file");
+
+    await expect(
+      renderTarget(store, {
+        target: { kind: "screen", id: "home" },
+        viewports: ["desktop"],
+        theme: "light",
+      })
+    ).rejects.toThrow();
+
+    expect(launchBrowser).not.toHaveBeenCalled();
+  });
+
+  it("closes browser on error after launch", async () => {
+    const mockContext = {
+      newPage: vi.fn().mockRejectedValue(new Error("context failure")),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const mockBrowser = {
+      newContext: vi.fn().mockResolvedValue(mockContext),
+    };
+    const mockClose = vi.fn().mockResolvedValue(undefined);
+
+    vi.mocked(launchBrowser).mockResolvedValueOnce({
+      browser: mockBrowser as unknown as import("playwright-core").Browser,
+      close: mockClose,
+    });
+
+    await expect(
+      renderTarget(store, {
+        target: { kind: "screen", id: "home" },
+        viewports: ["desktop"],
+        theme: "light",
+      })
+    ).rejects.toThrow("context failure");
+
+    expect(mockClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("subset render keeps other viewport PNG and index entry", async () => {
+    const initialResult = await renderTarget(store, {
+      target: { kind: "screen", id: "home" },
+      viewports: ["desktop", "mobile"],
+      theme: "light",
+    });
+
+    expect(initialResult.entries).toHaveLength(2);
+    const desktopEntry = initialResult.entries.find(
+      (e) => e.viewport === "desktop"
+    )!;
+    const mobileEntry = initialResult.entries.find(
+      (e) => e.viewport === "mobile"
+    )!;
+    expect(desktopEntry).toBeDefined();
+    expect(mobileEntry).toBeDefined();
+
+    const desktopFilePath = path.join(tempDir, desktopEntry.file!);
+    const mobileFilePath = path.join(tempDir, mobileEntry.file!);
+    expect(await fsPromises.stat(desktopFilePath)).toBeDefined();
+    expect(await fsPromises.stat(mobileFilePath)).toBeDefined();
+
+    // Re-render only desktop viewport (subset, same content hash)
+    const subsetResult = await renderTarget(store, {
+      target: { kind: "screen", id: "home" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    expect(subsetResult.hash).toBe(initialResult.hash);
+    expect(subsetResult.entries).toHaveLength(1);
+
+    const indexAfterSubset = await readRenderIndex(store);
+    const homeEntries = indexAfterSubset.entries.filter(
+      (e) => e.kind === "screen" && e.id === "home"
+    );
+    expect(homeEntries).toHaveLength(2);
+    const keptMobileEntry = homeEntries.find((e) => e.viewport === "mobile");
+    expect(keptMobileEntry).toBeDefined();
+    expect(keptMobileEntry?.file).toBe(mobileEntry.file);
+
+    expect(await fsPromises.stat(desktopFilePath)).toBeDefined();
+    expect(await fsPromises.stat(mobileFilePath)).toBeDefined();
+
+    // Change content to produce a different hash and render only desktop
+    await store.upsertScreen({
+      id: "home",
+      name: "Home",
+      html: "<main><h1>Different Content</h1></main>",
+      components: [],
+    });
+
+    const changedResult = await renderTarget(store, {
+      target: { kind: "screen", id: "home" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    expect(changedResult.hash).not.toBe(initialResult.hash);
+
+    await expect(fsPromises.stat(desktopFilePath)).rejects.toThrow();
+    await expect(fsPromises.stat(mobileFilePath)).rejects.toThrow();
+
+    const finalIndex = await readRenderIndex(store);
+    const finalHomeEntries = finalIndex.entries.filter(
+      (e) => e.kind === "screen" && e.id === "home"
+    );
+    expect(finalHomeEntries).toHaveLength(1);
+    expect(finalHomeEntries[0]?.hash).toBe(changedResult.hash);
+  });
+
+  it("concurrent renders keep all entries", async () => {
+    const secondScreen: Screen = {
+      id: "about",
+      name: "About",
+      html: "<main><h1>About</h1></main>",
+      components: [],
+    };
+    await store.upsertScreen(secondScreen);
+
+    const [resHome, resAbout] = await Promise.all([
+      renderTarget(store, {
+        target: { kind: "screen", id: "home" },
+        viewports: ["desktop"],
+        theme: "light",
+      }),
+      renderTarget(store, {
+        target: { kind: "screen", id: "about" },
+        viewports: ["desktop"],
+        theme: "light",
+      }),
+    ]);
+
+    expect(resHome.entries).toHaveLength(1);
+    expect(resAbout.entries).toHaveLength(1);
+
+    const index = await readRenderIndex(store);
+    const homeEntry = index.entries.find(
+      (e) => e.kind === "screen" && e.id === "home"
+    );
+    const aboutEntry = index.entries.find(
+      (e) => e.kind === "screen" && e.id === "about"
+    );
+
+    expect(homeEntry).toBeDefined();
+    expect(aboutEntry).toBeDefined();
+    expect(index.entries).toHaveLength(2);
+
+    expect(
+      await fsPromises.stat(path.join(tempDir, homeEntry!.file!))
+    ).toBeDefined();
+    expect(
+      await fsPromises.stat(path.join(tempDir, aboutEntry!.file!))
+    ).toBeDefined();
+  });
 });
