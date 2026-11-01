@@ -10,6 +10,7 @@ import type {
   GuardrailsFile,
   Inspiration,
   Issue,
+  LayoutMetrics,
   ProjectFile,
   Review,
   ReviewGate,
@@ -51,6 +52,7 @@ export interface ServerContext {
   getCanvasUrl: () => Promise<string>;
   capture?: (options: CaptureOptions) => Promise<CaptureResult>;
   captureWaitMs?: number;
+  renderTarget?: typeof renderTarget;
 }
 
 export function isRecord(val: unknown): val is Record<string, unknown> {
@@ -155,6 +157,38 @@ function isCopyLintError(
   );
 }
 
+type CompactLayoutMetrics = {
+  whitespaceRatio: number;
+  textInkRatio?: number;
+  mediaRatio?: number;
+  distinctFontSizes: number;
+  alignmentEdges: number;
+  distinctColors: number;
+};
+
+function roundMetric(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function compactMetrics(
+  metrics: LayoutMetrics | null | undefined
+): CompactLayoutMetrics | null {
+  if (!metrics) return null;
+  const compact: CompactLayoutMetrics = {
+    whitespaceRatio: roundMetric(metrics.whitespaceRatio),
+    distinctFontSizes: roundMetric(metrics.distinctFontSizes),
+    alignmentEdges: roundMetric(metrics.alignmentEdges),
+    distinctColors: roundMetric(metrics.distinctColors),
+  };
+  if (typeof metrics.textInkRatio === "number") {
+    compact.textInkRatio = roundMetric(metrics.textInkRatio);
+  }
+  if (typeof metrics.mediaRatio === "number") {
+    compact.mediaRatio = roundMetric(metrics.mediaRatio);
+  }
+  return compact;
+}
+
 const STAGE_ORDER: Record<Stage, number> = {
   brief: 0,
   inspiration: 1,
@@ -184,6 +218,7 @@ export function createServer({
   getCanvasUrl,
   capture = captureUrl,
   captureWaitMs = 45000,
+  renderTarget: runRender = renderTarget,
 }: ServerContext): McpServer {
   const server = new McpServer({
     name: "design-agent",
@@ -1428,7 +1463,7 @@ export function createServer({
     {
       title: "Render Check",
       description:
-        'Renders kit, component or screen documents headlessly, captures screenshots, measures layout metrics, and checks guardrails. Components render in a 360px frame for the mobile viewport. text-overlap, text-clipped and horizontal-overflow are errors. Call before critique_submit and before opening kit or screens gates.\nExample: {"target": {"kind": "kit"}}',
+        'Renders kit, component or screen documents headlessly, captures screenshots, measures layout metrics, and checks guardrails. Results are compact by default; pass detail: true for full per-entry metrics. Components render in a 360px frame for the mobile viewport. text-overlap, text-clipped and horizontal-overflow are errors. Call before critique_submit and before opening kit or screens gates.\nExample: {"target": {"kind": "kit"}}',
       inputSchema: {
         target: z.preprocess(
           (val) => {
@@ -1479,11 +1514,17 @@ export function createServer({
           .min(0)
           .default(8)
           .describe("Maximum number of image items to return (default 8)"),
+        detail: z
+          .boolean()
+          .optional()
+          .describe(
+            "true returns every entry with full metrics; default returns a compact summary"
+          ),
       },
     },
     async (args) => {
       try {
-        const result = await renderTarget(store, {
+        const result = await runRender(store, {
           target: args.target,
           viewports: args.viewports,
           theme: args.theme,
@@ -1497,26 +1538,141 @@ export function createServer({
             mimeType: "image/png" as const,
           }));
 
-        const textPayload = {
+        if (args.detail === true) {
+          const textPayload = {
+            hash: result.hash,
+            entries: result.entries.map((e) => ({
+              kind: e.kind,
+              id: e.id,
+              hash: e.hash,
+              viewport: e.viewport,
+              theme: e.theme,
+              file: e.file,
+              metrics: e.metrics,
+              issues: e.issues,
+            })),
+            issues: result.issues,
+          };
+
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify(textPayload, null, 2),
+              },
+              ...imageItems,
+            ],
+          };
+        }
+
+        const seenIssueKeys = new Set<string>();
+        const deduplicatedIssues: Issue[] = [];
+
+        function recordIssue(issue: Issue) {
+          const key = `${issue.rule}::${issue.path}::${issue.message}`;
+          if (!seenIssueKeys.has(key)) {
+            seenIssueKeys.add(key);
+            deduplicatedIssues.push(issue);
+          }
+        }
+
+        for (const issue of result.issues ?? []) {
+          recordIssue(issue);
+        }
+        for (const entry of result.entries ?? []) {
+          for (const issue of entry.issues ?? []) {
+            recordIssue(issue);
+          }
+        }
+
+        const counts = {
+          renders: result.entries.length,
+          errors: deduplicatedIssues.filter((i) => i.severity === "error").length,
+          warnings: deduplicatedIssues.filter((i) => i.severity === "warning").length,
+        };
+
+        const cappedIssues = deduplicatedIssues.slice(0, 40);
+        const moreIssues =
+          deduplicatedIssues.length > 40
+            ? deduplicatedIssues.length - 40
+            : undefined;
+
+        if (args.target.kind === "kit") {
+          const compMap = new Map<
+            string,
+            { id: string; errors: number; warnings: number; files: string[] }
+          >();
+          for (const entry of result.entries) {
+            if (entry.id === "kit" && !entry.file) {
+              continue;
+            }
+            let comp = compMap.get(entry.id);
+            if (!comp) {
+              comp = {
+                id: entry.id,
+                errors: 0,
+                warnings: 0,
+                files: [],
+              };
+              compMap.set(entry.id, comp);
+            }
+            comp.errors += (entry.issues ?? []).filter(
+              (i) => i.severity === "error"
+            ).length;
+            comp.warnings += (entry.issues ?? []).filter(
+              (i) => i.severity === "warning"
+            ).length;
+            if (entry.file) {
+              comp.files.push(entry.file);
+            }
+          }
+
+          const compactPayload = {
+            hash: result.hash,
+            counts,
+            issues: cappedIssues,
+            ...(moreIssues !== undefined ? { moreIssues } : {}),
+            components: Array.from(compMap.values()),
+            indexFile: "design/renders/index.json",
+            note: "Full metrics are in that file and are returned with detail true.",
+          };
+
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify(compactPayload),
+              },
+              ...imageItems,
+            ],
+          };
+        }
+
+        const compactEntries = result.entries.map((e) => ({
+          id: e.id,
+          viewport: e.viewport,
+          theme: e.theme,
+          file: e.file,
+          metrics: compactMetrics(e.metrics),
+          errors: (e.issues ?? []).filter((i) => i.severity === "error").length,
+          warnings: (e.issues ?? []).filter((i) => i.severity === "warning").length,
+        }));
+
+        const compactPayload = {
           hash: result.hash,
-          entries: result.entries.map((e) => ({
-            kind: e.kind,
-            id: e.id,
-            hash: e.hash,
-            viewport: e.viewport,
-            theme: e.theme,
-            file: e.file,
-            metrics: e.metrics,
-            issues: e.issues,
-          })),
-          issues: result.issues,
+          counts,
+          issues: cappedIssues,
+          ...(moreIssues !== undefined ? { moreIssues } : {}),
+          entries: compactEntries,
+          indexFile: "design/renders/index.json",
+          note: "Full metrics are in that file and are returned with detail true.",
         };
 
         return {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify(textPayload, null, 2),
+              text: JSON.stringify(compactPayload),
             },
             ...imageItems,
           ],

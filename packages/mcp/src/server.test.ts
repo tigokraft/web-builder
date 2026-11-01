@@ -4,10 +4,11 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CommentSchema, type GuardrailsFile, type Review } from "@design-agent/rules";
+import { CommentSchema, type GuardrailsFile, type LayoutMetrics, type Review } from "@design-agent/rules";
 import type { CaptureOptions, CaptureResult } from "./capture/index.js";
 import { startHttpServer } from "./http.js";
 import { versionHash } from "./render/hash.js";
+import { renderTarget, type RenderIndexEntry } from "./render/render.js";
 import { ReviewService } from "./reviews.js";
 import { createServer } from "./server.js";
 import { DesignStore } from "./storage.js";
@@ -62,6 +63,32 @@ const completeTokens = {
   },
   space: { "4": { $value: "16px", $type: "dimension" } },
   radius: { md: { $value: "8px", $type: "dimension" } },
+};
+
+const sampleFullMetrics: LayoutMetrics = {
+  whitespaceRatio: 0.654321,
+  textInkRatio: 0.123456,
+  mediaRatio: 0.054321,
+  distinctFontSizes: 3,
+  alignmentEdges: 5,
+  distinctColors: 4,
+  fontSizes: [14, 16, 24],
+  edges: [10, 20, 30, 40, 50],
+  bands: [
+    {
+      index: 0,
+      top: 0,
+      bottom: 800,
+      whitespaceRatio: 0.654321,
+      textInkRatio: 0.123456,
+      mediaRatio: 0.054321,
+      distinctFontSizes: 3,
+      alignmentEdges: 5,
+      distinctColors: 4,
+      fontSizes: [14, 16, 24],
+      edges: [10, 20, 30, 40, 50],
+    },
+  ],
 };
 
 describe("design-agent MCP server", () => {
@@ -1682,6 +1709,404 @@ describe("design-agent MCP server", () => {
       });
       expect(resScreenString.isError).toBe(resScreenObj.isError);
       expect(resScreenString.content).toEqual(resScreenObj.content);
+    });
+
+    async function createRenderCheckClient(
+      stub: typeof renderTarget
+    ) {
+      const stubServer = createServer({
+        store,
+        reviews,
+        getCanvasUrl: async () => "http://localhost:4777",
+        capture: (opts) => mockCapture(opts),
+        renderTarget: stub,
+      });
+      const [cTransport, sTransport] = InMemoryTransport.createLinkedPair();
+      const testClient = new Client({ name: "render-test-client", version: "1.0.0" });
+      await Promise.all([testClient.connect(cTransport), stubServer.connect(sTransport)]);
+      return { client: testClient, close: () => testClient.close() };
+    }
+
+    it("render_check default kit result returns compact summary with counts, issues, components and no metrics arrays", async () => {
+      const renderStub = vi.fn().mockResolvedValue({
+        hash: "kithash1234",
+        entries: [
+          {
+            kind: "kit",
+            id: "button",
+            hash: "kithash1234",
+            viewport: "desktop",
+            theme: "light",
+            file: "design/renders/kit-button-desktop-light.png",
+            metrics: sampleFullMetrics,
+            issues: [
+              {
+                rule: "contrast",
+                severity: "warning",
+                path: "components.button",
+                message: "Low contrast",
+              },
+            ],
+            createdAt: new Date().toISOString(),
+          },
+          {
+            kind: "kit",
+            id: "button",
+            hash: "kithash1234",
+            viewport: "mobile",
+            theme: "dark",
+            file: "design/renders/kit-button-mobile-dark.png",
+            metrics: sampleFullMetrics,
+            issues: [
+              {
+                rule: "contrast",
+                severity: "warning",
+                path: "components.button",
+                message: "Low contrast",
+              },
+            ],
+            createdAt: new Date().toISOString(),
+          },
+          {
+            kind: "kit",
+            id: "kit",
+            hash: "kithash1234",
+            viewport: null,
+            theme: null,
+            file: null,
+            metrics: null,
+            issues: [],
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        issues: [
+          {
+            rule: "contrast",
+            severity: "warning",
+            path: "components.button",
+            message: "Low contrast",
+          },
+        ],
+        buffers: [],
+        pngBuffers: [],
+      }) as unknown as typeof renderTarget;
+
+      const { client: renderClient, close } = await createRenderCheckClient(renderStub);
+      try {
+        const res = await renderClient.callTool({
+          name: "render_check",
+          arguments: { target: { kind: "kit" } },
+        });
+        expect(res.isError).toBeFalsy();
+        const rawText = (res.content[0] as { text: string }).text;
+        const parsed = JSON.parse(rawText) as {
+          hash: string;
+          counts: { renders: number; errors: number; warnings: number };
+          issues: unknown[];
+          components: Array<{
+            id: string;
+            errors: number;
+            warnings: number;
+            files: string[];
+          }>;
+          entries?: unknown;
+          indexFile: string;
+          note: string;
+        };
+
+        expect(parsed.hash).toBe("kithash1234");
+        expect(parsed.counts).toEqual({ renders: 3, errors: 0, warnings: 1 });
+        expect(parsed.issues).toHaveLength(1);
+        expect(parsed.entries).toBeUndefined();
+        expect(parsed.components).toHaveLength(1);
+        expect(parsed.components[0]).toEqual({
+          id: "button",
+          errors: 0,
+          warnings: 2,
+          files: [
+            "design/renders/kit-button-desktop-light.png",
+            "design/renders/kit-button-mobile-dark.png",
+          ],
+        });
+        expect(parsed.indexFile).toBe("design/renders/index.json");
+        expect(parsed.note).toContain("detail true");
+
+        expect(rawText).not.toContain("fontSizes");
+        expect(rawText).not.toContain("edges");
+        expect(rawText).not.toContain("bands");
+      } finally {
+        await close();
+      }
+    });
+
+    it("render_check screen result returns compact entries with scalar metrics only", async () => {
+      const renderStub = vi.fn().mockResolvedValue({
+        hash: "screenhash5678",
+        entries: [
+          {
+            kind: "screen",
+            id: "dashboard",
+            hash: "screenhash5678",
+            viewport: "desktop",
+            theme: "light",
+            file: "design/renders/screen-dashboard-desktop-light.png",
+            metrics: sampleFullMetrics,
+            issues: [
+              {
+                rule: "max-distinct-font-sizes",
+                severity: "error",
+                path: "screens.dashboard",
+                message: "Too many font sizes",
+              },
+            ],
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        issues: [
+          {
+            rule: "max-distinct-font-sizes",
+            severity: "error",
+            path: "screens.dashboard",
+            message: "Too many font sizes",
+          },
+        ],
+        buffers: [],
+        pngBuffers: [],
+      }) as unknown as typeof renderTarget;
+
+      const { client: renderClient, close } = await createRenderCheckClient(renderStub);
+      try {
+        const res = await renderClient.callTool({
+          name: "render_check",
+          arguments: { target: { kind: "screen", id: "dashboard" } },
+        });
+        expect(res.isError).toBeFalsy();
+        const rawText = (res.content[0] as { text: string }).text;
+        const parsed = JSON.parse(rawText) as {
+          hash: string;
+          counts: { renders: number; errors: number; warnings: number };
+          issues: unknown[];
+          entries: Array<{
+            id: string;
+            viewport: string;
+            theme: string;
+            file: string;
+            metrics: Record<string, number>;
+            errors: number;
+            warnings: number;
+          }>;
+          components?: unknown;
+          indexFile: string;
+          note: string;
+        };
+
+        expect(parsed.hash).toBe("screenhash5678");
+        expect(parsed.counts).toEqual({ renders: 1, errors: 1, warnings: 0 });
+        expect(parsed.components).toBeUndefined();
+        expect(parsed.entries).toHaveLength(1);
+        const entry = parsed.entries[0]!;
+        expect(entry.id).toBe("dashboard");
+        expect(entry.viewport).toBe("desktop");
+        expect(entry.theme).toBe("light");
+        expect(entry.file).toBe("design/renders/screen-dashboard-desktop-light.png");
+        expect(entry.errors).toBe(1);
+        expect(entry.warnings).toBe(0);
+        expect(entry.metrics).toEqual({
+          whitespaceRatio: 0.654,
+          textInkRatio: 0.123,
+          mediaRatio: 0.054,
+          distinctFontSizes: 3,
+          alignmentEdges: 5,
+          distinctColors: 4,
+        });
+
+        expect(parsed.indexFile).toBe("design/renders/index.json");
+        expect(parsed.note).toContain("detail true");
+        expect(rawText).not.toContain("fontSizes");
+        expect(rawText).not.toContain("edges");
+        expect(rawText).not.toContain("bands");
+      } finally {
+        await close();
+      }
+    });
+
+    it("render_check detail: true returns entries with full metrics", async () => {
+      const renderStub = vi.fn().mockResolvedValue({
+        hash: "screenhash9999",
+        entries: [
+          {
+            kind: "screen",
+            id: "dashboard",
+            hash: "screenhash9999",
+            viewport: "desktop",
+            theme: "light",
+            file: "design/renders/screen-dashboard-desktop-light.png",
+            metrics: sampleFullMetrics,
+            issues: [],
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        issues: [],
+        buffers: [],
+        pngBuffers: [],
+      }) as unknown as typeof renderTarget;
+
+      const { client: renderClient, close } = await createRenderCheckClient(renderStub);
+      try {
+        const res = await renderClient.callTool({
+          name: "render_check",
+          arguments: {
+            target: { kind: "screen", id: "dashboard" },
+            detail: true,
+          },
+        });
+        expect(res.isError).toBeFalsy();
+        const rawText = (res.content[0] as { text: string }).text;
+        const parsed = JSON.parse(rawText) as {
+          hash: string;
+          entries: Array<{
+            kind: string;
+            id: string;
+            hash: string;
+            viewport: string;
+            theme: string;
+            file: string;
+            metrics: LayoutMetrics;
+            issues: unknown[];
+          }>;
+          issues: unknown[];
+        };
+
+        expect(parsed.hash).toBe("screenhash9999");
+        expect(parsed.entries).toHaveLength(1);
+        const entry = parsed.entries[0]!;
+        expect(entry.metrics.fontSizes).toEqual([14, 16, 24]);
+        expect(entry.metrics.edges).toEqual([10, 20, 30, 40, 50]);
+        expect(entry.metrics.bands).toBeDefined();
+        expect(entry.metrics.bands).toHaveLength(1);
+        expect(rawText).toContain('"fontSizes": [');
+        expect(rawText).toContain('"edges": [');
+        expect(rawText).toContain('"bands": [');
+        expect(rawText).toContain('\n  "hash": "screenhash9999"');
+      } finally {
+        await close();
+      }
+    });
+
+    it("render_check default output for a 72-entry kit fixture is under 10K characters", async () => {
+      const entries: RenderIndexEntry[] = [];
+      const viewports: Array<"desktop" | "mobile"> = ["desktop", "mobile"];
+      const themes: Array<"light" | "dark"> = ["light", "dark"];
+
+      for (let i = 1; i <= 18; i++) {
+        const compId = `comp-${i}`;
+        for (const vp of viewports) {
+          for (const th of themes) {
+            entries.push({
+              kind: "kit",
+              id: compId,
+              hash: "kithash72",
+              viewport: vp,
+              theme: th,
+              file: `design/renders/kit-${compId}-kithash72-${vp}-${th}.png`,
+              metrics: sampleFullMetrics,
+              issues: [],
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+      entries.push({
+        kind: "kit",
+        id: "kit",
+        hash: "kithash72",
+        viewport: null,
+        theme: null,
+        file: null,
+        metrics: null,
+        issues: [],
+        createdAt: new Date().toISOString(),
+      });
+
+      const renderStub = vi.fn().mockResolvedValue({
+        hash: "kithash72",
+        entries,
+        issues: [],
+        buffers: [],
+        pngBuffers: [],
+      }) as unknown as typeof renderTarget;
+
+      const { client: renderClient, close } = await createRenderCheckClient(renderStub);
+      try {
+        const res = await renderClient.callTool({
+          name: "render_check",
+          arguments: { target: "kit" },
+        });
+        expect(res.isError).toBeFalsy();
+        const rawText = (res.content[0] as { text: string }).text;
+        expect(rawText.length).toBeLessThan(10000);
+        const parsed = JSON.parse(rawText) as {
+          hash: string;
+          counts: { renders: number; errors: number; warnings: number };
+          components: Array<{ id: string; files: string[] }>;
+        };
+        expect(parsed.counts.renders).toBe(73);
+        expect(parsed.components).toHaveLength(18);
+        expect(parsed.components[0]?.files).toHaveLength(4);
+      } finally {
+        await close();
+      }
+    });
+
+    it("render_check compact summary caps issues at 40 and includes moreIssues", async () => {
+      const issues = Array.from({ length: 45 }, (_, i) => ({
+        rule: `rule-${i + 1}`,
+        severity: (i < 20 ? "error" : "warning") as "error" | "warning",
+        path: `components.comp-${i + 1}`,
+        message: `Issue message ${i + 1}`,
+      }));
+
+      const renderStub = vi.fn().mockResolvedValue({
+        hash: "hash45",
+        entries: [
+          {
+            kind: "component",
+            id: "button",
+            hash: "hash45",
+            viewport: "desktop",
+            theme: "light",
+            file: "design/renders/btn.png",
+            metrics: null,
+            issues,
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        issues,
+        buffers: [],
+        pngBuffers: [],
+      }) as unknown as typeof renderTarget;
+
+      const { client: renderClient, close } = await createRenderCheckClient(renderStub);
+      try {
+        const res = await renderClient.callTool({
+          name: "render_check",
+          arguments: { target: { kind: "component", id: "button" } },
+        });
+        expect(res.isError).toBeFalsy();
+        const rawText = (res.content[0] as { text: string }).text;
+        const parsed = JSON.parse(rawText) as {
+          counts: { renders: number; errors: number; warnings: number };
+          issues: unknown[];
+          moreIssues?: number;
+        };
+
+        expect(parsed.counts.errors).toBe(20);
+        expect(parsed.counts.warnings).toBe(25);
+        expect(parsed.issues).toHaveLength(40);
+        expect(parsed.moreIssues).toBe(5);
+      } finally {
+        await close();
+      }
     });
 
     it("critique_submit accepts renderHash and result pass/fail aliases, unlocking await_review", async () => {

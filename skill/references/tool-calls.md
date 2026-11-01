@@ -196,7 +196,7 @@ Get the local canvas URL to share with the user. Takes no parameters.
 
 ## render_check
 
-Render target documents headlessly and measure metrics. `target` is an object with `kind` (`"kit"`, `"component"`, or `"screen"`) and optional `id`. The rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block kit and screens gates (intentional overlap is exempted by `data-allow-overlap`).
+Render target documents headlessly and measure metrics. Results are compact by default; pass `detail: true` for full per-entry metrics. `target` is an object with `kind` (`"kit"`, `"component"`, or `"screen"`) and optional `id`. The rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block kit and screens gates (intentional overlap is exempted by `data-allow-overlap`).
 
 ```json
 {
