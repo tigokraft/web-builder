@@ -173,6 +173,14 @@ describe("render", () => {
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
       );
     });
+
+    it("keeps 24px padding on body for components", () => {
+      const doc = buildComponentDoc({
+        html: "<button>Click</button>",
+        theme: "light",
+      });
+      expect(doc).toContain("padding: 24px;");
+    });
   });
 
   describe("buildScreenDoc", () => {
@@ -277,6 +285,14 @@ describe("render", () => {
       expect(doc).toContain(
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
       );
+    });
+
+    it("does not include 24px body padding so screens render full-bleed", () => {
+      const doc = buildScreenDoc({
+        html: "<div>Screen content</div>",
+        theme: "light",
+      });
+      expect(doc).not.toContain("padding: 24px;");
     });
   });
 });

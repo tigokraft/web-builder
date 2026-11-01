@@ -221,6 +221,40 @@ describe("startHttpServer", () => {
     expect(jsonReq.guardrailsStatus).toBe("changes-requested");
   });
 
+  it("guardrailsStatus is changes-requested when approved review is followed by a later submitted changes review", async () => {
+    const guardrails: GuardrailsFile = { version: 1 };
+    await store.writeGuardrails(guardrails);
+    const currentHash = guardrailsHash(guardrails);
+
+    await store.writeComments({
+      comments: [],
+      reviews: [
+        {
+          id: "rev-gr-1",
+          gate: "guardrails",
+          status: "submitted",
+          requestedAt: "2026-11-01T10:00:00.000Z",
+          submittedAt: "2026-11-01T10:05:00.000Z",
+          decision: "approved",
+          subjectHash: currentHash,
+        },
+        {
+          id: "rev-gr-2",
+          gate: "guardrails",
+          status: "submitted",
+          requestedAt: "2026-11-01T09:00:00.000Z",
+          submittedAt: "2026-11-01T09:05:00.000Z",
+          decision: "changes",
+          subjectHash: currentHash,
+        },
+      ],
+    });
+
+    const res = await fetch(`${server.url}/api/state`);
+    const json = (await res.json()) as Record<string, unknown>;
+    expect(json.guardrailsStatus).toBe("changes-requested");
+  });
+
   it("state populates renders with url and currentHashes for kit and screens", async () => {
     await store.writeTokens({
       color: {

@@ -149,7 +149,6 @@ export function buildScreenDoc(input: BuildScreenDocInput): string {
 
     body {
       background-color: var(--color-bg-base, white);
-      padding: 24px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
   </style>

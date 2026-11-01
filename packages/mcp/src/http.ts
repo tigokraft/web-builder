@@ -7,6 +7,7 @@ import type {
   CommentsFile,
   GuardrailsFile,
   Issue,
+  Review,
 } from "@design-agent/rules";
 import {
   CommentAuthorSchema,
@@ -65,21 +66,20 @@ export function computeGuardrailsStatus(
     return "none";
   }
 
-  const submittedReviews = comments.reviews.filter(
-    (r) => r.gate === "guardrails" && r.status === "submitted"
-  );
+  let latestReview: Review | undefined;
+  for (let i = comments.reviews.length - 1; i >= 0; i--) {
+    const r = comments.reviews[i];
+    if (r && r.gate === "guardrails" && r.status === "submitted") {
+      latestReview = r;
+      break;
+    }
+  }
 
-  if (submittedReviews.length === 0) {
+  if (!latestReview) {
     return "unreviewed";
   }
 
-  const latestReview = [...submittedReviews].sort((a, b) => {
-    const timeA = a.submittedAt ?? a.requestedAt;
-    const timeB = b.submittedAt ?? b.requestedAt;
-    return timeA.localeCompare(timeB);
-  }).pop();
-
-  if (!latestReview || latestReview.decision !== "approved") {
+  if (latestReview.decision !== "approved") {
     return "changes-requested";
   }
 

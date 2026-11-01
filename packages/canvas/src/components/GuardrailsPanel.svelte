@@ -114,7 +114,11 @@
 
 <div class="guardrails-panel-wrapper" data-theme={store.theme}>
   <div class="sections-container">
-    <section class="guardrail-section status-section">
+    <section
+      class="guardrail-section status-section"
+      data-target-kind="guardrails"
+      data-target-id="status"
+    >
       <div class="status-row">
         <span class="status-label">Guardrails status</span>
         <span class="status-badge status-{guardrailsStatus}">{statusText}</span>
@@ -127,7 +131,11 @@
       </div>
     {:else}
       {#if fontsSentence}
-        <section class="guardrail-section">
+        <section
+          class="guardrail-section"
+          data-target-kind="guardrails"
+          data-target-id="fonts"
+        >
           <header class="section-heading">
             <h2 class="section-title">Fonts</h2>
             {#if guardrails.fonts?.severity}
@@ -139,7 +147,11 @@
       {/if}
 
       {#if radiusSentence}
-        <section class="guardrail-section">
+        <section
+          class="guardrail-section"
+          data-target-kind="guardrails"
+          data-target-id="radius"
+        >
           <header class="section-heading">
             <h2 class="section-title">Radius</h2>
             {#if guardrails.radius?.severity}
@@ -151,7 +163,11 @@
       {/if}
 
       {#if colorSentence}
-        <section class="guardrail-section">
+        <section
+          class="guardrail-section"
+          data-target-kind="guardrails"
+          data-target-id="color"
+        >
           <header class="section-heading">
             <h2 class="section-title">Color</h2>
             {#if guardrails.color?.severity}
@@ -163,7 +179,11 @@
       {/if}
 
       {#if layoutSentences.length > 0}
-        <section class="guardrail-section">
+        <section
+          class="guardrail-section"
+          data-target-kind="guardrails"
+          data-target-id="layout"
+        >
           <header class="section-heading">
             <h2 class="section-title">Layout</h2>
             {#if guardrails.layout?.severity}
@@ -179,7 +199,11 @@
       {/if}
 
       {#if forbidItems.length > 0}
-        <section class="guardrail-section">
+        <section
+          class="guardrail-section"
+          data-target-kind="guardrails"
+          data-target-id="forbid"
+        >
           <header class="section-heading">
             <h2 class="section-title">Forbidden</h2>
           </header>
@@ -205,7 +229,11 @@
       {/if}
 
       {#if notes.length > 0}
-        <section class="guardrail-section">
+        <section
+          class="guardrail-section"
+          data-target-kind="guardrails"
+          data-target-id="notes"
+        >
           <header class="section-heading">
             <h2 class="section-title">Checked by critique only</h2>
           </header>
