@@ -502,4 +502,147 @@ describe("renderTarget", () => {
       await fsPromises.stat(path.join(tempDir, aboutEntry!.file!))
     ).toBeDefined();
   });
+
+  describe("states-identical", () => {
+    function mockStatePage(stateShots: Buffer[], domCount = stateShots.length) {
+      const page = {
+        setContent: vi.fn().mockResolvedValue(undefined),
+        evaluate: vi.fn().mockImplementation(async (fn: unknown) => {
+          if (
+            typeof fn === "function" &&
+            fn.toString().includes("document.fonts")
+          ) {
+            return undefined;
+          }
+          return currentLayout;
+        }),
+        screenshot: vi.fn().mockResolvedValue(fakePngBuffer),
+        locator: vi.fn().mockReturnValue({
+          count: vi.fn().mockResolvedValue(domCount),
+          nth: (i: number) => ({
+            screenshot: vi.fn().mockResolvedValue(stateShots[i]),
+          }),
+        }),
+      };
+      const context = {
+        newPage: vi.fn().mockResolvedValue(page),
+        close: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.mocked(launchBrowser).mockResolvedValue({
+        browser: {
+          newContext: vi.fn().mockResolvedValue(context),
+        } as unknown as import("playwright-core").Browser,
+        close: vi.fn().mockResolvedValue(undefined),
+      });
+      return page;
+    }
+
+    async function seedStates(states: string[]): Promise<void> {
+      await store.upsertComponent({
+        id: "card",
+        name: "Card",
+        description: "Card",
+        variants: ["default"],
+        states,
+        tokens: [],
+        html: "<div>Card</div>",
+      });
+    }
+
+    const shotA = Buffer.from("shot-a");
+    const shotB = Buffer.from("shot-b");
+
+    it("reports an error for states that render identical to default", async () => {
+      await seedStates(["default", "hover", "focus"]);
+      mockStatePage([shotA, shotB, Buffer.from(shotA)]);
+
+      const result = await renderTarget(store, {
+        target: { kind: "component", id: "card" },
+        viewports: ["desktop"],
+        theme: "light",
+      });
+
+      const issues = result.issues.filter((i) => i.rule === "states-identical");
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toMatchObject({
+        severity: "error",
+        path: "components.card.states.focus",
+      });
+      expect(issues[0]!.message).toContain("focus");
+      expect(issues[0]!.message).toContain("default");
+      expect(issues[0]!.fix).toContain(".state-focus");
+      expect(result.entries[0]!.issues.map((i) => i.path)).toContain(
+        "components.card.states.focus"
+      );
+    });
+
+    it("reports nothing when every state differs", async () => {
+      await seedStates(["default", "hover"]);
+      mockStatePage([shotA, shotB]);
+
+      const result = await renderTarget(store, {
+        target: { kind: "component", id: "card" },
+        viewports: ["desktop"],
+        theme: "light",
+      });
+
+      expect(result.issues.filter((i) => i.rule === "states-identical")).toEqual(
+        []
+      );
+    });
+
+    it("compares against the first state when no default is declared", async () => {
+      await seedStates(["rest", "hover", "pressed"]);
+      mockStatePage([shotA, Buffer.from(shotA), shotB]);
+
+      const result = await renderTarget(store, {
+        target: { kind: "component", id: "card" },
+        viewports: ["desktop"],
+        theme: "light",
+      });
+
+      const issues = result.issues.filter((i) => i.rule === "states-identical");
+      expect(issues.map((i) => i.path)).toEqual([
+        "components.card.states.hover",
+      ]);
+      expect(issues[0]!.message).toContain("rest");
+    });
+
+    it("skips the check when the DOM state count does not match", async () => {
+      await seedStates(["default", "hover"]);
+      mockStatePage([shotA, Buffer.from(shotA)], 3);
+
+      const result = await renderTarget(store, {
+        target: { kind: "component", id: "card" },
+        viewports: ["desktop"],
+        theme: "light",
+      });
+
+      expect(result.issues.filter((i) => i.rule === "states-identical")).toEqual(
+        []
+      );
+    });
+
+    it("puts identical-state errors on the kit marker entry so the kit gate blocks", async () => {
+      await seedStates(["default", "hover"]);
+      mockStatePage([shotA, Buffer.from(shotA)]);
+
+      const result = await renderTarget(store, {
+        target: { kind: "kit" },
+        viewports: ["desktop"],
+        theme: "light",
+      });
+
+      const marker = result.entries.find((e) => e.kind === "kit" && e.id === "kit");
+      expect(
+        marker!.issues.some(
+          (i) => i.rule === "states-identical" && i.severity === "error"
+        )
+      ).toBe(true);
+      const cardEntry = result.entries.find((e) => e.id === "card");
+      expect(cardEntry!.issues.some((i) => i.rule === "states-identical")).toBe(
+        true
+      );
+    });
+  });
 });
