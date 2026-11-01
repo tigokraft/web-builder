@@ -868,6 +868,23 @@ export function createServer({
           },
           critiqueShape.checklist
         ),
+        rationale: z.preprocess(
+          (val) => {
+            if (!Array.isArray(val)) return val;
+            return val.map((item) => {
+              if (!isRecord(item)) return item;
+              if (typeof item["decision"] === "string") {
+                return item;
+              }
+              if (typeof item["id"] === "string") {
+                const { id, ...rest } = item;
+                return { ...rest, decision: id };
+              }
+              return item;
+            });
+          },
+          critiqueShape.rationale
+        ),
       },
     },
     async (args) => {
@@ -1411,7 +1428,7 @@ export function createServer({
     {
       title: "Render Check",
       description:
-        'Renders kit, component or screen documents headlessly, captures screenshots, measures layout metrics, and checks guardrails. Call before critique_submit and before opening kit or screens gates.\nExample: {"target": {"kind": "kit"}}',
+        'Renders kit, component or screen documents headlessly, captures screenshots, measures layout metrics, and checks guardrails. Components render in a 360px frame for the mobile viewport. text-overlap, text-clipped and horizontal-overflow are errors. Call before critique_submit and before opening kit or screens gates.\nExample: {"target": {"kind": "kit"}}',
       inputSchema: {
         target: z.preprocess(
           (val) => {

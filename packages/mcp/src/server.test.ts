@@ -1763,6 +1763,81 @@ describe("design-agent MCP server", () => {
       expect(openRes.isError).toBeFalsy();
     });
 
+    it("critique_submit accepts rationale item using id instead of decision and stores it with decision set", async () => {
+      await setAndApproveGuardrails(client, reviews);
+      await client.callTool({
+        name: "tokens_set",
+        arguments: { tokens: completeTokens },
+      });
+
+      const tokens = await store.readTokens();
+      const components = await store.readComponents();
+      const screens = await store.readScreens();
+      const kitHash = versionHash("kit", undefined, tokens, components, screens);
+
+      const rendersDir = path.join(tempDir, "design", "renders");
+      await fsPromises.mkdir(rendersDir, { recursive: true });
+      await fsPromises.writeFile(
+        path.join(rendersDir, "index.json"),
+        JSON.stringify(
+          {
+            entries: [
+              {
+                kind: "kit",
+                id: "kit",
+                hash: kitHash,
+                viewport: "desktop",
+                theme: "light",
+                file: "kit.png",
+                metrics: null,
+                issues: [],
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      const checklist = Array.from({ length: 10 }, (_, i) => ({
+        id: `check-${i + 1}`,
+        pass: true,
+        evidence: `Evidence ${i + 1}`,
+      }));
+
+      const critiqueRes = await client.callTool({
+        name: "critique_submit",
+        arguments: {
+          target: { kind: "kit", id: "kit" },
+          hash: kitHash,
+          checklist,
+          strengths: ["Great typography"],
+          weaknesses: [],
+          fixes: [],
+          rationale: [
+            {
+              id: "single-accent",
+              why: "Restricts bright color to primary action",
+              rejected: ["multi-color"],
+              tradeoff: "None",
+            },
+          ],
+        },
+      });
+      expect(critiqueRes.isError).toBeFalsy();
+      const text = (critiqueRes.content[0] as { text: string }).text;
+      expect(text).toContain('Critique submitted for kit "kit"');
+
+      const critiques = await store.readCritiques();
+      expect(critiques.critiques).toHaveLength(1);
+      const saved = critiques.critiques[0];
+      expect(saved?.rationale).toHaveLength(1);
+      expect(saved?.rationale[0]?.decision).toBe("single-accent");
+      expect((saved?.rationale[0] as Record<string, unknown> | undefined)?.["id"]).toBeUndefined();
+    });
+
     it("critique_submit canonical fields take precedence when aliases are also provided", async () => {
       await setAndApproveGuardrails(client, reviews);
       await client.callTool({
@@ -1819,7 +1894,7 @@ describe("design-agent MCP server", () => {
           weaknesses: [],
           fixes: [],
           rationale: [
-            { decision: "Inter", why: "Legible", rejected: ["Arial"], tradeoff: "None" },
+            { decision: "Inter", id: "ignored-id", why: "Legible", rejected: ["Arial"], tradeoff: "None" },
           ],
         },
       });
@@ -1827,6 +1902,7 @@ describe("design-agent MCP server", () => {
       const saved = (await store.readCritiques()).critiques[0];
       expect(saved?.hash).toBe(kitHash);
       expect(saved?.checklist[0]?.pass).toBe(true);
+      expect(saved?.rationale[0]?.decision).toBe("Inter");
     });
 
     it("critique_submit error names hash when neither hash nor renderHash is given", async () => {
