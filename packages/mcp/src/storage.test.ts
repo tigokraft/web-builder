@@ -9,7 +9,7 @@ import type {
   ProjectFile,
   TokensFile,
 } from "@design-agent/rules";
-import { DesignStore, type Screen } from "./storage.js";
+import { DesignStore, deriveKind, type Screen } from "./storage.js";
 
 async function waitFor(
   predicate: () => boolean | Promise<boolean>,
@@ -353,5 +353,52 @@ describe("DesignStore", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(events.length).toBe(countBefore);
+  });
+});
+
+describe("deriveKind", () => {
+  it("maps filenames and paths to correct design kind", () => {
+    // Single filenames
+    expect(deriveKind("project.json")).toBe("project");
+    expect(deriveKind("tokens.json")).toBe("tokens");
+    expect(deriveKind("components.json")).toBe("components");
+    expect(deriveKind("comments.json")).toBe("comments");
+    expect(deriveKind("critiques.json")).toBe("critiques");
+    expect(deriveKind("guardrails.json")).toBe("guardrails");
+
+    // Screens
+    expect(deriveKind("screens/home.json")).toBe("screens");
+    expect(deriveKind("screens")).toBe("screens");
+    expect(deriveKind("screen-checkout.json")).toBe("screens");
+
+    // Inspiration
+    expect(deriveKind("inspiration/mood.png")).toBe("inspiration");
+    expect(deriveKind("inspiration")).toBe("inspiration");
+    expect(deriveKind("moodboard.jpg")).toBe("inspiration");
+
+    // Renders
+    expect(deriveKind("renders/index.json")).toBe("renders");
+    expect(deriveKind("renders/screen-1.png")).toBe("renders");
+    expect(deriveKind("renders")).toBe("renders");
+    expect(deriveKind("design/renders/screen-1.png")).toBe("renders");
+
+    // Nested / full paths
+    expect(deriveKind("design/guardrails.json")).toBe("guardrails");
+    expect(deriveKind("design/critiques.json")).toBe("critiques");
+    expect(deriveKind("design/tokens.json")).toBe("tokens");
+    expect(deriveKind("design/components.json")).toBe("components");
+    expect(deriveKind("design/comments.json")).toBe("comments");
+    expect(deriveKind("design/project.json")).toBe("project");
+    expect(deriveKind("design/screens/screen-1.json")).toBe("screens");
+
+    // Buffer input
+    expect(deriveKind(Buffer.from("guardrails.json"))).toBe("guardrails");
+    expect(deriveKind(Buffer.from("renders/test.png"))).toBe("renders");
+
+    // Falsy or unknown files
+    expect(deriveKind(null)).toBeNull();
+    expect(deriveKind(undefined)).toBeNull();
+    expect(deriveKind("")).toBeNull();
+    expect(deriveKind("notes.txt")).toBeNull();
   });
 });

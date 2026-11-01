@@ -2,6 +2,8 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { GuardrailsFile } from "@design-agent/rules";
+import { guardrailsHash } from "./guardrails-hash.js";
 import type { HttpServerInstance } from "./http.js";
 import { startHttpServer } from "./http.js";
 import { ReviewService } from "./reviews.js";
@@ -57,6 +59,12 @@ describe("startHttpServer", () => {
     expect(json).toHaveProperty("comments");
     expect(json).toHaveProperty("validation");
     expect(json).toHaveProperty("pendingReview");
+    expect(json).toHaveProperty("guardrails");
+    expect(json).toHaveProperty("guardrailsIssues");
+    expect(json).toHaveProperty("guardrailsStatus");
+    expect(json).toHaveProperty("critiques");
+    expect(json).toHaveProperty("renders");
+    expect(json).toHaveProperty("currentHashes");
   });
 
   it("POST then DELETE a comment", async () => {
@@ -137,5 +145,178 @@ describe("startHttpServer", () => {
     }
 
     controller.abort();
+  });
+
+  it("state includes new fields with correct guardrailsStatus for none, unreviewed, approved, changed", async () => {
+    // 1. None: initially no guardrails file exists
+    const resNone = await fetch(`${server.url}/api/state`);
+    expect(resNone.status).toBe(200);
+    const jsonNone = (await resNone.json()) as Record<string, unknown>;
+    expect(jsonNone.guardrails).toBeNull();
+    expect(jsonNone.guardrailsIssues).toEqual([]);
+    expect(jsonNone.guardrailsStatus).toBe("none");
+    expect(jsonNone.critiques).toEqual([]);
+    expect(jsonNone.renders).toEqual([]);
+    expect(jsonNone.currentHashes).toEqual({ kit: null, screens: {} });
+
+    // 2. Unreviewed: guardrails file written, no submitted review
+    const guardrails: GuardrailsFile = { version: 1 };
+    await store.writeGuardrails(guardrails);
+
+    const resUnrev = await fetch(`${server.url}/api/state`);
+    const jsonUnrev = (await resUnrev.json()) as Record<string, unknown>;
+    expect(jsonUnrev.guardrails).toEqual(guardrails);
+    expect(jsonUnrev.guardrailsStatus).toBe("unreviewed");
+
+    // 3. Approved: submitted review with decision approved and matching subjectHash
+    const currentHash = guardrailsHash(guardrails);
+    await store.writeComments({
+      comments: [],
+      reviews: [
+        {
+          id: "rev-gr-1",
+          gate: "guardrails",
+          status: "submitted",
+          requestedAt: "2026-11-01T10:00:00.000Z",
+          submittedAt: "2026-11-01T10:05:00.000Z",
+          decision: "approved",
+          subjectHash: currentHash,
+        },
+      ],
+    });
+
+    const resApp = await fetch(`${server.url}/api/state`);
+    const jsonApp = (await resApp.json()) as Record<string, unknown>;
+    expect(jsonApp.guardrailsStatus).toBe("approved");
+
+    // 4. Changed: guardrails modified so current hash differs from review subjectHash
+    const updatedGuardrails: GuardrailsFile = {
+      version: 1,
+      notes: ["New design guideline added"],
+    };
+    await store.writeGuardrails(updatedGuardrails);
+
+    const resChanged = await fetch(`${server.url}/api/state`);
+    const jsonChanged = (await resChanged.json()) as Record<string, unknown>;
+    expect(jsonChanged.guardrailsStatus).toBe("changed");
+
+    // 5. Changes requested: latest review not approved
+    await store.writeComments({
+      comments: [],
+      reviews: [
+        {
+          id: "rev-gr-2",
+          gate: "guardrails",
+          status: "submitted",
+          requestedAt: "2026-11-01T11:00:00.000Z",
+          submittedAt: "2026-11-01T11:05:00.000Z",
+          decision: "changes",
+          subjectHash: guardrailsHash(updatedGuardrails),
+        },
+      ],
+    });
+
+    const resReq = await fetch(`${server.url}/api/state`);
+    const jsonReq = (await resReq.json()) as Record<string, unknown>;
+    expect(jsonReq.guardrailsStatus).toBe("changes-requested");
+  });
+
+  it("state populates renders with url and currentHashes for kit and screens", async () => {
+    await store.writeTokens({
+      color: {
+        text: {
+          primary: {
+            $value: "#000000",
+          },
+        },
+      },
+    });
+    await store.upsertComponent({
+      id: "btn-primary",
+      name: "Button",
+      description: "Primary button",
+      variants: ["default"],
+      states: ["default"],
+      tokens: ["color.text.primary"],
+      html: "<button>Click</button>",
+    });
+    await store.upsertScreen({
+      id: "screen-1",
+      name: "Home",
+      html: "<main>Home</main>",
+      components: ["btn-primary"],
+    });
+
+    const rendersDir = path.join(store.designDir, "renders");
+    await fsPromises.mkdir(rendersDir, { recursive: true });
+    await fsPromises.writeFile(
+      path.join(rendersDir, "index.json"),
+      JSON.stringify({
+        entries: [
+          {
+            kind: "screen",
+            id: "screen-1",
+            hash: "hash123",
+            viewport: "desktop",
+            theme: "light",
+            file: "design/renders/screen-1-desktop-light.png",
+            metrics: null,
+            issues: [],
+            createdAt: "2026-11-01T10:00:00.000Z",
+          },
+          {
+            kind: "kit",
+            id: "kit",
+            hash: "hash456",
+            viewport: null,
+            theme: null,
+            file: null,
+            metrics: null,
+            issues: [],
+            createdAt: "2026-11-01T10:00:00.000Z",
+          },
+        ],
+      })
+    );
+
+    const res = await fetch(`${server.url}/api/state`);
+    const json = (await res.json()) as {
+      renders: Array<{ kind: string; url?: string }>;
+      currentHashes: { kit: string | null; screens: Record<string, string> };
+    };
+
+    expect(json.renders).toHaveLength(2);
+    expect(json.renders[0]?.url).toBe("/renders/screen-1-desktop-light.png");
+    expect(json.renders[1]?.url).toBeUndefined();
+
+    expect(typeof json.currentHashes.kit).toBe("string");
+    expect(typeof json.currentHashes.screens["screen-1"]).toBe("string");
+  });
+
+  it("serves PNGs from /renders/ and rejects traversal attempts", async () => {
+    const rendersDir = path.join(store.designDir, "renders");
+    await fsPromises.mkdir(rendersDir, { recursive: true });
+    const dummyPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await fsPromises.writeFile(path.join(rendersDir, "mock-render.png"), dummyPng);
+
+    // Serves file
+    const resOk = await fetch(`${server.url}/renders/mock-render.png`);
+    expect(resOk.status).toBe(200);
+    expect(resOk.headers.get("content-type")).toBe("image/png");
+    const bytes = Buffer.from(await resOk.arrayBuffer());
+    expect(bytes).toEqual(dummyPng);
+
+    // Missing file returns 404
+    const resNotFound = await fetch(`${server.url}/renders/nonexistent.png`);
+    expect(resNotFound.status).toBe(404);
+
+    // Traversal attempt returns 403
+    const secretFile = path.join(tempDir, "secret.png");
+    await fsPromises.writeFile(secretFile, dummyPng);
+
+    const resTraversal = await fetch(`${server.url}/renders/..%2fsecret.png`);
+    expect(resTraversal.status).toBe(403);
+    const jsonErr = (await resTraversal.json()) as { error: string };
+    expect(jsonErr.error).toBe("Forbidden");
   });
 });

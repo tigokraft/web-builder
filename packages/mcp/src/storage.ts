@@ -48,7 +48,9 @@ export type DesignKind =
   | "screens"
   | "comments"
   | "inspiration"
-  | "critiques";
+  | "critiques"
+  | "guardrails"
+  | "renders";
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
@@ -97,16 +99,20 @@ export function deriveKind(
   if (first === "components.json") return "components";
   if (first === "comments.json") return "comments";
   if (first === "critiques.json") return "critiques";
+  if (first === "guardrails.json") return "guardrails";
   if (first === "screens") return "screens";
   if (first === "inspiration") return "inspiration";
+  if (first === "renders") return "renders";
 
   if (normalized.endsWith("project.json")) return "project";
   if (normalized.endsWith("tokens.json")) return "tokens";
   if (normalized.endsWith("components.json")) return "components";
   if (normalized.endsWith("comments.json")) return "comments";
   if (normalized.endsWith("critiques.json")) return "critiques";
+  if (normalized.endsWith("guardrails.json")) return "guardrails";
   if (normalized.includes("screens/")) return "screens";
   if (normalized.includes("inspiration/")) return "inspiration";
+  if (normalized.includes("renders/")) return "renders";
 
   if (
     first.endsWith(".json") &&

@@ -3,12 +3,21 @@ import * as fsPromises from "node:fs/promises";
 import * as http from "node:http";
 import * as path from "node:path";
 import { z } from "zod";
+import type {
+  CommentsFile,
+  GuardrailsFile,
+  Issue,
+} from "@design-agent/rules";
 import {
   CommentAuthorSchema,
   CommentTargetSchema,
   ReviewDecisionSchema,
+  validateGuardrails,
 } from "@design-agent/rules";
 import { tokensToCss } from "./css.js";
+import { guardrailsHash } from "./guardrails-hash.js";
+import { versionHash } from "./render/hash.js";
+import { readRenderIndex } from "./render/render.js";
 import type { ReviewService } from "./reviews.js";
 import type { DesignStore } from "./storage.js";
 
@@ -40,6 +49,47 @@ const PatchCommentSchema = z.object({
 const SubmitReviewSchema = z.object({
   decision: ReviewDecisionSchema,
 });
+
+export type GuardrailsStatus =
+  | "none"
+  | "unreviewed"
+  | "approved"
+  | "changed"
+  | "changes-requested";
+
+export function computeGuardrailsStatus(
+  guardrails: GuardrailsFile | null,
+  comments: CommentsFile
+): GuardrailsStatus {
+  if (!guardrails) {
+    return "none";
+  }
+
+  const submittedReviews = comments.reviews.filter(
+    (r) => r.gate === "guardrails" && r.status === "submitted"
+  );
+
+  if (submittedReviews.length === 0) {
+    return "unreviewed";
+  }
+
+  const latestReview = [...submittedReviews].sort((a, b) => {
+    const timeA = a.submittedAt ?? a.requestedAt;
+    const timeB = b.submittedAt ?? b.requestedAt;
+    return timeA.localeCompare(timeB);
+  }).pop();
+
+  if (!latestReview || latestReview.decision !== "approved") {
+    return "changes-requested";
+  }
+
+  const currentHash = guardrailsHash(guardrails);
+  if (latestReview.subjectHash === currentHash) {
+    return "approved";
+  }
+
+  return "changed";
+}
 
 function getMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -209,6 +259,9 @@ export async function startHttpServer(
           comments,
           validation,
           pendingReview,
+          guardrails,
+          critiquesFile,
+          renderIndex,
         ] = await Promise.all([
           store.readProject(),
           store.readTokens(),
@@ -217,9 +270,57 @@ export async function startHttpServer(
           store.readComments(),
           store.validate(),
           reviews.pendingReview(),
+          store.readGuardrails(),
+          store.readCritiques(),
+          readRenderIndex(store),
         ]);
 
         const cssVars = tokens ? tokensToCss(tokens) : "";
+
+        const guardrailsIssues: Issue[] = guardrails
+          ? validateGuardrails(guardrails, tokens ?? {}, componentsFile, screens)
+              .issues
+          : [];
+
+        const guardrailsStatus = computeGuardrailsStatus(
+          guardrails,
+          comments
+        );
+
+        const critiques = critiquesFile.critiques;
+
+        const renders = renderIndex.entries.map((entry) => {
+          if (entry.file) {
+            const fileName = path.basename(entry.file.replace(/\\/g, "/"));
+            return {
+              ...entry,
+              url: `/renders/${fileName}`,
+            };
+          }
+          return entry;
+        });
+
+        const kitHash =
+          !tokens || componentsFile.components.length === 0
+            ? null
+            : versionHash("kit", undefined, tokens, componentsFile, screens);
+
+        const screensHashes: Record<string, string> = {};
+        for (const screen of screens) {
+          screensHashes[screen.id] = versionHash(
+            "screen",
+            screen.id,
+            tokens,
+            componentsFile,
+            screens
+          );
+        }
+
+        const currentHashes = {
+          kit: kitHash,
+          screens: screensHashes,
+        };
+
         const state = {
           project,
           tokens,
@@ -229,6 +330,12 @@ export async function startHttpServer(
           comments,
           validation,
           pendingReview,
+          guardrails,
+          guardrailsIssues,
+          guardrailsStatus,
+          critiques,
+          renders,
+          currentHashes,
         };
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(state));
@@ -349,6 +456,43 @@ export async function startHttpServer(
 
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Inspiration file not found" }));
+        return;
+      }
+
+      // GET /renders/:name
+      if (method === "GET" && pathname.startsWith("/renders/")) {
+        const rendersDir = path.resolve(store.designDir, "renders");
+        let rel = pathname.slice("/renders/".length);
+        try {
+          rel = decodeURIComponent(rel);
+        } catch {
+          // ignore malformed URI
+        }
+        const target = path.resolve(rendersDir, rel);
+        const isInside =
+          target.startsWith(rendersDir + path.sep) || target === rendersDir;
+
+        if (!isInside) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Forbidden" }));
+          return;
+        }
+
+        try {
+          const stat = await fsPromises.stat(target);
+          if (stat.isFile()) {
+            const mime = getMimeType(target);
+            res.writeHead(200, { "Content-Type": mime });
+            const stream = fs.createReadStream(target);
+            stream.pipe(res);
+            return;
+          }
+        } catch {
+          // File not found
+        }
+
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Render file not found" }));
         return;
       }
 
