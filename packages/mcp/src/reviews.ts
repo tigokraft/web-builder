@@ -65,16 +65,24 @@ export class ReviewService {
     return run;
   }
 
-  requestReview(gate: ReviewGate): Promise<Review> {
-    return this.serialize(() => this.requestReviewLocked(gate));
+  requestReview(gate: ReviewGate, subjectHash?: string): Promise<Review> {
+    return this.serialize(() => this.requestReviewLocked(gate, subjectHash));
   }
 
-  private async requestReviewLocked(gate: ReviewGate): Promise<Review> {
+  private async requestReviewLocked(
+    gate: ReviewGate,
+    subjectHash?: string
+  ): Promise<Review> {
     const file = await this.store.readComments();
     const existing = file.reviews.find(
       (r) => r.gate === gate && r.status === "pending"
     );
     if (existing) {
+      if (subjectHash !== undefined && existing.subjectHash !== subjectHash) {
+        existing.subjectHash = subjectHash;
+        await this.store.writeComments(file);
+        this.events.emit("change", "reviews");
+      }
       return existing;
     }
 
@@ -83,6 +91,7 @@ export class ReviewService {
       gate,
       status: "pending",
       requestedAt: new Date().toISOString(),
+      ...(subjectHash !== undefined ? { subjectHash } : {}),
     };
     file.reviews.push(newReview);
     await this.store.writeComments(file);
@@ -92,9 +101,10 @@ export class ReviewService {
 
   async awaitReview(
     gate: ReviewGate,
-    timeoutMs: number = 50000
+    timeoutMs: number = 50000,
+    subjectHash?: string
   ): Promise<AwaitReviewResult> {
-    const review = await this.requestReview(gate);
+    const review = await this.requestReview(gate, subjectHash);
     const reviewId = review.id;
 
     const initialFile = await this.serialize(() => this.store.readComments());

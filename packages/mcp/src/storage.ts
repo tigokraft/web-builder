@@ -7,6 +7,8 @@ import type {
   CommentsFile,
   Component,
   ComponentsFile,
+  Critique,
+  CritiquesFile,
   GuardrailsFile,
   Inspiration,
   Platform,
@@ -18,6 +20,8 @@ import {
   CommentsFileSchema,
   ComponentSchema,
   ComponentsFileSchema,
+  CritiqueSchema,
+  CritiquesFileSchema,
   flattenTokens,
   GuardrailsFileSchema,
   InspirationSchema,
@@ -43,7 +47,8 @@ export type DesignKind =
   | "components"
   | "screens"
   | "comments"
-  | "inspiration";
+  | "inspiration"
+  | "critiques";
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
@@ -91,6 +96,7 @@ export function deriveKind(
   if (first === "tokens.json") return "tokens";
   if (first === "components.json") return "components";
   if (first === "comments.json") return "comments";
+  if (first === "critiques.json") return "critiques";
   if (first === "screens") return "screens";
   if (first === "inspiration") return "inspiration";
 
@@ -98,12 +104,20 @@ export function deriveKind(
   if (normalized.endsWith("tokens.json")) return "tokens";
   if (normalized.endsWith("components.json")) return "components";
   if (normalized.endsWith("comments.json")) return "comments";
+  if (normalized.endsWith("critiques.json")) return "critiques";
   if (normalized.includes("screens/")) return "screens";
   if (normalized.includes("inspiration/")) return "inspiration";
 
   if (
     first.endsWith(".json") &&
-    !["project.json", "tokens.json", "components.json", "comments.json"].includes(first)
+    ![
+      "project.json",
+      "tokens.json",
+      "components.json",
+      "comments.json",
+      "critiques.json",
+      "guardrails.json",
+    ].includes(first)
   ) {
     return "screens";
   }
@@ -281,6 +295,48 @@ export class DesignStore {
     const validated = validateWithSchema(GuardrailsFileSchema, guardrails);
     const filePath = path.join(this.designDir, "guardrails.json");
     await writeAtomicJson(filePath, validated);
+  }
+
+  async readCritiques(): Promise<CritiquesFile> {
+    const filePath = path.join(this.designDir, "critiques.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(CritiquesFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return { critiques: [] };
+      }
+      throw err;
+    }
+  }
+
+  async writeCritiques(file: CritiquesFile): Promise<void> {
+    const validated = validateWithSchema(CritiquesFileSchema, file);
+    const filePath = path.join(this.designDir, "critiques.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async upsertCritique(critique: Critique): Promise<CritiquesFile> {
+    const validated = validateWithSchema(CritiqueSchema, critique);
+    const file = await this.readCritiques();
+    const index = file.critiques.findIndex(
+      (c) =>
+        c.target.kind === validated.target.kind &&
+        c.target.id === validated.target.id
+    );
+    const nextCritiques = [...file.critiques];
+    if (index >= 0) {
+      nextCritiques[index] = validated;
+    } else {
+      nextCritiques.push(validated);
+    }
+    const nextFile: CritiquesFile = {
+      ...file,
+      critiques: nextCritiques,
+    };
+    await this.writeCritiques(nextFile);
+    return nextFile;
   }
 
   async addInspiration(item: Inspiration): Promise<ProjectFile> {

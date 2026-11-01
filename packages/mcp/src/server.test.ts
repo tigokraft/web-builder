@@ -4,10 +4,51 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { GuardrailsFile, Review } from "@design-agent/rules";
 import type { CaptureOptions, CaptureResult } from "./capture/index.js";
+import { versionHash } from "./render/hash.js";
 import { ReviewService } from "./reviews.js";
 import { createServer } from "./server.js";
 import { DesignStore } from "./storage.js";
+
+async function waitForPendingReview(
+  reviews: ReviewService,
+  gate: string
+): Promise<Review> {
+  return vi.waitFor(
+    async () => {
+      const pending = await reviews.pendingReview();
+      if (!pending || pending.gate !== gate) {
+        throw new Error(
+          `Waiting for pending review for gate "${gate}", got: ${pending?.gate ?? "null"}`
+        );
+      }
+      return pending;
+    },
+    { timeout: 3000, interval: 10 }
+  );
+}
+
+async function setAndApproveGuardrails(
+  client: Client,
+  reviews: ReviewService,
+  guardrails: GuardrailsFile = { version: 1 }
+): Promise<void> {
+  const setRes = await client.callTool({
+    name: "guardrails_set",
+    arguments: { guardrails },
+  });
+  expect(setRes.isError).toBeFalsy();
+
+  const revPromise = client.callTool({
+    name: "await_review",
+    arguments: { gate: "guardrails", timeoutSeconds: 5 },
+  });
+  const pending = await waitForPendingReview(reviews, "guardrails");
+  await reviews.submitReview(pending.id, "approved");
+  const revRes = await revPromise;
+  expect(revRes.isError).toBeFalsy();
+}
 
 describe("design-agent MCP server", () => {
   let tempDir: string;
@@ -84,10 +125,12 @@ describe("design-agent MCP server", () => {
       "project_set",
       "inspiration_add",
       "inspiration_get",
+      "guardrails_set",
       "tokens_set",
       "component_upsert",
       "component_remove",
       "screen_upsert",
+      "critique_submit",
       "validate",
       "canvas_open",
       "await_review",
@@ -101,14 +144,15 @@ describe("design-agent MCP server", () => {
   });
 
   it("project_set then tokens_set with a failing contrast pair returns errors", async () => {
-    const projectRes = await client.callTool({
+    await client.callTool({
       name: "project_set",
       arguments: {
         name: "Test Project",
         platforms: ["web"],
       },
     });
-    expect(projectRes.isError).toBeFalsy();
+
+    await setAndApproveGuardrails(client, reviews);
 
     const failingTokens = {
       color: {
@@ -165,6 +209,8 @@ describe("design-agent MCP server", () => {
         platforms: ["web"],
       },
     });
+
+    await setAndApproveGuardrails(client, reviews);
 
     const failingTokens = {
       color: {
@@ -240,6 +286,8 @@ describe("design-agent MCP server", () => {
   });
 
   it("export writes design tokens to disk", async () => {
+    await setAndApproveGuardrails(client, reviews);
+
     const validTokens = {
       color: {
         text: {
@@ -310,6 +358,8 @@ describe("design-agent MCP server", () => {
       },
     });
 
+    await setAndApproveGuardrails(client, reviews);
+
     const project1 = await store.readProject();
     expect(project1?.stage).toBe("brief");
 
@@ -346,6 +396,8 @@ describe("design-agent MCP server", () => {
         platforms: ["web"],
       },
     });
+
+    await setAndApproveGuardrails(client, reviews);
 
     const validTokens = {
       color: {
@@ -415,6 +467,8 @@ describe("design-agent MCP server", () => {
         platforms: ["web"],
       },
     });
+
+    await setAndApproveGuardrails(client, reviews);
 
     const validTokens = {
       color: {
@@ -673,5 +727,478 @@ describe("design-agent MCP server", () => {
     );
     expect(item?.status).toBe("failed");
     expect(item?.error).toContain("npx playwright install chromium");
+  });
+
+  it("guardrails_set writes guardrails and returns validation and note", async () => {
+    const guardrails: GuardrailsFile = {
+      version: 1,
+      fonts: { maxFamilies: 2 },
+      radius: { maxPx: 16 },
+      color: { maxAccents: 2 },
+    };
+    const res = await client.callTool({
+      name: "guardrails_set",
+      arguments: { guardrails },
+    });
+    expect(res.isError).toBeFalsy();
+    const content = res.content[0] as { text: string };
+    expect(content.text).toContain("Guardrails saved");
+    expect(content.text).toContain("guardrails review gate must be (re)approved");
+
+    const saved = await store.readGuardrails();
+    expect(saved).toEqual(guardrails);
+  });
+
+  it("await_review gate guardrails is refused when no guardrails file exists", async () => {
+    const res = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "guardrails" },
+    });
+    expect(res.isError).toBe(true);
+    const content = res.content[0] as { text: string };
+    expect(content.text).toContain('Cannot open review gate "guardrails"');
+    expect(content.text).toContain("no guardrails file exists");
+  });
+
+  it("tokens_set refuses before guardrails approval and after guardrails change", async () => {
+    const validTokens = {
+      color: {
+        text: { primary: { $value: "#000000", $type: "color" } },
+        bg: { primary: { $value: "#ffffff", $type: "color" } },
+      },
+    };
+
+    // 1. Refusal before guardrails file exists
+    const resNoFile = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(resNoFile.isError).toBe(true);
+    expect((resNoFile.content[0] as { text: string }).text).toContain(
+      "no guardrails file exists"
+    );
+
+    // 2. Refusal when guardrails file exists but not yet approved
+    await client.callTool({
+      name: "guardrails_set",
+      arguments: { guardrails: { version: 1 } },
+    });
+    const resNotApproved = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(resNotApproved.isError).toBe(true);
+    expect((resNotApproved.content[0] as { text: string }).text).toContain(
+      "guardrails have not been approved"
+    );
+
+    // Approve the guardrails review
+    const revPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "guardrails", timeoutSeconds: 5 },
+    });
+    const pending = await waitForPendingReview(reviews, "guardrails");
+    await reviews.submitReview(pending.id, "approved");
+    const revRes = await revPromise;
+    expect(revRes.isError).toBeFalsy();
+
+    // Now tokens_set succeeds
+    const resSuccess = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(resSuccess.isError).toBeFalsy();
+
+    // 3. Change guardrails -> tokens_set refuses
+    await client.callTool({
+      name: "guardrails_set",
+      arguments: {
+        guardrails: { version: 1, radius: { maxPx: 8 } },
+      },
+    });
+    const resChanged = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(resChanged.isError).toBe(true);
+    expect((resChanged.content[0] as { text: string }).text).toContain(
+      "guardrails changed after approval; call await_review with gate guardrails"
+    );
+  });
+
+  it("critique_submit refusals (stale hash, no render) and success", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    const validTokens = {
+      color: {
+        text: { primary: { $value: "#000000", $type: "color" } },
+        bg: { primary: { $value: "#ffffff", $type: "color" } },
+      },
+    };
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+
+    const checklist = Array.from({ length: 10 }, (_, i) => ({
+      id: `check-${i + 1}`,
+      pass: true,
+      evidence: `Valid evidence for item ${i + 1}`,
+    }));
+
+    // 1. Refusal on stale hash
+    const resStale = await client.callTool({
+      name: "critique_submit",
+      arguments: {
+        target: { kind: "kit", id: "kit" },
+        hash: "stale-hash-000000",
+        checklist,
+        strengths: ["Great typography"],
+        weaknesses: ["None"],
+        fixes: [],
+        rationale: [
+          { decision: "Inter font", why: "Clean", rejected: ["Comic Sans"], tradeoff: "None" },
+        ],
+      },
+    });
+    expect(resStale.isError).toBe(true);
+    expect((resStale.content[0] as { text: string }).text).toContain(
+      "differs from current version hash"
+    );
+
+    // 2. Refusal when no render exists
+    const tokens = await store.readTokens();
+    const components = await store.readComponents();
+    const screens = await store.readScreens();
+    const kitHash = versionHash("kit", undefined, tokens, components, screens);
+
+    const resNoRender = await client.callTool({
+      name: "critique_submit",
+      arguments: {
+        target: { kind: "kit", id: "kit" },
+        hash: kitHash,
+        checklist,
+        strengths: ["Great typography"],
+        weaknesses: ["None"],
+        fixes: [],
+        rationale: [
+          { decision: "Inter font", why: "Clean", rejected: ["Comic Sans"], tradeoff: "None" },
+        ],
+      },
+    });
+    expect(resNoRender.isError).toBe(true);
+    expect((resNoRender.content[0] as { text: string }).text).toContain(
+      "no render found in render index"
+    );
+
+    // 3. Success after seeding render index
+    const rendersDir = path.join(tempDir, "design", "renders");
+    await fsPromises.mkdir(rendersDir, { recursive: true });
+    await fsPromises.writeFile(
+      path.join(rendersDir, "index.json"),
+      JSON.stringify(
+        {
+          entries: [
+            {
+              kind: "kit",
+              id: "kit",
+              hash: kitHash,
+              viewport: "desktop",
+              theme: "light",
+              file: "kit.png",
+              metrics: null,
+              issues: [],
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    const resSuccess = await client.callTool({
+      name: "critique_submit",
+      arguments: {
+        target: { kind: "kit", id: "kit" },
+        hash: kitHash,
+        checklist,
+        strengths: ["Great typography"],
+        weaknesses: [],
+        fixes: [],
+        rationale: [
+          { decision: "Inter font", why: "Clean", rejected: ["Comic Sans"], tradeoff: "None" },
+        ],
+      },
+    });
+    expect(resSuccess.isError).toBeFalsy();
+    const text = (resSuccess.content[0] as { text: string }).text;
+    expect(text).toContain('Critique submitted for kit "kit"');
+
+    const critiques = await store.readCritiques();
+    expect(critiques.critiques).toHaveLength(1);
+    expect(critiques.critiques[0]?.target.kind).toBe("kit");
+    expect(critiques.critiques[0]?.hash).toBe(kitHash);
+    expect(critiques.critiques[0]?.createdAt).toBeDefined();
+  });
+
+  it("await_review gate kit refuses without critique or with stale critique, and opens with valid critique", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    const validTokens = {
+      color: {
+        text: { primary: { $value: "#000000", $type: "color" } },
+        bg: { primary: { $value: "#ffffff", $type: "color" } },
+      },
+    };
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+
+    // 1. Refusal when kit critique is missing
+    const resNoCritique = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "kit" },
+    });
+    expect(resNoCritique.isError).toBe(true);
+    expect((resNoCritique.content[0] as { text: string }).text).toContain(
+      "no critique found for kit"
+    );
+
+    const tokens = await store.readTokens();
+    const components = await store.readComponents();
+    const screens = await store.readScreens();
+    const kitHash = versionHash("kit", undefined, tokens, components, screens);
+
+    // 2. Refusal when kit critique has stale hash
+    const checklist = Array.from({ length: 10 }, (_, i) => ({
+      id: `check-${i + 1}`,
+      pass: true,
+      evidence: `Evidence ${i + 1}`,
+    }));
+    await store.upsertCritique({
+      target: { kind: "kit", id: "kit" },
+      hash: "stale-hash-kit",
+      checklist,
+      strengths: [],
+      weaknesses: [],
+      fixes: [],
+      rationale: [],
+      createdAt: new Date().toISOString(),
+    });
+
+    const resStaleCritique = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "kit" },
+    });
+    expect(resStaleCritique.isError).toBe(true);
+    expect((resStaleCritique.content[0] as { text: string }).text).toContain(
+      "kit critique is stale"
+    );
+
+    // 3. Refusal when render entry has error issue
+    const rendersDir = path.join(tempDir, "design", "renders");
+    await fsPromises.mkdir(rendersDir, { recursive: true });
+    await fsPromises.writeFile(
+      path.join(rendersDir, "index.json"),
+      JSON.stringify(
+        {
+          entries: [
+            {
+              kind: "kit",
+              id: "kit",
+              hash: kitHash,
+              viewport: "desktop",
+              theme: "light",
+              file: "kit.png",
+              metrics: null,
+              issues: [
+                {
+                  rule: "layout-overflow",
+                  severity: "error",
+                  path: "kit",
+                  message: "Kit overflows layout",
+                },
+              ],
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    // Update critique to valid hash
+    await store.upsertCritique({
+      target: { kind: "kit", id: "kit" },
+      hash: kitHash,
+      checklist,
+      strengths: [],
+      weaknesses: [],
+      fixes: [],
+      rationale: [],
+      createdAt: new Date().toISOString(),
+    });
+
+    const resRenderError = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "kit" },
+    });
+    expect(resRenderError.isError).toBe(true);
+    expect((resRenderError.content[0] as { text: string }).text).toContain(
+      "render has 1 error(s)"
+    );
+
+    // 4. Opens when render issues are clean
+    await fsPromises.writeFile(
+      path.join(rendersDir, "index.json"),
+      JSON.stringify(
+        {
+          entries: [
+            {
+              kind: "kit",
+              id: "kit",
+              hash: kitHash,
+              viewport: "desktop",
+              theme: "light",
+              file: "kit.png",
+              metrics: null,
+              issues: [],
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    const waitPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "kit", timeoutSeconds: 5 },
+    });
+    const pending = await waitForPendingReview(reviews, "kit");
+    await reviews.submitReview(pending.id, "approved");
+    const openRes = await waitPromise;
+    expect(openRes.isError).toBeFalsy();
+  });
+
+  it("await_review gate screens refuses without critique or with stale critique, and opens with valid critique", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    const validTokens = {
+      color: {
+        text: { primary: { $value: "#000000", $type: "color" } },
+        bg: { primary: { $value: "#ffffff", $type: "color" } },
+      },
+    };
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+
+    await client.callTool({
+      name: "screen_upsert",
+      arguments: {
+        screen: {
+          id: "dashboard",
+          name: "Dashboard",
+          html: "<main><h1>Dashboard</h1><p>Welcome to your portal.</p></main>",
+          components: [],
+        },
+      },
+    });
+
+    // 1. Refusal when screen critique is missing
+    const resNoCritique = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "screens" },
+    });
+    expect(resNoCritique.isError).toBe(true);
+    expect((resNoCritique.content[0] as { text: string }).text).toContain(
+      "missing critiques for screens: dashboard"
+    );
+
+    const tokens = await store.readTokens();
+    const components = await store.readComponents();
+    const screens = await store.readScreens();
+    const screenHash = versionHash("screen", "dashboard", tokens, components, screens);
+
+    const checklist = Array.from({ length: 10 }, (_, i) => ({
+      id: `check-${i + 1}`,
+      pass: true,
+      evidence: `Evidence ${i + 1}`,
+    }));
+
+    // 2. Refusal when screen critique has stale hash
+    await store.upsertCritique({
+      target: { kind: "screen", id: "dashboard" },
+      hash: "stale-screen-hash",
+      checklist,
+      strengths: [],
+      weaknesses: [],
+      fixes: [],
+      rationale: [],
+      createdAt: new Date().toISOString(),
+    });
+
+    const resStale = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "screens" },
+    });
+    expect(resStale.isError).toBe(true);
+    expect((resStale.content[0] as { text: string }).text).toContain(
+      "stale critiques for screens: dashboard"
+    );
+
+    // 3. Seed clean render index and valid critique
+    const rendersDir = path.join(tempDir, "design", "renders");
+    await fsPromises.mkdir(rendersDir, { recursive: true });
+    await fsPromises.writeFile(
+      path.join(rendersDir, "index.json"),
+      JSON.stringify(
+        {
+          entries: [
+            {
+              kind: "screen",
+              id: "dashboard",
+              hash: screenHash,
+              viewport: "desktop",
+              theme: "light",
+              file: "dashboard.png",
+              metrics: null,
+              issues: [],
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    await store.upsertCritique({
+      target: { kind: "screen", id: "dashboard" },
+      hash: screenHash,
+      checklist,
+      strengths: ["Great layout"],
+      weaknesses: [],
+      fixes: [],
+      rationale: [],
+      createdAt: new Date().toISOString(),
+    });
+
+    // 4. Now screens gate opens
+    const waitPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "screens", timeoutSeconds: 5 },
+    });
+    const pending = await waitForPendingReview(reviews, "screens");
+    await reviews.submitReview(pending.id, "approved");
+    const openRes = await waitPromise;
+    expect(openRes.isError).toBeFalsy();
   });
 });

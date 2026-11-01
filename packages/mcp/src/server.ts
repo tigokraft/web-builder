@@ -6,19 +6,25 @@ import { z } from "zod";
 import type {
   ComponentsFile,
   CopyIssue,
+  Critique,
+  GuardrailsFile,
   Inspiration,
+  Issue,
   ProjectFile,
   Stage,
   TokensFile,
 } from "@design-agent/rules";
 import {
   ComponentSchema,
+  CritiqueSchema,
+  GuardrailsFileSchema,
   InspirationKindSchema,
   PlatformSchema,
   ReviewGateSchema,
   StageSchema,
   lintCopy,
   validateComponents,
+  validateGuardrails,
   validateTokens,
 } from "@design-agent/rules";
 import { type ExportFormat, exportTokens } from "./export.js";
@@ -29,7 +35,8 @@ import {
   type CaptureOptions,
   type CaptureResult,
 } from "./capture/index.js";
-import { renderTarget } from "./render/render.js";
+import { versionHash } from "./render/hash.js";
+import { readRenderIndex, renderTarget } from "./render/render.js";
 
 export interface ServerContext {
   store: DesignStore;
@@ -82,6 +89,30 @@ function componentCopyErrors(componentsFile: ComponentsFile): CopyIssue[] {
     const res = lintCopy(text, { context: "ui", label: c.id });
     return res.issues.filter((i) => i.severity === "error");
   });
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : stableStringify(item))).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  const parts: string[] = [];
+  for (const key of keys) {
+    const val = obj[key];
+    if (val !== undefined) {
+      parts.push(`${JSON.stringify(key)}:${stableStringify(val)}`);
+    }
+  }
+  return `{${parts.join(",")}}`;
+}
+
+export function guardrailsHash(guardrails: GuardrailsFile): string {
+  const json = stableStringify(guardrails);
+  return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16);
 }
 
 function formatResult(summary: string, data: unknown) {
@@ -441,6 +472,44 @@ export function createServer({
   );
 
   server.registerTool(
+    "guardrails_set",
+    {
+      title: "Set Guardrails",
+      description:
+        "Write guardrails configuration. Return validation issues against current tokens and components. Must be approved at the guardrails review gate before tokens can be set.",
+      inputSchema: {
+        guardrails: GuardrailsFileSchema.describe(
+          "Guardrails configuration"
+        ),
+      },
+    },
+    async (args) => {
+      try {
+        await store.writeGuardrails(args.guardrails);
+        const tokens = await store.readTokens();
+        const components = await store.readComponents();
+        const screens = await store.readScreens();
+        const validation = validateGuardrails(
+          args.guardrails,
+          tokens ?? {},
+          components,
+          screens
+        );
+        const summary = `Guardrails saved (${validation.issues.length} issue${validation.issues.length === 1 ? "" : "s"}). Note: the guardrails review gate must be (re)approved before tokens can be set. Call await_review with gate "guardrails".`;
+        return formatResult(summary, {
+          ok: validation.ok,
+          issues: validation.issues,
+          note: 'The guardrails review gate must be (re)approved before tokens can be set. Call await_review with gate "guardrails".',
+          instruction: 'Call await_review with gate "guardrails".',
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to set guardrails: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
     "tokens_set",
     {
       title: "Set Design Tokens",
@@ -458,6 +527,42 @@ export function createServer({
     },
     async (args) => {
       try {
+        const guardrails = await store.readGuardrails();
+        if (!guardrails) {
+          return formatError(
+            'Cannot set tokens: no guardrails file exists. Call guardrails_set first.',
+            [],
+            'Call guardrails_set to define guardrails before setting tokens.'
+          );
+        }
+
+        const currentGuardrailsHash = guardrailsHash(guardrails);
+        const commentsFile = await store.readComments();
+        const submittedGuardrailsReviews = commentsFile.reviews
+          .filter((r) => r.gate === "guardrails" && r.status === "submitted")
+          .sort(
+            (a, b) =>
+              new Date(b.submittedAt ?? 0).getTime() -
+              new Date(a.submittedAt ?? 0).getTime()
+          );
+
+        const latestGuardrailsReview = submittedGuardrailsReviews[0];
+        if (!latestGuardrailsReview || latestGuardrailsReview.decision !== "approved") {
+          return formatError(
+            'Cannot set tokens: guardrails have not been approved. Call await_review with gate "guardrails".',
+            [],
+            'Call await_review with gate "guardrails".'
+          );
+        }
+
+        if (latestGuardrailsReview.subjectHash !== currentGuardrailsHash) {
+          return formatError(
+            'Cannot set tokens: guardrails changed after approval; call await_review with gate guardrails.',
+            [],
+            'Call await_review with gate "guardrails".'
+          );
+        }
+
         let finalTokens: TokensFile = args.tokens;
         if (args.merge) {
           const existing = await store.readTokens();
@@ -718,13 +823,109 @@ export function createServer({
   );
 
   server.registerTool(
+    "critique_submit",
+    {
+      title: "Submit Critique",
+      description:
+        "Submit a structured design critique for a kit or screen. Requires a matching render in the render index.",
+      inputSchema: CritiqueSchema.omit({ createdAt: true }).shape,
+    },
+    async (args) => {
+      try {
+        if (args.target.kind === "kit" && args.target.id !== "kit") {
+          return formatError(
+            `Cannot submit critique: kit critique target must have id "kit", received "${args.target.id}".`,
+            [],
+            'Call critique_submit with target: { kind: "kit", id: "kit" }.'
+          );
+        }
+
+        const tokens = await store.readTokens();
+        const components = await store.readComponents();
+        const screens = await store.readScreens();
+
+        let currentHash: string;
+        try {
+          currentHash = versionHash(
+            args.target.kind,
+            args.target.kind === "kit" ? undefined : args.target.id,
+            tokens,
+            components,
+            screens
+          );
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : String(err);
+          return formatError(
+            `Cannot submit critique: ${message}`,
+            [],
+            args.target.kind === "screen"
+              ? `Call screen_upsert to create screen "${args.target.id}" before submitting critique.`
+              : undefined
+          );
+        }
+
+        if (args.hash !== currentHash) {
+          return formatError(
+            `Cannot submit critique: critique hash "${args.hash}" differs from current version hash "${currentHash}" (stale, re-run render_check).`,
+            [],
+            "Re-run render_check to get the latest render and hash, then re-submit the critique."
+          );
+        }
+
+        const renderIndex = await readRenderIndex(store);
+        const targetId = args.target.kind === "kit" ? "kit" : args.target.id;
+        const renderEntry = renderIndex.entries.find(
+          (e) =>
+            e.kind === args.target.kind &&
+            e.id === targetId &&
+            e.hash === currentHash
+        );
+
+        if (!renderEntry) {
+          return formatError(
+            `Cannot submit critique: no render found in render index for ${args.target.kind} "${targetId}" with hash "${currentHash}". Re-run render_check first.`,
+            [],
+            "Call render_check before submitting critique."
+          );
+        }
+
+        const critique: Critique = {
+          target: args.target,
+          hash: args.hash,
+          checklist: args.checklist,
+          strengths: args.strengths,
+          weaknesses: args.weaknesses,
+          fixes: args.fixes,
+          rationale: args.rationale,
+          createdAt: new Date().toISOString(),
+        };
+
+        await store.upsertCritique(critique);
+
+        const summary = `Critique submitted for ${critique.target.kind} "${critique.target.id}". Remember to call await_review.`;
+        return formatResult(summary, {
+          id: critique.target.id,
+          target: critique.target,
+          hash: critique.hash,
+          instruction: `Call await_review with gate "${critique.target.kind === "kit" ? "kit" : "screens"}".`,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to submit critique: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
     "await_review",
     {
       title: "Await Review",
       description:
-        "Request and await human review at a design gate (tokens, kit, screens). Call at the end of tokens, kit, or screens stage.",
+        "Request and await human review at a design gate (guardrails, tokens, kit, screens). Call at the end of guardrails, tokens, kit, or screens stage.",
       inputSchema: {
-        gate: ReviewGateSchema.describe("Review gate: tokens, kit, or screens"),
+        gate: ReviewGateSchema.describe(
+          "Review gate: guardrails, tokens, kit, or screens"
+        ),
         timeoutSeconds: z
           .number()
           .min(1)
@@ -735,6 +936,20 @@ export function createServer({
     },
     async (args) => {
       try {
+        let subjectHash: string | undefined;
+
+        if (args.gate === "guardrails") {
+          const guardrails = await store.readGuardrails();
+          if (!guardrails) {
+            return formatError(
+              'Cannot open review gate "guardrails": no guardrails file exists. Call guardrails_set first.',
+              [],
+              "Call guardrails_set first to configure guardrails before requesting review."
+            );
+          }
+          subjectHash = guardrailsHash(guardrails);
+        }
+
         const validation = await store.validate();
         const tokenErrors = validation.tokens.issues.filter(
           (i) => i.severity === "error"
@@ -754,16 +969,78 @@ export function createServer({
         if (args.gate === "kit") {
           const componentsFile = await store.readComponents();
           const compCopyErrors = componentCopyErrors(componentsFile);
+
+          const guardrails = await store.readGuardrails();
+          let guardrailErrors: Issue[] = [];
+          if (guardrails) {
+            const tokens = await store.readTokens();
+            const screens = await store.readScreens();
+            const guardrailRes = validateGuardrails(
+              guardrails,
+              tokens ?? {},
+              componentsFile,
+              screens
+            );
+            guardrailErrors = guardrailRes.issues.filter(
+              (i) => i.severity === "error"
+            );
+          }
+
           const combinedErrors = [
             ...tokenErrors,
             ...compErrors,
             ...compCopyErrors,
+            ...guardrailErrors,
           ];
           if (combinedErrors.length > 0) {
             return formatError(
-              `Cannot open review gate "kit": validation has ${combinedErrors.length} error(s) across tokens, components, and copy. Fix them first.`,
+              `Cannot open review gate "kit": validation has ${combinedErrors.length} error(s) across tokens, components, copy, and guardrails. Fix them first.`,
               combinedErrors,
               "Fix validation errors before requesting review; the gate cannot open with errors."
+            );
+          }
+
+          const tokens = await store.readTokens();
+          const screens = await store.readScreens();
+          const currentKitHash = versionHash(
+            "kit",
+            undefined,
+            tokens,
+            componentsFile,
+            screens
+          );
+
+          const critiquesFile = await store.readCritiques();
+          const kitCritique = critiquesFile.critiques.find(
+            (c) => c.target.kind === "kit" && c.target.id === "kit"
+          );
+          if (!kitCritique) {
+            return formatError(
+              'Cannot open review gate "kit": no critique found for kit. Call render_check then critique_submit first.',
+              [],
+              "Call render_check then critique_submit for target { kind: 'kit', id: 'kit' }."
+            );
+          }
+          if (kitCritique.hash !== currentKitHash) {
+            return formatError(
+              `Cannot open review gate "kit": kit critique is stale (critique hash "${kitCritique.hash}" !== current hash "${currentKitHash}"). Call render_check then critique_submit.`,
+              [],
+              "Call render_check then critique_submit with the current kit version hash."
+            );
+          }
+
+          const renderIndex = await readRenderIndex(store);
+          const kitRenderEntries = renderIndex.entries.filter(
+            (e) => e.kind === "kit" && e.id === "kit" && e.hash === currentKitHash
+          );
+          const kitRenderErrors = kitRenderEntries.flatMap((e) =>
+            e.issues.filter((i) => i.severity === "error")
+          );
+          if (kitRenderErrors.length > 0) {
+            return formatError(
+              `Cannot open review gate "kit": render has ${kitRenderErrors.length} error(s) for the current kit hash. Fix them first.`,
+              kitRenderErrors,
+              "Fix render errors and re-run render_check and critique_submit before requesting review."
             );
           }
         }
@@ -781,24 +1058,117 @@ export function createServer({
             return res.issues.filter((i) => i.severity === "error");
           });
 
+          const guardrails = await store.readGuardrails();
+          let guardrailErrors: Issue[] = [];
+          if (guardrails) {
+            const tokens = await store.readTokens();
+            const guardrailRes = validateGuardrails(
+              guardrails,
+              tokens ?? {},
+              componentsFile,
+              screens
+            );
+            guardrailErrors = guardrailRes.issues.filter(
+              (i) => i.severity === "error"
+            );
+          }
+
           const combinedErrors = [
             ...tokenErrors,
             ...compErrors,
             ...compCopyErrors,
             ...screenCopyErrors,
+            ...guardrailErrors,
           ];
 
           if (combinedErrors.length > 0) {
             return formatError(
-              `Cannot open review gate "screens": validation has ${combinedErrors.length} error(s) across tokens, components, and copy. Fix them first.`,
+              `Cannot open review gate "screens": validation has ${combinedErrors.length} error(s) across tokens, components, copy, and guardrails. Fix them first.`,
               combinedErrors,
               "Fix validation errors before requesting review; the gate cannot open with errors."
+            );
+          }
+
+          const tokens = await store.readTokens();
+          const critiquesFile = await store.readCritiques();
+
+          const missingCritiqueScreenIds: string[] = [];
+          const staleCritiqueScreenIds: string[] = [];
+
+          for (const screen of screens) {
+            const expectedHash = versionHash(
+              "screen",
+              screen.id,
+              tokens,
+              componentsFile,
+              screens
+            );
+            const screenCritique = critiquesFile.critiques.find(
+              (c) => c.target.kind === "screen" && c.target.id === screen.id
+            );
+            if (!screenCritique) {
+              missingCritiqueScreenIds.push(screen.id);
+            } else if (screenCritique.hash !== expectedHash) {
+              staleCritiqueScreenIds.push(screen.id);
+            }
+          }
+
+          if (
+            missingCritiqueScreenIds.length > 0 ||
+            staleCritiqueScreenIds.length > 0
+          ) {
+            const details: string[] = [];
+            if (missingCritiqueScreenIds.length > 0) {
+              details.push(
+                `missing critiques for screens: ${missingCritiqueScreenIds.join(", ")}`
+              );
+            }
+            if (staleCritiqueScreenIds.length > 0) {
+              details.push(
+                `stale critiques for screens: ${staleCritiqueScreenIds.join(", ")}`
+              );
+            }
+            return formatError(
+              `Cannot open review gate "screens": ${details.join("; ")}. Call critique_submit for each screen.`,
+              [],
+              "Call render_check then critique_submit for each missing or stale screen."
+            );
+          }
+
+          const renderIndex = await readRenderIndex(store);
+          const screenRenderErrors: Issue[] = [];
+          for (const screen of screens) {
+            const expectedHash = versionHash(
+              "screen",
+              screen.id,
+              tokens,
+              componentsFile,
+              screens
+            );
+            const entries = renderIndex.entries.filter(
+              (e) =>
+                e.kind === "screen" &&
+                e.id === screen.id &&
+                e.hash === expectedHash
+            );
+            for (const entry of entries) {
+              screenRenderErrors.push(
+                ...entry.issues.filter((i) => i.severity === "error")
+              );
+            }
+          }
+
+          if (screenRenderErrors.length > 0) {
+            return formatError(
+              `Cannot open review gate "screens": render has ${screenRenderErrors.length} error(s) across screens. Fix them first.`,
+              screenRenderErrors,
+              "Fix render errors and re-run render_check and critique_submit before requesting review."
             );
           }
         }
 
         const timeoutMs = (args.timeoutSeconds ?? 50) * 1000;
-        const result = await reviews.awaitReview(args.gate, timeoutMs);
+        const result = await reviews.awaitReview(args.gate, timeoutMs, subjectHash);
 
         if (result.status === "pending") {
           const canvasUrl = await getCanvasUrl();

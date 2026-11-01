@@ -32,6 +32,21 @@ describe("ReviewService", () => {
     }
   });
 
+  it("awaitReview stores subjectHash on pending review and keeps it on submit", async () => {
+    const hash = "0123456789abcdef";
+    const waitPromise = service.awaitReview("guardrails", 5000, hash);
+    const pending = await service.pendingReview();
+    expect(pending).not.toBeNull();
+    expect(pending?.subjectHash).toBe(hash);
+
+    await service.submitReview(pending!.id, "approved");
+    const result = await waitPromise;
+    expect(result.status).toBe("submitted");
+    if (result.status === "submitted") {
+      expect(result.review.subjectHash).toBe(hash);
+    }
+  });
+
   it("resolves immediately when submitReview is called during the wait with the sent comments", async () => {
     const comment = await service.addComment({
       target: { kind: "token", id: "color.text.primary" },

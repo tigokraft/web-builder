@@ -262,7 +262,12 @@ export type Comment = z.infer<typeof CommentSchema>;
 export const Comment = CommentSchema;
 
 // Review
-export const ReviewGateSchema = z.enum(["tokens", "kit", "screens"]);
+export const ReviewGateSchema = z.enum([
+  "guardrails",
+  "tokens",
+  "kit",
+  "screens",
+]);
 export type ReviewGate = z.infer<typeof ReviewGateSchema>;
 
 export const ReviewStatusSchema = z.enum(["pending", "submitted"]);
@@ -278,9 +283,54 @@ export const ReviewSchema = z.object({
   requestedAt: z.string(),
   submittedAt: z.string().optional(),
   decision: ReviewDecisionSchema.optional(),
+  subjectHash: z.string().optional(),
 });
 export type Review = z.infer<typeof ReviewSchema>;
 export const Review = ReviewSchema;
+
+// Critique
+export const CritiqueTargetKindSchema = z.enum(["kit", "screen"]);
+export type CritiqueTargetKind = z.infer<typeof CritiqueTargetKindSchema>;
+
+export const CritiqueTargetSchema = z.object({
+  kind: CritiqueTargetKindSchema,
+  id: z.string(),
+});
+export type CritiqueTarget = z.infer<typeof CritiqueTargetSchema>;
+
+export const CritiqueChecklistItemSchema = z.object({
+  id: z.string(),
+  pass: z.boolean(),
+  evidence: z.string().min(1),
+});
+export type CritiqueChecklistItem = z.infer<typeof CritiqueChecklistItemSchema>;
+
+export const CritiqueRationaleItemSchema = z.object({
+  decision: z.string(),
+  why: z.string(),
+  rejected: z.array(z.string()),
+  tradeoff: z.string(),
+});
+export type CritiqueRationaleItem = z.infer<typeof CritiqueRationaleItemSchema>;
+
+export const CritiqueSchema = z.object({
+  target: CritiqueTargetSchema,
+  hash: z.string(),
+  checklist: z.array(CritiqueChecklistItemSchema).min(10),
+  strengths: z.array(z.string()).max(3),
+  weaknesses: z.array(z.string()).max(3),
+  fixes: z.array(z.string()),
+  rationale: z.array(CritiqueRationaleItemSchema),
+  createdAt: z.string(),
+});
+export type Critique = z.infer<typeof CritiqueSchema>;
+export const Critique = CritiqueSchema;
+
+export const CritiquesFileSchema = z.object({
+  critiques: z.array(CritiqueSchema),
+});
+export type CritiquesFile = z.infer<typeof CritiquesFileSchema>;
+export const CritiquesFile = CritiquesFileSchema;
 
 // CommentsFile
 export const CommentsFileSchema = z.object({
