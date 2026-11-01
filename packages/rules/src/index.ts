@@ -4,3 +4,4 @@ export * from "./tokens.js";
 export * from "./metrics.js";
 export * from "./components.js";
 export * from "./copy.js";
+export * from "./render.js";

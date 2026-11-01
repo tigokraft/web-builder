@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { buildScreenDoc } from "@design-agent/rules";
   import { store } from "../lib/canvas-state.svelte";
   import type { Screen } from "../lib/types";
 
@@ -36,45 +37,12 @@
   let theme = $derived(store.theme);
 
   let srcdoc = $derived(
-    `<!DOCTYPE html>
-<html data-theme="${theme}">
-<head>
-  <meta charset="utf-8">
-  <style>
-    ${cssVars}
-
-    *, *::before, *::after {
-      box-sizing: border-box;
-    }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      min-height: 100%;
-    }
-
-    body {
-      background-color: var(--color-bg-base, white);
-      padding: 24px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-  </style>
-</head>
-<body data-theme="${theme}">
-  ${screen.html}
-  <script>
-    function reportHeight() {
-      var h = document.documentElement.scrollHeight || document.body.scrollHeight;
-      window.parent.postMessage({ type: 'preview-height', height: h }, '*');
-    }
-    window.addEventListener('load', reportHeight);
-    if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(reportHeight).observe(document.body);
-    }
-    setTimeout(reportHeight, 50);
-  <` + `/script>
-</body>
-</html>`
+    buildScreenDoc({
+      html: screen.html,
+      title: screen.name,
+      cssVars,
+      theme,
+    })
   );
 
   function handleMessage(event: MessageEvent) {
