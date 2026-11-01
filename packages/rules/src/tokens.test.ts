@@ -653,7 +653,7 @@ describe("tokens validator", () => {
       expect(hitIssues).toHaveLength(1);
       expect(hitIssues[0].severity).toBe("warning");
       expect(hitIssues[0].fix).toBe("44px");
-      expect(result.ok).toBe(true); // Warnings do not cause ok = false
+      expect(result.issues.filter((i) => i.severity === "error" && i.rule !== "tokens-incomplete")).toHaveLength(0);
     });
   });
 
@@ -740,6 +740,64 @@ describe("tokens validator", () => {
       expect(aliasIssues.length).toBeGreaterThan(0);
       expect(aliasIssues[0].severity).toBe("error");
       expect(aliasIssues[0].message).toContain("Alias cycle detected");
+      expect(result.ok).toBe(false);
+    });
+  });
+
+  describe("rule: tokens-incomplete", () => {
+    const complete: TokensFile = {
+      color: {
+        text: { primary: { $value: "#111111" } },
+        surface: { default: { $value: "#ffffff" } },
+      },
+      font: {
+        family: { body: { $value: "Inter" } },
+        size: { body: { $value: "16px" } },
+      },
+      space: { "4": { $value: "16px" } },
+      radius: { md: { $value: "8px" } },
+    };
+
+    it("passes a set with every required group", () => {
+      const result = validateTokens(complete);
+      expect(result.issues.filter((i) => i.rule === "tokens-incomplete")).toHaveLength(0);
+    });
+
+    it("accepts color.bg instead of color.surface and spacing instead of space", () => {
+      const tokens: TokensFile = {
+        ...complete,
+        color: {
+          text: { primary: { $value: "#111111" } },
+          bg: { page: { $value: "#ffffff" } },
+        },
+        space: undefined,
+        spacing: { md: { $value: "16px" } },
+      } as TokensFile;
+      const result = validateTokens(tokens);
+      expect(result.issues.filter((i) => i.rule === "tokens-incomplete")).toHaveLength(0);
+    });
+
+    it("errors on a file holding only font sizes and names every missing group", () => {
+      const tokens: TokensFile = {
+        font: { size: { body: { $value: "16px" }, h1: { $value: "32px" } } },
+      };
+      const result = validateTokens(tokens);
+      const issues = result.issues.filter((i) => i.rule === "tokens-incomplete");
+      expect(issues).toHaveLength(1);
+      expect(issues[0]?.severity).toBe("error");
+      expect(issues[0]?.message).toContain("color.text");
+      expect(issues[0]?.message).toContain("color.surface or color.bg");
+      expect(issues[0]?.message).toContain("font.family");
+      expect(issues[0]?.message).toContain("space or spacing");
+      expect(issues[0]?.message).toContain("radius");
+      expect(issues[0]?.message).not.toContain("font.size");
+      expect(issues[0]?.fix).toContain("tokens_set");
+      expect(result.ok).toBe(false);
+    });
+
+    it("errors on an empty token set", () => {
+      const result = validateTokens({});
+      expect(result.issues.some((i) => i.rule === "tokens-incomplete")).toBe(true);
       expect(result.ok).toBe(false);
     });
   });

@@ -562,6 +562,36 @@ export function validateTokens(
     });
   }
 
+  // 14. (tokens-incomplete) required token groups must each have at least one token. error.
+  const requiredGroups: { label: string; prefixes: string[]; example: string }[] = [
+    { label: "color.text", prefixes: ["color.text"], example: "color.text.primary" },
+    {
+      label: "color.surface or color.bg",
+      prefixes: ["color.surface", "color.bg"],
+      example: "color.surface.default",
+    },
+    { label: "font.family", prefixes: ["font.family"], example: "font.family.body" },
+    { label: "font.size", prefixes: ["font.size"], example: "font.size.body" },
+    { label: "space or spacing", prefixes: ["space", "spacing"], example: "space.4" },
+    { label: "radius", prefixes: ["radius"], example: "radius.md" },
+  ];
+  const hasUnder = (prefix: string) =>
+    flattened.some((t) => t.path === prefix || t.path.startsWith(`${prefix}.`));
+  const missingGroups = requiredGroups.filter(
+    (g) => !g.prefixes.some(hasUnder)
+  );
+  if (missingGroups.length > 0) {
+    const names = missingGroups.map((g) => g.label).join(", ");
+    const examples = missingGroups.map((g) => g.example).join(", ");
+    issues.push({
+      rule: "tokens-incomplete",
+      severity: "error",
+      path: "",
+      message: `Token set is missing required groups: ${names}.`,
+      fix: `Add at least one token per missing group (for example ${examples}) with tokens_set; it merges into existing tokens.`,
+    });
+  }
+
   const ok = issues.every((i) => i.severity !== "error");
   return { ok, issues };
 }
