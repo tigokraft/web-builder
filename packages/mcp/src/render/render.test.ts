@@ -316,6 +316,89 @@ describe("renderTarget", () => {
     expect(fontIssues[0]?.message).toContain("maximum threshold 7");
   });
 
+  it("evaluates two screens with different profiles under different limits", async () => {
+    // 7 distinct font sizes
+    currentLayout = {
+      viewport: { width: 1440, height: 900 },
+      documentHeight: 900,
+      elements: [12, 14, 16, 18, 20, 22, 24].map((size, idx) => ({
+        x: 10,
+        y: idx * 40,
+        width: 100,
+        height: 20,
+        kind: "text" as const,
+        fontSize: size,
+        color: "#000000",
+        text: `Size ${size}`,
+      })),
+    };
+
+    // 1. With guardrail profile overrides:
+    // marketing has maxDistinctFontSizes 5 (error)
+    // dashboard has maxDistinctFontSizes 8
+    const guardrails: GuardrailsFile = {
+      version: 1,
+      layout: {
+        profile: "dashboard",
+        profiles: {
+          marketing: {
+            maxDistinctFontSizes: 5,
+            severity: "error",
+          },
+          dashboard: {
+            maxDistinctFontSizes: 8,
+          },
+        },
+      },
+    };
+    await store.writeGuardrails(guardrails);
+
+    await store.upsertScreen({
+      id: "landing",
+      name: "Landing",
+      profile: "marketing",
+      html: "<main><h1>Landing</h1></main>",
+      components: [],
+    });
+
+    await store.upsertScreen({
+      id: "dashboard",
+      name: "Dashboard",
+      profile: "dashboard",
+      html: "<main><h1>Dashboard</h1></main>",
+      components: [],
+    });
+
+    // Render landing (profile: marketing -> limit 5)
+    const landingResult = await renderTarget(store, {
+      target: { kind: "screen", id: "landing" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const landingFontIssues = landingResult.issues.filter(
+      (i) => i.rule === "layout-font-sizes"
+    );
+    expect(landingFontIssues).toHaveLength(1);
+    expect(landingFontIssues[0]?.severity).toBe("error");
+    expect(landingFontIssues[0]?.message).toContain("maximum threshold 5");
+    expect(landingFontIssues[0]?.message).toContain('profile "marketing"');
+    expect(landingFontIssues[0]?.message).toContain("guardrails.profiles.marketing");
+
+    // Render dashboard (profile: dashboard -> limit 8)
+    const dashboardResult = await renderTarget(store, {
+      target: { kind: "screen", id: "dashboard" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const dashboardFontIssues = dashboardResult.issues.filter(
+      (i) => i.rule === "layout-font-sizes"
+    );
+    // 7 distinct font sizes <= 8 -> passes
+    expect(dashboardFontIssues).toHaveLength(0);
+  });
+
   it("skips whitespace and edge rules when rendering component target", async () => {
     // Layout that has low whitespace (< 0.35) and high alignment edges (> 20)
     currentLayout = {

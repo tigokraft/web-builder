@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   computeLayoutMetrics,
   evaluateLayout,
+  resolveLayoutThresholds,
   DEFAULT_LAYOUT_THRESHOLDS,
   LAYOUT_PROFILES,
   type MeasuredLayout,
@@ -602,9 +603,8 @@ describe("metrics", () => {
     expect(warningIssues[0]?.message).toContain("band 1");
   });
 
-  it("guardrail severity applied to default profile thresholds", () => {
-    // When guardrails layout section exists and sets severity: "error" without explicit thresholds:
-    // Thresholds come from the default profile and their severity should be "error" instead of forced warning.
+  it("guardrail severity does not escalate default profile thresholds", () => {
+    // layout.severity only applies to thresholds the guardrails set. Profile defaults always warn.
     const metrics: LayoutMetrics = {
       whitespaceRatio: 0.5,
       distinctFontSizes: 10, // Exceeds default limit 8
@@ -627,7 +627,7 @@ describe("metrics", () => {
       (i) => i.rule === "layout-font-sizes"
     );
     expect(fontIssue).toBeDefined();
-    expect(fontIssue?.severity).toBe("error");
+    expect(fontIssue?.severity).toBe("warning");
     expect(fontIssue?.message).toContain("defaults");
 
     // Without guardrails layout section, default profile thresholds remain warnings
@@ -642,5 +642,269 @@ describe("metrics", () => {
     expect(fontIssueWarning).toBeDefined();
     expect(fontIssueWarning?.severity).toBe("warning");
     expect(fontIssueWarning?.message).toContain("defaults");
+  });
+
+  describe("resolveLayoutThresholds", () => {
+    it("resolves profile fallback: screen.profile > guardrails.profile > platform default > dashboard", () => {
+      // 1. screen.profile wins
+      const res1 = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: { profile: "mobile" },
+        defaultProfile: "dashboard",
+      });
+      expect(res1.profile).toBe("marketing");
+
+      // 2. guardrails.profile wins over defaultProfile
+      const res2 = resolveLayoutThresholds({
+        guardrails: { profile: "mobile" },
+        defaultProfile: "dashboard",
+      });
+      expect(res2.profile).toBe("mobile");
+
+      // 3. defaultProfile wins when guardrails has no profile
+      const res3 = resolveLayoutThresholds({
+        defaultProfile: "mobile",
+      });
+      expect(res3.profile).toBe("mobile");
+
+      // 4. defaults to dashboard
+      const res4 = resolveLayoutThresholds({});
+      expect(res4.profile).toBe("dashboard");
+    });
+
+    it("resolves threshold order: profile override > top-level guardrails > profile default", () => {
+      const guardrails = {
+        maxDistinctFontSizes: 12,
+        maxAlignmentEdges: 15,
+        profiles: {
+          marketing: {
+            maxDistinctFontSizes: 5,
+          },
+        },
+      };
+
+      const resolved = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails,
+      });
+
+      // maxDistinctFontSizes: came from profile override
+      expect(resolved.maxDistinctFontSizes.value).toBe(5);
+      expect(resolved.maxDistinctFontSizes.source).toBe("profile-override");
+
+      // maxAlignmentEdges: came from top-level guardrails
+      expect(resolved.maxAlignmentEdges.value).toBe(15);
+      expect(resolved.maxAlignmentEdges.source).toBe("guardrails");
+
+      // maxDistinctColors: came from LAYOUT_PROFILES.marketing default (5)
+      expect(resolved.maxDistinctColors.value).toBe(LAYOUT_PROFILES.marketing.maxDistinctColors);
+      expect(resolved.maxDistinctColors.source).toBe("defaults");
+    });
+
+    it("resolves firstViewportMinWhitespaceRatio fallback order", () => {
+      // 1. Profile override firstViewportMinWhitespaceRatio
+      const res1 = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          firstViewportMinWhitespaceRatio: 0.25,
+          minWhitespaceRatio: 0.35,
+          profiles: {
+            marketing: {
+              firstViewportMinWhitespaceRatio: 0.2,
+              minWhitespaceRatio: 0.4,
+            },
+          },
+        },
+      });
+      expect(res1.firstViewportMinWhitespaceRatio.value).toBe(0.2);
+      expect(res1.firstViewportMinWhitespaceRatio.source).toBe("profile-override");
+
+      // 2. Top-level guardrails firstViewportMinWhitespaceRatio
+      const res2 = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          firstViewportMinWhitespaceRatio: 0.25,
+          minWhitespaceRatio: 0.35,
+          profiles: {
+            marketing: {
+              minWhitespaceRatio: 0.4,
+            },
+          },
+        },
+      });
+      expect(res2.firstViewportMinWhitespaceRatio.value).toBe(0.25);
+      expect(res2.firstViewportMinWhitespaceRatio.source).toBe("guardrails");
+
+      // 3. Profile override minWhitespaceRatio
+      const res3 = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          minWhitespaceRatio: 0.35,
+          profiles: {
+            marketing: {
+              minWhitespaceRatio: 0.4,
+            },
+          },
+        },
+      });
+      expect(res3.firstViewportMinWhitespaceRatio.value).toBe(0.4);
+      expect(res3.firstViewportMinWhitespaceRatio.source).toBe("profile-override");
+
+      // 4. Top-level guardrails minWhitespaceRatio
+      const res4 = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          minWhitespaceRatio: 0.35,
+        },
+      });
+      expect(res4.firstViewportMinWhitespaceRatio.value).toBe(0.35);
+      expect(res4.firstViewportMinWhitespaceRatio.source).toBe("guardrails");
+
+      // 5. Profile default
+      const res5 = resolveLayoutThresholds({
+        screenProfile: "marketing",
+      });
+      expect(res5.firstViewportMinWhitespaceRatio.value).toBe(
+        LAYOUT_PROFILES.marketing.firstViewportMinWhitespaceRatio
+      );
+      expect(res5.firstViewportMinWhitespaceRatio.source).toBe("defaults");
+    });
+
+    it("resolves severity: entry severity > top-level severity > default (error for guardrails, warning for defaults)", () => {
+      // Profile override with own severity
+      const resEntrySev = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          severity: "error",
+          profiles: {
+            marketing: {
+              maxDistinctFontSizes: 5,
+              severity: "warning",
+            },
+          },
+        },
+      });
+      expect(resEntrySev.maxDistinctFontSizes.severity).toBe("warning");
+
+      // Profile override inheriting top-level severity
+      const resInheritTop = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          severity: "warning",
+          profiles: {
+            marketing: {
+              maxDistinctFontSizes: 5,
+            },
+          },
+        },
+      });
+      expect(resInheritTop.maxDistinctFontSizes.severity).toBe("warning");
+
+      // Profile override defaulting to error
+      const resDefaultError = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          profiles: {
+            marketing: {
+              maxDistinctFontSizes: 5,
+            },
+          },
+        },
+      });
+      expect(resDefaultError.maxDistinctFontSizes.severity).toBe("error");
+
+      // Top-level guardrails with own severity
+      const resTopSev = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          maxDistinctFontSizes: 5,
+          severity: "warning",
+        },
+      });
+      expect(resTopSev.maxDistinctFontSizes.severity).toBe("warning");
+
+      // Top-level guardrails defaulting to error
+      const resTopDefaultError = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          maxDistinctFontSizes: 5,
+        },
+      });
+      expect(resTopDefaultError.maxDistinctFontSizes.severity).toBe("error");
+
+      // Profile default with NO guardrails layout section -> warning
+      const resNoGuardrails = resolveLayoutThresholds({
+        screenProfile: "marketing",
+      });
+      expect(resNoGuardrails.maxDistinctFontSizes.severity).toBe("warning");
+
+      // Profile default always warns, even when guardrails.layout.severity is set
+      const resWithGuardrailSev = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: {
+          severity: "error",
+        },
+      });
+      expect(resWithGuardrailSev.maxDistinctFontSizes.severity).toBe("warning");
+
+      // A profile chosen by guardrails.profile counts as a guardrail limit
+      const resGuardrailProfile = resolveLayoutThresholds({
+        guardrails: { profile: "mobile" },
+      });
+      expect(resGuardrailProfile.maxAlignmentEdges.severity).toBe("error");
+      expect(resGuardrailProfile.maxAlignmentEdges.source).toBe("guardrails");
+
+      // ...but a screen profile that differs from it does not
+      const resScreenOther = resolveLayoutThresholds({
+        screenProfile: "marketing",
+        guardrails: { profile: "mobile" },
+      });
+      expect(resScreenOther.maxAlignmentEdges.severity).toBe("warning");
+    });
+
+    it("names the profile used and source in evaluateLayout issue messages", () => {
+      const metrics: LayoutMetrics = {
+        whitespaceRatio: 0.1,
+        distinctFontSizes: 10,
+        alignmentEdges: 25,
+        distinctColors: 10,
+        fontSizes: [10, 12, 14, 16, 18, 20, 22, 24, 26, 28],
+        edges: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+      };
+
+      const guardrails = {
+        maxAlignmentEdges: 20,
+        profiles: {
+          marketing: {
+            maxDistinctFontSizes: 6,
+          },
+        },
+      };
+
+      const issues = evaluateLayout(metrics, guardrails, "screens/home", {
+        resolvedThresholds: resolveLayoutThresholds({
+          screenProfile: "marketing",
+          guardrails,
+        }),
+      });
+
+      // font sizes from screen profile override
+      const fontIssue = issues.find((i) => i.rule === "layout-font-sizes");
+      expect(fontIssue).toBeDefined();
+      expect(fontIssue?.message).toContain('profile "marketing"');
+      expect(fontIssue?.message).toContain("guardrails.profiles.marketing");
+
+      // alignment edges from guardrails
+      const edgeIssue = issues.find((i) => i.rule === "layout-alignment");
+      expect(edgeIssue).toBeDefined();
+      expect(edgeIssue?.message).toContain('profile "marketing"');
+      expect(edgeIssue?.message).toContain("guardrails");
+
+      // colors from profile default
+      const colorIssue = issues.find((i) => i.rule === "layout-colors");
+      expect(colorIssue).toBeDefined();
+      expect(colorIssue?.message).toContain('profile "marketing"');
+      expect(colorIssue?.message).toContain("defaults");
+    });
   });
 });

@@ -84,8 +84,15 @@ export const LAYOUT_PROFILES: Record<LayoutProfileName, LayoutProfileValues> = {
   },
 } as const;
 
+export type LayoutThresholdField = keyof LayoutProfileValues;
+
+export type LayoutProfileOverrides = Partial<LayoutProfileValues> & {
+  severity?: IssueSeverity;
+};
+
 export type LayoutThresholds = {
   profile?: LayoutProfileName;
+  profiles?: Partial<Record<LayoutProfileName, LayoutProfileOverrides>>;
   minWhitespaceRatio?: number;
   firstViewportMinWhitespaceRatio?: number;
   maxWhitespaceRatio?: number;
@@ -97,9 +104,95 @@ export type LayoutThresholds = {
 
 export const DEFAULT_LAYOUT_THRESHOLDS: LayoutThresholds = LAYOUT_PROFILES.dashboard;
 
+export type ThresholdSource = "profile-override" | "guardrails" | "defaults";
+
+export type ResolvedThreshold = {
+  value: number;
+  severity: IssueSeverity;
+  source: ThresholdSource;
+};
+
+export type ResolvedLayoutThresholds = {
+  profile: LayoutProfileName;
+} & Record<LayoutThresholdField, ResolvedThreshold>;
+
+export interface ResolveLayoutThresholdsOptions {
+  /** Profile set on the screen itself. */
+  screenProfile?: LayoutProfileName;
+  guardrails?: LayoutThresholds;
+  /** Platform default, used when neither screen nor guardrails pick a profile. */
+  defaultProfile?: LayoutProfileName;
+}
+
+const LAYOUT_THRESHOLD_FIELDS: readonly LayoutThresholdField[] = [
+  "minWhitespaceRatio",
+  "firstViewportMinWhitespaceRatio",
+  "maxWhitespaceRatio",
+  "maxDistinctFontSizes",
+  "maxAlignmentEdges",
+  "maxDistinctColors",
+];
+
+/**
+ * Effective profile: screen, then guardrails.profile, then platform default.
+ * Per field: guardrails.profiles[profile], then top-level guardrails, then the
+ * profile's built-in value. firstViewportMinWhitespaceRatio falls back to the
+ * min-whitespace value of the same level before moving to the next level.
+ * Severity: the level's own severity, then guardrails.severity, then "error".
+ * Built-in profile values always warn, unless guardrails.profile selected that
+ * profile explicitly (then they count as guardrail limits).
+ */
+export function resolveLayoutThresholds(
+  options: ResolveLayoutThresholdsOptions = {}
+): ResolvedLayoutThresholds {
+  const { guardrails } = options;
+  const profile: LayoutProfileName =
+    options.screenProfile ??
+    guardrails?.profile ??
+    options.defaultProfile ??
+    "dashboard";
+  const overrides = guardrails?.profiles?.[profile];
+  const builtIn = LAYOUT_PROFILES[profile];
+  const guardrailSeverity: IssueSeverity = guardrails?.severity ?? "error";
+  const builtInIsGuardrail = guardrails?.profile === profile;
+
+  const fromOverride = (f: LayoutThresholdField): ResolvedThreshold | undefined => {
+    const value = overrides?.[f];
+    return value === undefined
+      ? undefined
+      : {
+          value,
+          severity: overrides?.severity ?? guardrailSeverity,
+          source: "profile-override",
+        };
+  };
+  const fromGuardrails = (f: LayoutThresholdField): ResolvedThreshold | undefined => {
+    const value = guardrails?.[f];
+    return value === undefined
+      ? undefined
+      : { value, severity: guardrailSeverity, source: "guardrails" };
+  };
+  const resolved: Partial<Record<LayoutThresholdField, ResolvedThreshold>> = {};
+  for (const field of LAYOUT_THRESHOLD_FIELDS) {
+    const fv = field === "firstViewportMinWhitespaceRatio";
+    resolved[field] =
+      fromOverride(field) ??
+      fromGuardrails(field) ??
+      (fv ? fromOverride("minWhitespaceRatio") : undefined) ??
+      (fv ? fromGuardrails("minWhitespaceRatio") : undefined) ??
+      (builtInIsGuardrail
+        ? { value: builtIn[field], severity: guardrailSeverity, source: "guardrails" }
+        : { value: builtIn[field], severity: "warning", source: "defaults" });
+  }
+
+  return { profile, ...(resolved as Record<LayoutThresholdField, ResolvedThreshold>) };
+}
+
 export interface EvaluateLayoutOptions {
   targetKind?: "screen" | "component";
   defaultProfile?: LayoutProfileName;
+  /** Pre-resolved thresholds; when omitted they are resolved from the arguments. */
+  resolvedThresholds?: ResolvedLayoutThresholds;
 }
 
 function normalizeHexColor(raw: string): string | undefined {
@@ -403,13 +496,19 @@ export function evaluateLayout(
 ): Issue[] {
   const issues: Issue[] = [];
   const targetKind = options?.targetKind ?? "screen";
-  const defaultProfileName = options?.defaultProfile ?? "dashboard";
-  const defaultProfile = LAYOUT_PROFILES[defaultProfileName];
-  const guardrailProfile = guardrailThresholds?.profile
-    ? LAYOUT_PROFILES[guardrailThresholds.profile]
-    : undefined;
-  const defaultSeverity: IssueSeverity =
-    guardrailThresholds?.severity ?? "warning";
+  const resolved =
+    options?.resolvedThresholds ??
+    resolveLayoutThresholds({
+      guardrails: guardrailThresholds,
+      defaultProfile: options?.defaultProfile,
+    });
+  const limitText = (t: ResolvedThreshold): string => {
+    const from =
+      t.source === "profile-override"
+        ? `guardrails.profiles.${resolved.profile}`
+        : t.source;
+    return `${t.value} for profile "${resolved.profile}" (from ${from})`;
+  };
 
   const bands =
     metrics.bands && metrics.bands.length > 0
@@ -432,51 +531,14 @@ export function evaluateLayout(
 
   if (targetKind !== "component") {
     // 1. Minimum whitespace ratio (Band 0 uses firstViewportMinWhitespaceRatio)
-    let band0Limit: number;
-    let band0Severity: IssueSeverity;
-    let band0Source: "guardrails" | "defaults";
-
-    if (guardrailThresholds?.firstViewportMinWhitespaceRatio !== undefined) {
-      band0Limit = guardrailThresholds.firstViewportMinWhitespaceRatio;
-      band0Severity = guardrailThresholds.severity ?? "error";
-      band0Source = "guardrails";
-    } else if (guardrailThresholds?.minWhitespaceRatio !== undefined) {
-      band0Limit = guardrailThresholds.minWhitespaceRatio;
-      band0Severity = guardrailThresholds.severity ?? "error";
-      band0Source = "guardrails";
-    } else if (guardrailProfile?.firstViewportMinWhitespaceRatio !== undefined) {
-      band0Limit = guardrailProfile.firstViewportMinWhitespaceRatio;
-      band0Severity = guardrailThresholds?.severity ?? "error";
-      band0Source = "guardrails";
-    } else {
-      band0Limit = defaultProfile.firstViewportMinWhitespaceRatio;
-      band0Severity = defaultSeverity;
-      band0Source = "defaults";
-    }
-
-    let otherBandsLimit: number;
-    let otherBandsSeverity: IssueSeverity;
-    let otherBandsSource: "guardrails" | "defaults";
-
-    if (guardrailThresholds?.minWhitespaceRatio !== undefined) {
-      otherBandsLimit = guardrailThresholds.minWhitespaceRatio;
-      otherBandsSeverity = guardrailThresholds.severity ?? "error";
-      otherBandsSource = "guardrails";
-    } else if (guardrailProfile?.minWhitespaceRatio !== undefined) {
-      otherBandsLimit = guardrailProfile.minWhitespaceRatio;
-      otherBandsSeverity = guardrailThresholds?.severity ?? "error";
-      otherBandsSource = "guardrails";
-    } else {
-      otherBandsLimit = defaultProfile.minWhitespaceRatio;
-      otherBandsSeverity = defaultSeverity;
-      otherBandsSource = "defaults";
-    }
+    const band0Threshold = resolved.firstViewportMinWhitespaceRatio;
+    const otherBandsThreshold = resolved.minWhitespaceRatio;
 
     interface FailingWhitespaceBand {
       band: LayoutBand;
       limit: number;
       severity: IssueSeverity;
-      source: "guardrails" | "defaults";
+      threshold: ResolvedThreshold;
       deficit: number;
     }
 
@@ -484,9 +546,9 @@ export function evaluateLayout(
     let worstWarningWhitespaceBand: FailingWhitespaceBand | undefined;
 
     for (const b of bands) {
-      const limit = b.index === 0 ? band0Limit : otherBandsLimit;
-      const severity = b.index === 0 ? band0Severity : otherBandsSeverity;
-      const source = b.index === 0 ? band0Source : otherBandsSource;
+      const threshold = b.index === 0 ? band0Threshold : otherBandsThreshold;
+      const limit = threshold.value;
+      const severity = threshold.severity;
 
       if (b.whitespaceRatio < limit) {
         const deficit = limit - b.whitespaceRatio;
@@ -494,7 +556,7 @@ export function evaluateLayout(
           band: b,
           limit,
           severity,
-          source,
+          threshold,
           deficit,
         };
 
@@ -524,60 +586,30 @@ export function evaluateLayout(
         rule: "layout-whitespace",
         severity: chosenWhitespaceBand.severity,
         path,
-        message: `Whitespace ratio ${chosenWhitespaceBand.band.whitespaceRatio} in band ${chosenWhitespaceBand.band.index} (y: ${chosenWhitespaceBand.band.top}-${chosenWhitespaceBand.band.bottom}) is below minimum threshold ${chosenWhitespaceBand.limit} (from ${chosenWhitespaceBand.source}).`,
+        message: `Whitespace ratio ${chosenWhitespaceBand.band.whitespaceRatio} in band ${chosenWhitespaceBand.band.index} (y: ${chosenWhitespaceBand.band.top}-${chosenWhitespaceBand.band.bottom}) is below minimum threshold ${limitText(chosenWhitespaceBand.threshold)}.`,
         fix: "Increase spacing tokens to increase whitespace.",
       });
     }
 
     // 2. Maximum whitespace ratio (blank render check, applies to band 0 only)
-    let maxWhitespaceLimit: number;
-    let maxWhitespaceSeverity: IssueSeverity;
-    let maxWhitespaceSource: "guardrails" | "defaults";
-
-    if (guardrailThresholds?.maxWhitespaceRatio !== undefined) {
-      maxWhitespaceLimit = guardrailThresholds.maxWhitespaceRatio;
-      maxWhitespaceSeverity = guardrailThresholds.severity ?? "error";
-      maxWhitespaceSource = "guardrails";
-    } else if (guardrailProfile?.maxWhitespaceRatio !== undefined) {
-      maxWhitespaceLimit = guardrailProfile.maxWhitespaceRatio;
-      maxWhitespaceSeverity = guardrailThresholds?.severity ?? "error";
-      maxWhitespaceSource = "guardrails";
-    } else {
-      maxWhitespaceLimit = defaultProfile.maxWhitespaceRatio;
-      maxWhitespaceSeverity = defaultSeverity;
-      maxWhitespaceSource = "defaults";
-    }
+    const maxWhitespace = resolved.maxWhitespaceRatio;
 
     const band0 = bands[0];
-    if (band0 && band0.whitespaceRatio > maxWhitespaceLimit) {
+    if (band0 && band0.whitespaceRatio > maxWhitespace.value) {
       issues.push({
         rule: "layout-blank",
-        severity: maxWhitespaceSeverity,
+        severity: maxWhitespace.severity,
         path,
-        message: `Whitespace ratio ${band0.whitespaceRatio} in band 0 (y: ${band0.top}-${band0.bottom}) exceeds maximum threshold ${maxWhitespaceLimit} (from ${maxWhitespaceSource}). Possible blank render.`,
+        message: `Whitespace ratio ${band0.whitespaceRatio} in band 0 (y: ${band0.top}-${band0.bottom}) exceeds maximum threshold ${limitText(maxWhitespace)}. Possible blank render.`,
         fix: "Verify that content rendered and containers are not collapsed.",
       });
     }
   }
 
   // 3. Distinct font sizes
-  let fontSizesLimit: number;
-  let fontSizesSeverity: IssueSeverity;
-  let fontSizesSource: "guardrails" | "defaults";
-
-  if (guardrailThresholds?.maxDistinctFontSizes !== undefined) {
-    fontSizesLimit = guardrailThresholds.maxDistinctFontSizes;
-    fontSizesSeverity = guardrailThresholds.severity ?? "error";
-    fontSizesSource = "guardrails";
-  } else if (guardrailProfile?.maxDistinctFontSizes !== undefined) {
-    fontSizesLimit = guardrailProfile.maxDistinctFontSizes;
-    fontSizesSeverity = guardrailThresholds?.severity ?? "error";
-    fontSizesSource = "guardrails";
-  } else {
-    fontSizesLimit = defaultProfile.maxDistinctFontSizes;
-    fontSizesSeverity = defaultSeverity;
-    fontSizesSource = "defaults";
-  }
+  const fontSizes = resolved.maxDistinctFontSizes;
+  const fontSizesLimit = fontSizes.value;
+  const fontSizesSeverity = fontSizes.severity;
 
   let worstErrorFontBand: LayoutBand | undefined;
   let worstWarningFontBand: LayoutBand | undefined;
@@ -607,30 +639,16 @@ export function evaluateLayout(
       rule: "layout-font-sizes",
       severity: fontSizesSeverity,
       path,
-      message: `Distinct font sizes (${worstFontSizesBand.distinctFontSizes}) in band ${worstFontSizesBand.index} (y: ${worstFontSizesBand.top}-${worstFontSizesBand.bottom}) exceeds maximum threshold ${fontSizesLimit} (from ${fontSizesSource}).`,
+      message: `Distinct font sizes (${worstFontSizesBand.distinctFontSizes}) in band ${worstFontSizesBand.index} (y: ${worstFontSizesBand.top}-${worstFontSizesBand.bottom}) exceeds maximum threshold ${limitText(fontSizes)}.`,
       fix: "Remove a font size.",
     });
   }
 
   // 4. Alignment edges (skipped for components)
   if (targetKind !== "component") {
-    let alignmentLimit: number;
-    let alignmentSeverity: IssueSeverity;
-    let alignmentSource: "guardrails" | "defaults";
-
-    if (guardrailThresholds?.maxAlignmentEdges !== undefined) {
-      alignmentLimit = guardrailThresholds.maxAlignmentEdges;
-      alignmentSeverity = guardrailThresholds.severity ?? "error";
-      alignmentSource = "guardrails";
-    } else if (guardrailProfile?.maxAlignmentEdges !== undefined) {
-      alignmentLimit = guardrailProfile.maxAlignmentEdges;
-      alignmentSeverity = guardrailThresholds?.severity ?? "error";
-      alignmentSource = "guardrails";
-    } else {
-      alignmentLimit = defaultProfile.maxAlignmentEdges;
-      alignmentSeverity = defaultSeverity;
-      alignmentSource = "defaults";
-    }
+    const alignment = resolved.maxAlignmentEdges;
+    const alignmentLimit = alignment.value;
+    const alignmentSeverity = alignment.severity;
 
     let worstErrorAlignmentBand: LayoutBand | undefined;
     let worstWarningAlignmentBand: LayoutBand | undefined;
@@ -661,30 +679,16 @@ export function evaluateLayout(
         rule: "layout-alignment",
         severity: alignmentSeverity,
         path,
-        message: `Alignment edges (${worstAlignmentBand.alignmentEdges}) in band ${worstAlignmentBand.index} (y: ${worstAlignmentBand.top}-${worstAlignmentBand.bottom}) exceeds maximum threshold ${alignmentLimit} (from ${alignmentSource}).`,
+        message: `Alignment edges (${worstAlignmentBand.alignmentEdges}) in band ${worstAlignmentBand.index} (y: ${worstAlignmentBand.top}-${worstAlignmentBand.bottom}) exceeds maximum threshold ${limitText(alignment)}.`,
         fix: "Align to an existing edge.",
       });
     }
   }
 
   // 5. Distinct colors
-  let colorsLimit: number;
-  let colorsSeverity: IssueSeverity;
-  let colorsSource: "guardrails" | "defaults";
-
-  if (guardrailThresholds?.maxDistinctColors !== undefined) {
-    colorsLimit = guardrailThresholds.maxDistinctColors;
-    colorsSeverity = guardrailThresholds.severity ?? "error";
-    colorsSource = "guardrails";
-  } else if (guardrailProfile?.maxDistinctColors !== undefined) {
-    colorsLimit = guardrailProfile.maxDistinctColors;
-    colorsSeverity = guardrailThresholds?.severity ?? "error";
-    colorsSource = "guardrails";
-  } else {
-    colorsLimit = defaultProfile.maxDistinctColors;
-    colorsSeverity = defaultSeverity;
-    colorsSource = "defaults";
-  }
+  const colors = resolved.maxDistinctColors;
+  const colorsLimit = colors.value;
+  const colorsSeverity = colors.severity;
 
   let worstErrorColorsBand: LayoutBand | undefined;
   let worstWarningColorsBand: LayoutBand | undefined;
@@ -714,7 +718,7 @@ export function evaluateLayout(
       rule: "layout-colors",
       severity: colorsSeverity,
       path,
-      message: `Distinct text colors (${worstColorsBand.distinctColors}) in band ${worstColorsBand.index} (y: ${worstColorsBand.top}-${worstColorsBand.bottom}) exceeds maximum threshold ${colorsLimit} (from ${colorsSource}).`,
+      message: `Distinct text colors (${worstColorsBand.distinctColors}) in band ${worstColorsBand.index} (y: ${worstColorsBand.top}-${worstColorsBand.bottom}) exceeds maximum threshold ${limitText(colors)}.`,
       fix: "Reduce text color variants.",
     });
   }

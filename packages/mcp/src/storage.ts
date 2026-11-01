@@ -38,6 +38,7 @@ export const ScreenSchema = z.object({
   html: z.string(),
   components: z.array(z.string()),
   previewUrl: z.string().optional(),
+  profile: z.enum(["marketing", "dashboard", "mobile"]).optional(),
 });
 export type Screen = z.infer<typeof ScreenSchema>;
 

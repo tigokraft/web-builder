@@ -11,6 +11,7 @@ import {
   buildScreenDoc,
   computeLayoutMetrics,
   evaluateLayout,
+  resolveLayoutThresholds,
   validateGuardrails,
 } from "@design-agent/rules";
 import type { Page } from "playwright-core";
@@ -251,6 +252,7 @@ export async function renderTarget(
     html: string;
     states?: string[];
     title?: string;
+    profile?: "marketing" | "dashboard" | "mobile";
     isComponent: boolean;
   }
 
@@ -284,6 +286,7 @@ export async function renderTarget(
       id: screen.id,
       html: screen.html,
       title: screen.name,
+      profile: screen.profile,
       isComponent: false,
     });
   } else if (input.target.kind === "kit") {
@@ -344,6 +347,12 @@ export async function renderTarget(
 
   try {
     for (const doc of renderDocs) {
+      const resolvedThresholds = resolveLayoutThresholds({
+        screenProfile: doc.profile,
+        guardrails: guardrails?.layout,
+        defaultProfile,
+      });
+
       for (const viewport of viewports) {
         const size = doc.isComponent
           ? componentSize
@@ -418,7 +427,7 @@ export async function renderTarget(
             evalPath,
             {
               targetKind: doc.isComponent ? "component" : "screen",
-              defaultProfile,
+              resolvedThresholds,
             }
           );
 

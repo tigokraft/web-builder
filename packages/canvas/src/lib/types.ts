@@ -39,6 +39,7 @@ export interface Screen {
   html: string;
   components: string[];
   previewUrl?: string;
+  profile?: "marketing" | "dashboard" | "mobile";
 }
 
 export interface CanvasValidation {
@@ -70,8 +71,25 @@ export interface GuardrailsColor {
   severity?: import("@design-agent/rules").IssueSeverity | string;
 }
 
+export interface GuardrailsLayoutProfile {
+  minWhitespaceRatio?: number;
+  firstViewportMinWhitespaceRatio?: number;
+  maxWhitespaceRatio?: number;
+  maxDistinctFontSizes?: number;
+  maxAlignmentEdges?: number;
+  maxDistinctColors?: number;
+  severity?: import("@design-agent/rules").IssueSeverity | string;
+}
+
+export interface GuardrailsLayoutProfiles {
+  marketing?: GuardrailsLayoutProfile;
+  dashboard?: GuardrailsLayoutProfile;
+  mobile?: GuardrailsLayoutProfile;
+}
+
 export interface GuardrailsLayout {
   profile?: string;
+  profiles?: GuardrailsLayoutProfiles;
   minWhitespaceRatio?: number;
   firstViewportMinWhitespaceRatio?: number;
   maxWhitespaceRatio?: number;

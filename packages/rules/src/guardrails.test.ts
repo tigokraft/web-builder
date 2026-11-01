@@ -91,6 +91,88 @@ describe("guardrails schema", () => {
     });
     expect(negativeMaxWhitespace.success).toBe(false);
   });
+
+  it("accepts layout with per-profile overrides", () => {
+    const file: GuardrailsFile = {
+      version: 1,
+      layout: {
+        profile: "dashboard",
+        minWhitespaceRatio: 0.35,
+        profiles: {
+          marketing: {
+            minWhitespaceRatio: 0.45,
+            firstViewportMinWhitespaceRatio: 0.3,
+            maxWhitespaceRatio: 0.9,
+            maxDistinctFontSizes: 5,
+            maxAlignmentEdges: 8,
+            maxDistinctColors: 4,
+            severity: "warning",
+          },
+          dashboard: {
+            maxDistinctFontSizes: 10,
+          },
+          mobile: {
+            maxAlignmentEdges: 6,
+            severity: "error",
+          },
+        },
+      },
+    };
+    const parsed = GuardrailsFileSchema.safeParse(file);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects invalid layout profile override values outside bounds", () => {
+    const overOne = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: {
+        profiles: {
+          marketing: { minWhitespaceRatio: 1.5 },
+        },
+      },
+    });
+    expect(overOne.success).toBe(false);
+
+    const negative = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: {
+        profiles: {
+          mobile: { minWhitespaceRatio: -0.2 },
+        },
+      },
+    });
+    expect(negative.success).toBe(false);
+
+    const floatFontSizes = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: {
+        profiles: {
+          dashboard: { maxDistinctFontSizes: 3.5 },
+        },
+      },
+    });
+    expect(floatFontSizes.success).toBe(false);
+
+    const invalidSeverity = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: {
+        profiles: {
+          marketing: { severity: "fatal" },
+        },
+      },
+    });
+    expect(invalidSeverity.success).toBe(false);
+
+    const overOneFirstViewport = GuardrailsFileSchema.safeParse({
+      version: 1,
+      layout: {
+        profiles: {
+          marketing: { firstViewportMinWhitespaceRatio: 1.1 },
+        },
+      },
+    });
+    expect(overOneFirstViewport.success).toBe(false);
+  });
 });
 
 describe("extractPrimaryFamily", () => {

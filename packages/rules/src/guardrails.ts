@@ -33,8 +33,31 @@ export const GuardrailsColorSchema = z.object({
 export type GuardrailsColor = z.infer<typeof GuardrailsColorSchema>;
 
 // Layout section
+export const GuardrailsLayoutProfileOverridesSchema = z.object({
+  minWhitespaceRatio: z.number().min(0).max(1).optional(),
+  firstViewportMinWhitespaceRatio: z.number().min(0).max(1).optional(),
+  maxWhitespaceRatio: z.number().min(0).max(1).optional(),
+  maxDistinctFontSizes: z.number().int().optional(),
+  maxAlignmentEdges: z.number().int().optional(),
+  maxDistinctColors: z.number().int().optional(),
+  severity: IssueSeveritySchema.optional(),
+});
+export type GuardrailsLayoutProfileOverrides = z.infer<
+  typeof GuardrailsLayoutProfileOverridesSchema
+>;
+
+export const GuardrailsLayoutProfilesSchema = z.object({
+  marketing: GuardrailsLayoutProfileOverridesSchema.optional(),
+  dashboard: GuardrailsLayoutProfileOverridesSchema.optional(),
+  mobile: GuardrailsLayoutProfileOverridesSchema.optional(),
+});
+export type GuardrailsLayoutProfiles = z.infer<
+  typeof GuardrailsLayoutProfilesSchema
+>;
+
 export const GuardrailsLayoutSchema = z.object({
   profile: z.enum(["marketing", "dashboard", "mobile"]).optional(),
+  profiles: GuardrailsLayoutProfilesSchema.optional(),
   minWhitespaceRatio: z.number().min(0).max(1).optional(),
   firstViewportMinWhitespaceRatio: z.number().min(0).max(1).optional(),
   maxWhitespaceRatio: z.number().min(0).max(1).optional(),
