@@ -107,6 +107,35 @@ export function contrastRatio(color1: string, color2: string): number | null {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+export function countAccentTokens(
+  tokens: TokensFile | FlattenedToken[]
+): number {
+  const flattened: FlattenedToken[] = Array.isArray(tokens)
+    ? tokens
+    : flattenTokens(tokens);
+
+  let accentCount = 0;
+  for (const token of flattened) {
+    const parts = token.path.split(".");
+    if (parts.length === 3 && parts[0] === "color" && parts[1] === "accent") {
+      const namePart = parts[2];
+      if (namePart !== undefined) {
+        const name = namePart.toLowerCase();
+        const isExcluded =
+          name.includes("hover") ||
+          name.includes("pressed") ||
+          name.includes("subtle") ||
+          name.includes("muted");
+
+        if (!isExcluded) {
+          accentCount++;
+        }
+      }
+    }
+  }
+  return accentCount;
+}
+
 export function validateTokens(
   tokens: TokensFile | FlattenedToken[],
   platforms: Platform[] = ["web"]
@@ -523,25 +552,7 @@ export function validateTokens(
   }
 
   // 13. (accent-count) more than 2 tokens directly under color.accent excluding names containing hover, pressed, subtle, muted: warning.
-  let accentCount = 0;
-  for (const token of flattened) {
-    const parts = token.path.split(".");
-    if (parts.length === 3 && parts[0] === "color" && parts[1] === "accent") {
-      const namePart = parts[2];
-      if (namePart !== undefined) {
-        const name = namePart.toLowerCase();
-        const isExcluded =
-          name.includes("hover") ||
-          name.includes("pressed") ||
-          name.includes("subtle") ||
-          name.includes("muted");
-
-        if (!isExcluded) {
-          accentCount++;
-        }
-      }
-    }
-  }
+  const accentCount = countAccentTokens(flattened);
   if (accentCount > 2) {
     issues.push({
       rule: "accent-count",
