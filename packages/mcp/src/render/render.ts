@@ -13,6 +13,7 @@ import {
   evaluateLayout,
   validateGuardrails,
 } from "@design-agent/rules";
+import type { Page } from "playwright-core";
 import { launchBrowser } from "../capture/browser.js";
 import { tokensToCss } from "../css.js";
 import type { DesignStore } from "../storage.js";
@@ -127,6 +128,82 @@ function getDesktopScreenSize(platform: string): { width: number; height: number
     default:
       return { width: 1440, height: 900 };
   }
+}
+
+/**
+ * Stacks the state content elements at integer offsets. In normal flow the
+ * labels and fractional line heights put identical content at different
+ * sub-pixel positions, which changes text antialiasing and defeats equality.
+ * Runs after the full-page screenshot and measurement, so those are unaffected.
+ */
+function snapStatesToPixelGrid(): void {
+  const els = Array.from(
+    document.querySelectorAll<HTMLElement>(".state-container > [data-state]")
+  );
+  const boxes = els.map((el) => el.getBoundingClientRect());
+  for (const label of document.querySelectorAll<HTMLElement>(".state-label")) {
+    label.style.display = "none";
+  }
+  let y = 0;
+  els.forEach((el, i) => {
+    const box = boxes[i];
+    if (!box) return;
+    el.style.position = "absolute";
+    el.style.left = "24px";
+    el.style.top = `${y}px`;
+    el.style.width = `${box.width}px`;
+    y += Math.ceil(box.height) + 8;
+  });
+}
+
+/**
+ * Screenshots each state's content element and reports non-default states whose
+ * PNG bytes equal the default state's PNG. Identical bytes imply identical
+ * pixels (same Chromium encoder, no timestamps or metadata in the PNG), so the
+ * check cannot produce false positives. Animations are disabled so spinners do
+ * not make equal states differ.
+ */
+async function findIdenticalStates(
+  page: Page,
+  componentId: string,
+  states: string[]
+): Promise<Issue[]> {
+  if (states.length < 2) return [];
+  const locator = page.locator(".state-container > [data-state]");
+  if ((await locator.count()) !== states.length) return [];
+
+  await page.evaluate(snapStatesToPixelGrid);
+
+  const shots: Buffer[] = [];
+  for (let i = 0; i < states.length; i++) {
+    shots.push(
+      (await locator.nth(i).screenshot({
+        type: "png",
+        animations: "disabled",
+        caret: "hide",
+      })) as Buffer
+    );
+  }
+
+  const baseIndex = Math.max(states.indexOf("default"), 0);
+  const base = shots[baseIndex];
+  const baseName = states[baseIndex];
+  if (!base || baseName === undefined) return [];
+
+  const issues: Issue[] = [];
+  states.forEach((state, i) => {
+    if (i === baseIndex || state === baseName) return;
+    const shot = shots[i];
+    if (!shot || !shot.equals(base)) return;
+    issues.push({
+      rule: "states-identical",
+      severity: "error",
+      path: `components.${componentId}.states.${state}`,
+      message: `State "${state}" of component "${componentId}" looks the same as ${baseName}.`,
+      fix: `Style .state-${state} or [data-state="${state}"] so it differs from ${baseName}; loading, empty and error need their own content.`,
+    });
+  });
+  return issues;
 }
 
 export async function renderTarget(
@@ -260,6 +337,7 @@ export async function renderTarget(
   const newEntries: RenderIndexEntry[] = [];
   const pngBuffers: Buffer[] = [];
   const allIssues: Issue[] = [...targetGuardrailIssues];
+  const kitStateIssues: Issue[] = [];
 
   const componentSize = { width: 480, height: 800 };
   const mobileScreenSize = { width: 390, height: 844 };
@@ -304,6 +382,7 @@ export async function renderTarget(
 
           let screenshotBuffer: Buffer;
           let layout: MeasuredLayout;
+          let stateIssues: Issue[] = [];
 
           try {
             const page = await context.newPage();
@@ -316,6 +395,14 @@ export async function renderTarget(
             })) as Buffer;
 
             layout = await page.evaluate(measureDocument);
+
+            if (doc.isComponent) {
+              stateIssues = await findIdenticalStates(
+                page,
+                doc.id,
+                doc.states && doc.states.length > 0 ? doc.states : ["default"]
+              );
+            }
           } finally {
             await context.close();
           }
@@ -349,8 +436,13 @@ export async function renderTarget(
             }
           });
 
-          const entryIssues = [...layoutIssues, ...docGuardrailIssues];
-          allIssues.push(...layoutIssues);
+          const entryIssues = [
+            ...layoutIssues,
+            ...docGuardrailIssues,
+            ...stateIssues,
+          ];
+          allIssues.push(...layoutIssues, ...stateIssues);
+          kitStateIssues.push(...stateIssues);
 
           const fileName = `${doc.kind}-${doc.id}-${targetHash}-${viewport}-${theme}.png`;
           const fullPath = path.join(rendersDir, fileName);
@@ -386,7 +478,7 @@ export async function renderTarget(
         theme: null,
         file: null,
         metrics: null,
-        issues: targetGuardrailIssues,
+        issues: deduplicateIssues([...targetGuardrailIssues, ...kitStateIssues]),
         createdAt: new Date().toISOString(),
       });
     }
