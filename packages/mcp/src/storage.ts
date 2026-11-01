@@ -7,6 +7,7 @@ import type {
   CommentsFile,
   Component,
   ComponentsFile,
+  GuardrailsFile,
   Inspiration,
   Platform,
   ProjectFile,
@@ -18,6 +19,7 @@ import {
   ComponentSchema,
   ComponentsFileSchema,
   flattenTokens,
+  GuardrailsFileSchema,
   InspirationSchema,
   ProjectFileSchema,
   TokensFileSchema,
@@ -258,6 +260,26 @@ export class DesignStore {
   async writeComments(file: CommentsFile): Promise<void> {
     const validated = validateWithSchema(CommentsFileSchema, file);
     const filePath = path.join(this.designDir, "comments.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async readGuardrails(): Promise<GuardrailsFile | null> {
+    const filePath = path.join(this.designDir, "guardrails.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(GuardrailsFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeGuardrails(guardrails: GuardrailsFile): Promise<void> {
+    const validated = validateWithSchema(GuardrailsFileSchema, guardrails);
+    const filePath = path.join(this.designDir, "guardrails.json");
     await writeAtomicJson(filePath, validated);
   }
 

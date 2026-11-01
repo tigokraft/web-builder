@@ -29,6 +29,7 @@ import {
   type CaptureOptions,
   type CaptureResult,
 } from "./capture/index.js";
+import { renderTarget } from "./render/render.js";
 
 export interface ServerContext {
   store: DesignStore;
@@ -933,6 +934,108 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to export tokens: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "render_check",
+    {
+      title: "Render Check",
+      description:
+        "Renders kit, component or screen documents headlessly, captures screenshots, measures layout metrics, and checks guardrails. Call before critique_submit and before opening kit or screens gates.",
+      inputSchema: {
+        target: z
+          .object({
+            kind: z
+              .enum(["kit", "component", "screen"])
+              .describe("Render target kind: kit, component, or screen"),
+            id: z
+              .string()
+              .optional()
+              .describe(
+                "Identifier of target component or screen (not needed for kit)"
+              ),
+          })
+          .describe("Target to render"),
+        viewports: z
+          .array(z.enum(["desktop", "mobile"]))
+          .optional()
+          .describe(
+            'Viewports to render: "desktop", "mobile" (default both for screens, desktop only otherwise)'
+          ),
+        theme: z
+          .enum(["light", "dark", "both"])
+          .optional()
+          .describe(
+            'Theme to render: "light", "dark", or "both" (default light)'
+          ),
+        maxImages: z
+          .number()
+          .int()
+          .min(0)
+          .default(8)
+          .describe("Maximum number of image items to return (default 8)"),
+      },
+    },
+    async (args) => {
+      try {
+        const result = await renderTarget(store, {
+          target: args.target,
+          viewports: args.viewports,
+          theme: args.theme,
+        });
+
+        const imageItems = result.pngBuffers
+          .slice(0, args.maxImages)
+          .map((buf) => ({
+            type: "image" as const,
+            data: buf.toString("base64"),
+            mimeType: "image/png" as const,
+          }));
+
+        const textPayload = {
+          hash: result.hash,
+          entries: result.entries.map((e) => ({
+            kind: e.kind,
+            id: e.id,
+            hash: e.hash,
+            viewport: e.viewport,
+            theme: e.theme,
+            file: e.file,
+            metrics: e.metrics,
+            issues: e.issues,
+          })),
+          issues: result.issues,
+        };
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(textPayload, null, 2),
+            },
+            ...imageItems,
+          ],
+        };
+      } catch (err: unknown) {
+        if (
+          err instanceof Error &&
+          (("code" in err && (err as { code: unknown }).code === "CAPTURE_UNAVAILABLE") ||
+            err.message.includes("CAPTURE_UNAVAILABLE"))
+        ) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: err.message,
+              },
+            ],
+            isError: true as const,
+          };
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Render check failed: ${message}`);
       }
     }
   );
