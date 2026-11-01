@@ -63,6 +63,10 @@
     e.stopPropagation();
     store.openCritique({ kind: "screen", id });
   }
+
+  function handleCritiquePointerDown(e: PointerEvent) {
+    e.stopPropagation();
+  }
 </script>
 
 <div class="frame" style:width={width ? `${width}px` : undefined}>
@@ -71,16 +75,17 @@
       {@render header()}
     {:else}
       <span class="frame-title-text">{title}</span>
-      {#if critiqueStatus}
-        <button
-          type="button"
-          class="critique-chip critique-chip-{critiqueStatus.toLowerCase()}"
-          onclick={handleCritiqueClick}
-          title="Open critique ({critiqueStatus})"
-        >
-          Critique: {critiqueStatus}
-        </button>
-      {/if}
+    {/if}
+    {#if critiqueStatus}
+      <button
+        type="button"
+        class="critique-chip critique-chip-{critiqueStatus.toLowerCase()}"
+        onclick={handleCritiqueClick}
+        onpointerdown={handleCritiquePointerDown}
+        title="Open critique ({critiqueStatus})"
+      >
+        Critique: {critiqueStatus}
+      </button>
     {/if}
   </div>
   <div
