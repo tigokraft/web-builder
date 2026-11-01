@@ -922,6 +922,34 @@ describe("renderTarget text defects (real Chromium)", () => {
     expect(rules(result, "text-clipped")).toHaveLength(1);
   });
 
+  it("renders components in a 360px frame on mobile and 480px on desktop", async () => {
+    const mobile = await renderComponentHtml(
+      `<div style="width:100%;height:20px;background:#ccc"></div>`,
+      "mobile"
+    );
+    const desktop = await renderComponentHtml(
+      `<div style="width:100%;height:20px;background:#ccc"></div>`,
+      "desktop"
+    );
+    const widthOf = (png: Buffer): number => png.readUInt32BE(16);
+    // Mobile uses deviceScaleFactor 2, so 360 CSS px is 720 image px.
+    expect(widthOf(mobile.pngBuffers[0]!)).toBe(720);
+    expect(widthOf(desktop.pngBuffers[0]!)).toBe(480);
+  });
+
+  it("flags a component wider than its mobile frame", async () => {
+    const result = await renderComponentHtml(
+      `<div style="width:440px;height:20px;background:#ccc">Wide card</div>`,
+      "mobile"
+    );
+    expect(rules(result, "horizontal-overflow")).toHaveLength(1);
+    const desktop = await renderComponentHtml(
+      `<div style="width:440px;height:20px">Wide card</div>`,
+      "desktop"
+    );
+    expect(rules(desktop, "horizontal-overflow")).toEqual([]);
+  });
+
   it("puts component defects on the kit render entry so the kit gate blocks", async () => {
     await store.upsertComponent({
       id: "probe",

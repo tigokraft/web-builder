@@ -401,7 +401,8 @@ export async function renderTarget(
   const allIssues: Issue[] = [...targetGuardrailIssues];
   const kitStateIssues: Issue[] = [];
 
-  const componentSize = { width: 480, height: 800 };
+  const desktopComponentSize = { width: 480, height: 800 };
+  const mobileComponentSize = { width: 360, height: 800 };
   const mobileScreenSize = { width: 390, height: 844 };
 
   try {
@@ -414,7 +415,9 @@ export async function renderTarget(
 
       for (const viewport of viewports) {
         const size = doc.isComponent
-          ? componentSize
+          ? viewport === "mobile"
+            ? mobileComponentSize
+            : desktopComponentSize
           : viewport === "mobile"
             ? mobileScreenSize
             : getDesktopScreenSize(firstPlatform);
