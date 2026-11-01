@@ -180,4 +180,33 @@ describe("ReviewService", () => {
     const openThread = feedback.open.find((o) => o.id === sent.id);
     expect(openThread?.replies.map((r) => r.id)).toContain(reply.id);
   });
+
+  it("requestReview removes stale pending review and creates new one when subjectHash changes", async () => {
+    const rev1 = await service.requestReview("guardrails", "hash-v1");
+    expect(rev1.subjectHash).toBe("hash-v1");
+
+    let changeEmitted = false;
+    service.events.once("change", (kind) => {
+      if (kind === "reviews") changeEmitted = true;
+    });
+
+    const rev2 = await service.requestReview("guardrails", "hash-v2");
+    expect(changeEmitted).toBe(true);
+    expect(rev2.id).not.toBe(rev1.id);
+    expect(rev2.subjectHash).toBe("hash-v2");
+
+    const commentsFile = await store.readComments();
+    expect(commentsFile.reviews.some((r) => r.id === rev1.id)).toBe(false);
+    expect(commentsFile.reviews.some((r) => r.id === rev2.id)).toBe(true);
+
+    await expect(
+      service.submitReview(rev1.id, "approved")
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+
+    const submitted = await service.submitReview(rev2.id, "approved");
+    expect(submitted.id).toBe(rev2.id);
+    expect(submitted.status).toBe("submitted");
+  });
 });

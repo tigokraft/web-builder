@@ -74,16 +74,18 @@ export class ReviewService {
     subjectHash?: string
   ): Promise<Review> {
     const file = await this.store.readComments();
-    const existing = file.reviews.find(
+    const existingIndex = file.reviews.findIndex(
       (r) => r.gate === gate && r.status === "pending"
     );
-    if (existing) {
-      if (subjectHash !== undefined && existing.subjectHash !== subjectHash) {
-        existing.subjectHash = subjectHash;
-        await this.store.writeComments(file);
-        this.events.emit("change", "reviews");
+    if (existingIndex !== -1) {
+      const existing = file.reviews[existingIndex];
+      if (existing) {
+        if (subjectHash !== undefined && existing.subjectHash !== subjectHash) {
+          file.reviews.splice(existingIndex, 1);
+        } else {
+          return existing;
+        }
       }
-      return existing;
     }
 
     const newReview: Review = {

@@ -11,6 +11,8 @@ import type {
   Inspiration,
   Issue,
   ProjectFile,
+  Review,
+  ReviewGate,
   Stage,
   TokensFile,
 } from "@design-agent/rules";
@@ -92,6 +94,19 @@ function componentCopyErrors(componentsFile: ComponentsFile): CopyIssue[] {
     const res = lintCopy(text, { context: "ui", label: c.id });
     return res.issues.filter((i) => i.severity === "error");
   });
+}
+
+function findLatestSubmittedReview(
+  reviews: Review[],
+  gate: ReviewGate
+): Review | undefined {
+  for (let i = reviews.length - 1; i >= 0; i--) {
+    const r = reviews[i];
+    if (r && r.gate === gate && r.status === "submitted") {
+      return r;
+    }
+  }
+  return undefined;
 }
 
 
@@ -519,15 +534,10 @@ export function createServer({
 
         const currentGuardrailsHash = guardrailsHash(guardrails);
         const commentsFile = await store.readComments();
-        const submittedGuardrailsReviews = commentsFile.reviews
-          .filter((r) => r.gate === "guardrails" && r.status === "submitted")
-          .sort(
-            (a, b) =>
-              new Date(b.submittedAt ?? 0).getTime() -
-              new Date(a.submittedAt ?? 0).getTime()
-          );
-
-        const latestGuardrailsReview = submittedGuardrailsReviews[0];
+        const latestGuardrailsReview = findLatestSubmittedReview(
+          commentsFile.reviews,
+          "guardrails"
+        );
         if (!latestGuardrailsReview || latestGuardrailsReview.decision !== "approved") {
           return formatError(
             'Cannot set tokens: guardrails have not been approved. Call await_review with gate "guardrails".',
@@ -595,10 +605,11 @@ export function createServer({
         const proj = await store.readProject();
         if (proj && proj.stage === "tokens") {
           const commentsFile = await store.readComments();
-          const tokensApproved = commentsFile.reviews.some(
-            (r) => r.gate === "tokens" && r.decision === "approved"
+          const latestTokensReview = findLatestSubmittedReview(
+            commentsFile.reviews,
+            "tokens"
           );
-          if (tokensApproved) {
+          if (latestTokensReview?.decision === "approved") {
             await advanceStage(store, "kit");
           }
         }
@@ -689,10 +700,11 @@ export function createServer({
         const proj = await store.readProject();
         if (proj && proj.stage === "kit") {
           const commentsFile = await store.readComments();
-          const kitApproved = commentsFile.reviews.some(
-            (r) => r.gate === "kit" && r.decision === "approved"
+          const latestKitReview = findLatestSubmittedReview(
+            commentsFile.reviews,
+            "kit"
           );
-          if (kitApproved) {
+          if (latestKitReview?.decision === "approved") {
             await advanceStage(store, "screens");
           }
         }
@@ -1067,6 +1079,14 @@ export function createServer({
               `Cannot open review gate "screens": validation has ${combinedErrors.length} error(s) across tokens, components, copy, and guardrails. Fix them first.`,
               combinedErrors,
               "Fix validation errors before requesting review; the gate cannot open with errors."
+            );
+          }
+
+          if (screens.length === 0) {
+            return formatError(
+              'Cannot open review gate "screens": no screens exist. Call screen_upsert first.',
+              [],
+              "Call screen_upsert first."
             );
           }
 

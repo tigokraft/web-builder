@@ -1201,4 +1201,78 @@ describe("design-agent MCP server", () => {
     const openRes = await waitPromise;
     expect(openRes.isError).toBeFalsy();
   });
+
+  it("tokens_set refuses when approved review is followed by later submitted changes review", async () => {
+    const validTokens = {
+      color: {
+        text: { primary: { $value: "#000000", $type: "color" } },
+        bg: { primary: { $value: "#ffffff", $type: "color" } },
+      },
+    };
+
+    await client.callTool({
+      name: "guardrails_set",
+      arguments: { guardrails: { version: 1 } },
+    });
+
+    // 1. First review: approved
+    const revPromise1 = client.callTool({
+      name: "await_review",
+      arguments: { gate: "guardrails", timeoutSeconds: 5 },
+    });
+    const pending1 = await waitForPendingReview(reviews, "guardrails");
+    await reviews.submitReview(pending1.id, "approved");
+    const revRes1 = await revPromise1;
+    expect(revRes1.isError).toBeFalsy();
+
+    const initialTokensRes = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(initialTokensRes.isError).toBeFalsy();
+
+    // 2. Second review: submitted with changes
+    const revPromise2 = client.callTool({
+      name: "await_review",
+      arguments: { gate: "guardrails", timeoutSeconds: 5 },
+    });
+    const pending2 = await waitForPendingReview(reviews, "guardrails");
+    await reviews.submitReview(pending2.id, "changes");
+    const revRes2 = await revPromise2;
+    expect(revRes2.isError).toBeFalsy();
+
+    // 3. tokens_set must refuse because the last submitted review in array order is "changes"
+    const tokensRes = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(tokensRes.isError).toBe(true);
+    expect((tokensRes.content[0] as { text: string }).text).toContain(
+      "guardrails have not been approved"
+    );
+  });
+
+  it("await_review gate screens refuses when no screens exist", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    const validTokens = {
+      color: {
+        text: { primary: { $value: "#000000", $type: "color" } },
+        bg: { primary: { $value: "#ffffff", $type: "color" } },
+      },
+    };
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+
+    const res = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "screens" },
+    });
+
+    expect(res.isError).toBe(true);
+    const text = (res.content[0] as { text: string }).text;
+    expect(text).toContain("no screens exist");
+    expect(text).toContain("screen_upsert");
+  });
 });
