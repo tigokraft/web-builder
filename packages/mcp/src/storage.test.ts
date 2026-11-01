@@ -298,11 +298,16 @@ describe("DesignStore", () => {
           },
         },
       },
+      font: {
+        family: { body: { $value: "Inter" } },
+        size: { body: { $value: "16px" } },
+      },
       space: {
         "4": {
           $value: 16,
         },
       },
+      radius: { md: { $value: "8px" } },
     };
     await store.writeTokens(validTokens);
 

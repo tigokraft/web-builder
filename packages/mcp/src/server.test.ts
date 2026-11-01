@@ -50,6 +50,19 @@ async function setAndApproveGuardrails(
   expect(revRes.isError).toBeFalsy();
 }
 
+const completeTokens = {
+  color: {
+    text: { primary: { $value: "#000000", $type: "color" } },
+    bg: { primary: { $value: "#ffffff", $type: "color" } },
+  },
+  font: {
+    family: { body: { $value: "Inter", $type: "fontFamily" } },
+    size: { body: { $value: "16px", $type: "dimension" } },
+  },
+  space: { "4": { $value: "16px", $type: "dimension" } },
+  radius: { md: { $value: "8px", $type: "dimension" } },
+};
+
 describe("design-agent MCP server", () => {
   let tempDir: string;
   let store: DesignStore;
@@ -944,12 +957,7 @@ describe("design-agent MCP server", () => {
 
   it("await_review gate kit refuses without critique or with stale critique, and opens with valid critique", async () => {
     await setAndApproveGuardrails(client, reviews);
-    const validTokens = {
-      color: {
-        text: { primary: { $value: "#000000", $type: "color" } },
-        bg: { primary: { $value: "#ffffff", $type: "color" } },
-      },
-    };
+    const validTokens = completeTokens;
     await client.callTool({
       name: "tokens_set",
       arguments: { tokens: validTokens },
@@ -1088,12 +1096,7 @@ describe("design-agent MCP server", () => {
 
   it("await_review gate screens refuses without critique or with stale critique, and opens with valid critique", async () => {
     await setAndApproveGuardrails(client, reviews);
-    const validTokens = {
-      color: {
-        text: { primary: { $value: "#000000", $type: "color" } },
-        bg: { primary: { $value: "#ffffff", $type: "color" } },
-      },
-    };
+    const validTokens = completeTokens;
     await client.callTool({
       name: "tokens_set",
       arguments: { tokens: validTokens },
@@ -1254,12 +1257,7 @@ describe("design-agent MCP server", () => {
 
   it("await_review gate screens refuses when no screens exist", async () => {
     await setAndApproveGuardrails(client, reviews);
-    const validTokens = {
-      color: {
-        text: { primary: { $value: "#000000", $type: "color" } },
-        bg: { primary: { $value: "#ffffff", $type: "color" } },
-      },
-    };
+    const validTokens = completeTokens;
     await client.callTool({
       name: "tokens_set",
       arguments: { tokens: validTokens },
