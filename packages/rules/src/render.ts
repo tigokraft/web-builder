@@ -69,11 +69,12 @@ export function buildComponentDoc(input: BuildComponentDocInput): string {
 
     .preview-grid {
       display: grid;
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 24px;
     }
 
     .state-container {
+      min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 8px;

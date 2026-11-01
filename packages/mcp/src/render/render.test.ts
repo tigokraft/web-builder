@@ -950,6 +950,16 @@ describe("renderTarget text defects (real Chromium)", () => {
     expect(rules(desktop, "horizontal-overflow")).toEqual([]);
   });
 
+  it("does not flag a scrolling tab row as horizontal overflow on mobile", async () => {
+    const tab = `<button style="white-space:nowrap;width:94px;flex:none">Tab label</button>`;
+    const result = await renderComponentHtml(
+      `<div style="display:flex;overflow-x:auto">${tab.repeat(5)}</div>`,
+      "mobile"
+    );
+    expect(rules(result, "horizontal-overflow")).toEqual([]);
+    expect(rules(result, "text-clipped")).toEqual([]);
+  });
+
   it("puts component defects on the kit render entry so the kit gate blocks", async () => {
     await store.upsertComponent({
       id: "probe",
