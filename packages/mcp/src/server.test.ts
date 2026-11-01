@@ -4,8 +4,9 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { GuardrailsFile, Review } from "@design-agent/rules";
+import { CommentSchema, type GuardrailsFile, type Review } from "@design-agent/rules";
 import type { CaptureOptions, CaptureResult } from "./capture/index.js";
+import { startHttpServer } from "./http.js";
 import { versionHash } from "./render/hash.js";
 import { ReviewService } from "./reviews.js";
 import { createServer } from "./server.js";
@@ -1386,6 +1387,132 @@ describe("design-agent MCP server", () => {
     const text = (res.content[0] as { text: string }).text;
     expect(text).toContain("no screens exist");
     expect(text).toContain("screen_upsert");
+  });
+
+  it("an unanswered user comment blocks opening the tokens gate with an error containing comment id, and opens after reply_comment with parentId", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: completeTokens },
+    });
+
+    const comment = await reviews.addComment({
+      target: { kind: "token", id: "color.text" },
+      body: "Contrast needs improvement.",
+      author: "user",
+    });
+
+    const resBlocked = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens", timeoutSeconds: 5 },
+    });
+    expect(resBlocked.isError).toBe(true);
+    const blockedText = (resBlocked.content[0] as { text: string }).text;
+    expect(blockedText).toContain(comment.id);
+    expect(blockedText).toContain("1 unanswered user comment");
+    expect(blockedText).toContain(
+      "Call get_feedback, address each comment, reply with reply_comment using parentId, then call await_review again."
+    );
+
+    const commentsAfter = await store.readComments();
+    expect(commentsAfter.reviews.some((r) => r.gate === "tokens")).toBe(false);
+
+    const replyRes = await client.callTool({
+      name: "reply_comment",
+      arguments: {
+        parentId: comment.id,
+        body: "Fixed contrast for color.text as requested.",
+      },
+    });
+    expect(replyRes.isError).toBeFalsy();
+
+    const waitPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens", timeoutSeconds: 5 },
+    });
+    const pending = await waitForPendingReview(reviews, "tokens");
+    await reviews.submitReview(pending.id, "approved");
+    const openRes = await waitPromise;
+    expect(openRes.isError).toBeFalsy();
+  });
+
+  it("comments posted while a review is pending do not block the pending await_review call", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: completeTokens },
+    });
+
+    const waitPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens", timeoutSeconds: 10 },
+    });
+    const pending = await waitForPendingReview(reviews, "tokens");
+    expect(pending).toBeDefined();
+
+    await reviews.addComment({
+      target: { kind: "token", id: "space.4" },
+      body: "Spacing seems slightly large.",
+      author: "user",
+    });
+
+    const reCallPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens", timeoutSeconds: 5 },
+    });
+
+    await reviews.submitReview(pending.id, "approved");
+
+    const [res1, res2] = await Promise.all([waitPromise, reCallPromise]);
+    expect(res1.isError).toBeFalsy();
+    expect(res2.isError).toBeFalsy();
+  });
+
+  it("posting a comment with target kind kit succeeds via schema and POST /api/comments", async () => {
+    const validKitComment = CommentSchema.parse({
+      id: "kit-comment-1",
+      target: { kind: "kit", id: "kit" },
+      author: "user",
+      body: "The overall component kit is cohesive.",
+      createdAt: new Date().toISOString(),
+      resolved: false,
+    });
+    expect(validKitComment.target.kind).toBe("kit");
+
+    const server = await startHttpServer({
+      store,
+      reviews,
+      port: 0,
+      staticDir: tempDir,
+    });
+
+    try {
+      const res = await fetch(`${server.url}/api/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: { kind: "kit", id: "kit" },
+          body: "Kit-level feedback from reviewer.",
+        }),
+      });
+
+      expect(res.status).toBe(201);
+      const data = (await res.json()) as {
+        id: string;
+        target: { kind: string; id: string };
+        body: string;
+      };
+      expect(data.target).toEqual({ kind: "kit", id: "kit" });
+      expect(data.body).toBe("Kit-level feedback from reviewer.");
+
+      const file = await store.readComments();
+      const stored = file.comments.find((c) => c.id === data.id);
+      expect(stored).toBeDefined();
+      expect(stored?.target.kind).toBe("kit");
+      expect(stored?.target.id).toBe("kit");
+    } finally {
+      await server.close();
+    }
   });
 
   describe("tool argument aliases and examples", () => {

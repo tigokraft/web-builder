@@ -41,6 +41,7 @@ import { versionHash } from "./render/hash.js";
 import { readRenderIndex, renderTarget } from "./render/render.js";
 import { guardrailsHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
+import { findUnansweredComments } from "./unanswered.js";
 export { guardrailsHash } from "./guardrails-hash.js";
 
 
@@ -1219,6 +1220,42 @@ export function createServer({
               `Cannot open review gate "screens": render has ${screenRenderErrors.length} error(s) across screens. Fix them first.`,
               screenRenderErrors,
               "Fix render errors and re-run render_check and critique_submit before requesting review."
+            );
+          }
+        }
+
+        const commentsFile = await store.readComments();
+        const existingPending = commentsFile.reviews.find(
+          (r) => r.gate === args.gate && r.status === "pending"
+        );
+        const createsNewReview =
+          !existingPending ||
+          (subjectHash !== undefined && existingPending.subjectHash !== subjectHash);
+
+        if (createsNewReview) {
+          const unanswered = findUnansweredComments(commentsFile.comments);
+          if (unanswered.length > 0) {
+            const commentList = unanswered
+              .map(
+                (c) =>
+                  `- ${c.id} (${c.target.kind}:${c.target.id}): ${c.body.slice(0, 80)}`
+              )
+              .join("\n");
+            const summary = `Cannot open review gate "${args.gate}": ${unanswered.length} unanswered user comment${unanswered.length === 1 ? "" : "s"}:\n${commentList}`;
+            return formatError(
+              summary,
+              unanswered.map((c) => ({
+                rule: "unanswered-comment",
+                severity: "error",
+                path: "comments." + c.id,
+                message:
+                  c.target.kind +
+                  ":" +
+                  c.target.id +
+                  " " +
+                  c.body.slice(0, 80),
+              })),
+              "Call get_feedback, address each comment, reply with reply_comment using parentId, then call await_review again."
             );
           }
         }

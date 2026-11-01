@@ -10,6 +10,7 @@ import type {
 } from "@design-agent/rules";
 import { lintCopy } from "@design-agent/rules";
 import type { DesignKind, DesignStore } from "./storage.js";
+export { findUnansweredComments } from "./unanswered.js";
 
 export type CommentWithReplies = Comment & { replies: Comment[] };
 
