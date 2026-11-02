@@ -463,17 +463,31 @@ export class DesignStore {
       Object.keys(tokens).length === 0 ||
       flattenTokens(tokens).length === 0
     ) {
-      tokensResult = {
-        ok: false,
-        issues: [
-          {
-            rule: "missing-tokens",
-            severity: "error",
-            path: "tokens",
-            message: "Design tokens are missing or empty",
-          },
-        ],
-      };
+      const stage = project?.stage;
+      const isPreTokensStage =
+        !project ||
+        stage === "brief" ||
+        stage === "inspiration" ||
+        stage === "fonts";
+
+      if (isPreTokensStage) {
+        tokensResult = {
+          ok: true,
+          issues: [],
+        };
+      } else {
+        tokensResult = {
+          ok: false,
+          issues: [
+            {
+              rule: "missing-tokens",
+              severity: "error",
+              path: "tokens",
+              message: "Design tokens are missing or empty",
+            },
+          ],
+        };
+      }
     } else {
       tokensResult = validateTokens(tokens, platforms);
       const fontIssues = validateFontsApproved(tokens, await this.readFonts());

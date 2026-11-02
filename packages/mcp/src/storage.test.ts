@@ -278,6 +278,13 @@ describe("DesignStore", () => {
   });
 
   it("validate checks tokens and components, flagging empty tokens", async () => {
+    await store.writeProject({
+      name: "Demo",
+      platforms: ["web"],
+      stage: "tokens",
+      inspiration: [],
+    });
+
     // 1. Missing tokens
     const emptyResult = await store.validate();
     expect(emptyResult.tokens.ok).toBe(false);
@@ -314,6 +321,37 @@ describe("DesignStore", () => {
     const validResult = await store.validate();
     expect(validResult.tokens.ok).toBe(true);
     expect(validResult.components.ok).toBe(true);
+  });
+
+  it("stage fonts with no tokens gives no missing-tokens issue", async () => {
+    // Without project file
+    const noProject = await store.validate();
+    expect(noProject.tokens.ok).toBe(true);
+    expect(noProject.tokens.issues).toEqual([]);
+
+    // With stage fonts
+    await store.writeProject({
+      name: "Demo",
+      platforms: ["web"],
+      stage: "fonts",
+      inspiration: [],
+    });
+    const fontsStage = await store.validate();
+    expect(fontsStage.tokens.ok).toBe(true);
+    expect(fontsStage.tokens.issues).toEqual([]);
+  });
+
+  it("stage tokens with no tokens still gives the missing-tokens error", async () => {
+    await store.writeProject({
+      name: "Demo",
+      platforms: ["web"],
+      stage: "tokens",
+      inspiration: [],
+    });
+    const tokensStage = await store.validate();
+    expect(tokensStage.tokens.ok).toBe(false);
+    expect(tokensStage.tokens.issues).toHaveLength(1);
+    expect(tokensStage.tokens.issues[0]?.rule).toBe("missing-tokens");
   });
 
   it("watch notifies changes and returns a stop function", async () => {
