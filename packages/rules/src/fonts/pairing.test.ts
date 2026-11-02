@@ -120,14 +120,27 @@ describe("scorePair scoring", () => {
     expect(result.reasons.join(" ")).toContain("proportion 0");
   });
 
-  it("subtracts 5 when width classes differ by 2 or more", () => {
+  it("subtracts 5 when average character widths differ by more than 15%", () => {
     const wide = font({
       id: "wide",
-      metrics: { ...sans.metrics, widthClass: 7 },
+      metrics: { ...sans.metrics, avgCharWidthRatio: 0.65 },
     });
     const base = scorePair(serif, sans, {});
-    const narrow = scorePair(serif, wide, {});
-    expect(base.score - narrow.score).toBe(5);
+    const mismatched = scorePair(serif, wide, {});
+    expect(base.score - mismatched.score).toBe(5);
+    expect(mismatched.reasons.join(" ")).toContain(
+      "average character width differs 23%: -5"
+    );
+  });
+
+  it("ignores average character width differences up to 15%", () => {
+    const close = font({
+      id: "close",
+      metrics: { ...sans.metrics, avgCharWidthRatio: 0.58 },
+    });
+    const result = scorePair(serif, close, {});
+    expect(result.score).toBe(scorePair(serif, sans, {}).score);
+    expect(result.reasons.join(" ")).not.toContain("average character width");
   });
 
   it("scores voice overlap against the brief", () => {

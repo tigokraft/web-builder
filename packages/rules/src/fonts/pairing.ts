@@ -160,11 +160,14 @@ export function scorePair(
         ? `proportion 0: x-height differs ${Math.round(d * 100)}%, size-adjust ${sizeAdjust}`
         : `proportion ${proportion}: x-height differs ${Math.round(d * 100)}%`
     );
-    if (
-      Math.abs(heading.metrics.widthClass - body.metrics.widthClass) >= 2
-    ) {
+    const wa = heading.metrics.avgCharWidthRatio;
+    const wb = body.metrics.avgCharWidthRatio;
+    const widthDiff = Math.abs(wa - wb) / Math.max(wa, wb);
+    if (widthDiff > 0.15) {
       proportion -= 5;
-      reasons.push("width class differs by 2 or more: -5");
+      reasons.push(
+        `average character width differs ${Math.round(widthDiff * 100)}%: -5`
+      );
     }
     total += proportion;
   }
