@@ -5,6 +5,9 @@ export type {
   Stage,
   InspirationKind,
   Inspiration,
+  InspirationRegion,
+  InspirationRegionTag,
+  InspirationPaletteColor,
   ProjectFile,
   Token,
   TokenGroup,
@@ -35,6 +38,7 @@ export {
   contrastRatio,
   getDarkModeValue,
   resolveDarkMode,
+  INSPIRATION_REGION_TAGS,
 } from "@design-agent/rules";
 
 export interface Screen {

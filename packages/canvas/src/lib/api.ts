@@ -5,7 +5,9 @@ import type {
   Review,
   ReviewDecision,
   ChangeEventData,
+  Inspiration,
   InspirationCapture,
+  InspirationRegion,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -14,7 +16,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const errorText = await res.text().catch(() => "");
     throw new Error(`API error ${res.status}: ${errorText || res.statusText}`);
   }
-  return (await res.json()) as T;
+  if (res.status === 204) {
+    return undefined as unknown as T;
+  }
+  const text = await res.text();
+  if (!text) {
+    return undefined as unknown as T;
+  }
+  return JSON.parse(text) as T;
 }
 
 export async function getState(): Promise<CanvasState> {
@@ -76,6 +85,68 @@ export async function submitReview(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ decision }),
+  });
+}
+
+export async function uploadInspirationImage(data: {
+  fileName: string;
+  dataBase64: string;
+  notes?: string;
+}): Promise<Inspiration> {
+  return request<Inspiration>("/api/inspiration/images", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function addInspirationUrl(data: {
+  url: string;
+  notes?: string;
+}): Promise<Inspiration> {
+  return request<Inspiration>("/api/inspiration/urls", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function saveInspirationRegions(
+  id: string,
+  regions: InspirationRegion[]
+): Promise<Inspiration> {
+  return request<Inspiration>(
+    `/api/inspiration/${encodeURIComponent(id)}/regions`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ regions }),
+    }
+  );
+}
+
+export async function updateInspirationNotes(
+  id: string,
+  notes: string
+): Promise<Inspiration> {
+  return request<Inspiration>(`/api/inspiration/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ notes }),
+  });
+}
+
+export async function deleteInspiration(id: string): Promise<void> {
+  return request<void>(`/api/inspiration/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }
 
