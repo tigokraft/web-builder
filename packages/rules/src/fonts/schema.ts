@@ -1,0 +1,121 @@
+import { z } from "zod";
+
+export const FontClassSchema = z.enum([
+  "humanist-sans",
+  "geometric-sans",
+  "neo-grotesque",
+  "grotesque",
+  "transitional-serif",
+  "old-style-serif",
+  "didone",
+  "slab-serif",
+  "glyphic",
+  "mono",
+  "display",
+  "script",
+]);
+export type FontClass = z.infer<typeof FontClassSchema>;
+
+export const FontRoleSchema = z.enum(["text", "ui", "display", "mono", "data"]);
+export type FontRole = z.infer<typeof FontRoleSchema>;
+
+export const FontVoiceSchema = z.enum([
+  "neutral",
+  "technical",
+  "friendly",
+  "editorial",
+  "elegant",
+  "warm",
+  "playful",
+  "authoritative",
+  "calm",
+  "bold",
+  "retro",
+  "literary",
+  "geometric",
+  "humanist",
+]);
+export type FontVoice = z.infer<typeof FontVoiceSchema>;
+
+export const CuratedFontSchema = z.object({
+  id: z.string().min(1),
+  family: z.string().min(1),
+  dir: z.string().min(1),
+  class: FontClassSchema,
+  roles: z.array(FontRoleSchema).min(1),
+  voice: z.array(FontVoiceSchema).min(1),
+  notes: z.string(),
+});
+export type CuratedFont = z.infer<typeof CuratedFontSchema>;
+
+export const CuratedFileSchema = z.object({
+  version: z.literal(1),
+  families: z.array(CuratedFontSchema),
+});
+export type CuratedFile = z.infer<typeof CuratedFileSchema>;
+
+export const FontLicenseSchema = z.object({
+  id: z.enum(["OFL-1.1", "Apache-2.0", "UFL-1.0"]),
+  rfn: z.array(z.string()),
+});
+export type FontLicense = z.infer<typeof FontLicenseSchema>;
+
+export const FontAxisSchema = z.object({
+  tag: z.string().min(1),
+  min: z.number(),
+  default: z.number(),
+  max: z.number(),
+});
+export type FontAxis = z.infer<typeof FontAxisSchema>;
+
+export const FontStyleSchema = z.object({
+  weight: z.number(),
+  italic: z.boolean(),
+});
+export type FontStyle = z.infer<typeof FontStyleSchema>;
+
+export const FontMetricsSchema = z.object({
+  unitsPerEm: z.number().positive(),
+  xHeightRatio: z.number().positive(),
+  capHeightRatio: z.number().positive(),
+  avgCharWidthRatio: z.number().positive(),
+  widthClass: z.number(),
+});
+export type FontMetrics = z.infer<typeof FontMetricsSchema>;
+
+export const FontFileSchema = z.object({
+  filename: z.string().min(1),
+  style: z.string(),
+  weight: z.number(),
+  italic: z.boolean(),
+});
+export type FontFile = z.infer<typeof FontFileSchema>;
+
+export const FontProvenanceSchema = z.object({
+  commit: z.string(),
+  fetchedAt: z.string(),
+});
+export type FontProvenance = z.infer<typeof FontProvenanceSchema>;
+
+export const FontRecordSchema = CuratedFontSchema.extend({
+  license: FontLicenseSchema,
+  designer: z.string(),
+  category: z.string(),
+  axes: z.array(FontAxisSchema),
+  styles: z.array(FontStyleSchema),
+  weightRange: z.tuple([z.number(), z.number()]),
+  hasItalic: z.boolean(),
+  metrics: FontMetricsSchema,
+  features: z.array(z.string()),
+  subsets: z.array(z.string()),
+  files: z.array(FontFileSchema),
+  provenance: FontProvenanceSchema,
+});
+export type FontRecord = z.infer<typeof FontRecordSchema>;
+
+export const CatalogFileSchema = z.object({
+  version: z.literal(1),
+  generatedAt: z.string(),
+  families: z.array(FontRecordSchema),
+});
+export type CatalogFile = z.infer<typeof CatalogFileSchema>;

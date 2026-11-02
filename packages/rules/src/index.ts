@@ -6,3 +6,5 @@ export * from "./metrics.js";
 export * from "./components.js";
 export * from "./copy.js";
 export * from "./render.js";
+export * from "./fonts/schema.js";
+export * from "./fonts/pairing.js";
