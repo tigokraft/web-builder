@@ -41,6 +41,8 @@ await esbuild.build({
     "@modelcontextprotocol/sdk/*",
     "zod",
     "playwright-core",
+    "pngjs",
+    "jpeg-js",
   ],
 });
 

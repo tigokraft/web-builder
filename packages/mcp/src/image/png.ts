@@ -1,9 +1,78 @@
+import { decode as decodeJpeg } from "jpeg-js";
 import { PNG } from "pngjs";
 
 export interface DecodedImage {
   width: number;
   height: number;
   data: Uint8Array;
+}
+
+function isPng(buffer: Uint8Array): boolean {
+  return (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  );
+}
+
+function isJpeg(buffer: Uint8Array): boolean {
+  return (
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  );
+}
+
+export function decodeImage(buffer: Uint8Array): DecodedImage {
+  if (isPng(buffer)) {
+    return decodePng(buffer);
+  }
+
+  if (isJpeg(buffer)) {
+    try {
+      const buf = Buffer.isBuffer(buffer)
+        ? buffer
+        : Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+      const decoded = decodeJpeg(buf, { useTArray: true, formatAsRGBA: true });
+      if (
+        !decoded ||
+        typeof decoded.width !== "number" ||
+        typeof decoded.height !== "number" ||
+        !decoded.data
+      ) {
+        const err = new Error("Image must be a PNG or JPEG");
+        Object.assign(err, { code: "BAD_REQUEST" });
+        throw err;
+      }
+      return {
+        width: decoded.width,
+        height: decoded.height,
+        data: decoded.data,
+      };
+    } catch (err: unknown) {
+      if (
+        err instanceof Error &&
+        "code" in err &&
+        (err as { code: unknown }).code === "BAD_REQUEST"
+      ) {
+        throw err;
+      }
+      const badReqErr = new Error("Image must be a PNG or JPEG");
+      Object.assign(badReqErr, { code: "BAD_REQUEST" });
+      throw badReqErr;
+    }
+  }
+
+  const err = new Error("Image must be a PNG or JPEG");
+  Object.assign(err, { code: "BAD_REQUEST" });
+  throw err;
 }
 
 export function decodePng(buffer: Uint8Array): DecodedImage {
@@ -48,7 +117,7 @@ export interface NormalizedRect {
 }
 
 export function cropPng(buffer: Uint8Array, rect: NormalizedRect): Buffer {
-  const decoded = decodePng(buffer);
+  const decoded = decodeImage(buffer);
   const { width, height, data } = decoded;
 
   let left = Math.floor(rect.x * width);

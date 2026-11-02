@@ -1,5 +1,6 @@
 export type { DecodedImage, NormalizedRect } from "./png.js";
 export {
+  decodeImage,
   decodePng,
   encodePng,
   cropPng,
