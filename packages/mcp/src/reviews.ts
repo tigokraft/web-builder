@@ -202,7 +202,9 @@ export class ReviewService {
     if (decision === "approved") {
       const project = await this.store.readProject();
       if (project && project.stage === review.gate) {
-        if (review.gate === "tokens") {
+        if (review.gate === "fonts") {
+          project.stage = "tokens";
+        } else if (review.gate === "tokens") {
           project.stage = "kit";
         } else if (review.gate === "kit") {
           project.stage = "screens";

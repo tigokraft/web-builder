@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import type { GuardrailsFile } from "@design-agent/rules";
+import type { FontsFile, GuardrailsFile } from "@design-agent/rules";
 
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -22,5 +22,16 @@ export function stableStringify(value: unknown): string {
 
 export function guardrailsHash(guardrails: GuardrailsFile): string {
   const json = stableStringify(guardrails);
+  return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16);
+}
+
+export function fontsHash(fonts: FontsFile): string {
+  const { heading, body, mono } = fonts.selection;
+  const json = stableStringify({
+    heading: heading.id,
+    body: body.id,
+    mono: mono?.id,
+    rationale: fonts.rationale,
+  });
   return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16);
 }

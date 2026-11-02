@@ -5,8 +5,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type {
   ComponentsFile,
+  CatalogFile,
   CopyIssue,
   Critique,
+  FontClass,
+  FontPick,
+  FontRecord,
+  FontsFile,
   GuardrailsFile,
   Inspiration,
   Issue,
@@ -20,16 +25,24 @@ import type {
 import {
   ComponentSchema,
   CritiqueSchema,
+  FontClassSchema,
+  FontRoleSchema,
+  FontVoiceSchema,
   GuardrailsFileSchema,
   InspirationKindSchema,
   PlatformSchema,
   ReviewGateSchema,
   StageSchema,
+  getFontCatalog,
   lintCopy,
+  rankPairs,
+  scorePair,
   validateComponents,
+  validateFontsApproved,
   validateGuardrails,
   validateTokens,
 } from "@design-agent/rules";
+import type { PairingBrief } from "@design-agent/rules";
 import { type ExportFormat, exportTokens } from "./export.js";
 import type { ReviewService } from "./reviews.js";
 import { type DesignStore, ScreenSchema } from "./storage.js";
@@ -40,10 +53,11 @@ import {
 } from "./capture/index.js";
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex, renderTarget } from "./render/render.js";
-import { guardrailsHash, stableStringify } from "./guardrails-hash.js";
+import { downloadFontFamily, type DownloadFonts } from "./fonts/download.js";
+import { fontsHash, guardrailsHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
 import { findUnansweredComments } from "./unanswered.js";
-export { guardrailsHash } from "./guardrails-hash.js";
+export { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 
 
 export interface ServerContext {
@@ -53,6 +67,8 @@ export interface ServerContext {
   capture?: (options: CaptureOptions) => Promise<CaptureResult>;
   captureWaitMs?: number;
   renderTarget?: typeof renderTarget;
+  fontCatalog?: CatalogFile;
+  downloadFonts?: DownloadFonts;
 }
 
 export function isRecord(val: unknown): val is Record<string, unknown> {
@@ -192,11 +208,54 @@ function compactMetrics(
 const STAGE_ORDER: Record<Stage, number> = {
   brief: 0,
   inspiration: 1,
-  tokens: 2,
-  kit: 3,
-  screens: 4,
-  build: 5,
+  fonts: 2,
+  tokens: 3,
+  kit: 4,
+  screens: 5,
+  build: 6,
 };
+
+const DEFAULT_FONT_SUBSETS = ["latin", "latin-ext"];
+
+const SERIF_CLASSES: readonly FontClass[] = [
+  "transitional-serif",
+  "old-style-serif",
+  "didone",
+  "slab-serif",
+  "glyphic",
+];
+
+function fallbackStack(fontClass: FontClass): string {
+  if (SERIF_CLASSES.includes(fontClass)) return "ui-serif, Georgia, serif";
+  if (fontClass === "mono") {
+    return "ui-monospace, SFMono-Regular, Menlo, monospace";
+  }
+  return "ui-sans-serif, system-ui, sans-serif";
+}
+
+function resolveFont(
+  families: FontRecord[],
+  idOrFamily: string
+): FontRecord | undefined {
+  const needle = idOrFamily.trim().toLowerCase();
+  return families.find(
+    (f) => f.id.toLowerCase() === needle || f.family.toLowerCase() === needle
+  );
+}
+
+function stringList(val: unknown): unknown {
+  if (typeof val === "string") {
+    return val
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+  }
+  return val;
+}
+
+function normalizeFamily(name: string): string {
+  return name.trim().replace(/^['"]+|['"]+$/g, "").toLowerCase();
+}
 
 async function advanceStage(
   store: DesignStore,
@@ -219,7 +278,11 @@ export function createServer({
   capture = captureUrl,
   captureWaitMs = 45000,
   renderTarget: runRender = renderTarget,
+  fontCatalog,
+  downloadFonts = downloadFontFamily,
 }: ServerContext): McpServer {
+  const catalogFamilies = (): FontRecord[] =>
+    (fontCatalog ?? getFontCatalog()).families;
   const server = new McpServer({
     name: "design-agent",
     version: "0.1.0",
@@ -548,6 +611,389 @@ export function createServer({
   );
 
   server.registerTool(
+    "fonts_search",
+    {
+      title: "Search Fonts",
+      description:
+        'Search the curated font catalog by class, role, voice, subsets, or a substring of id, family or notes. Returns a compact list; use fonts_pair to rank pairings. Call during the fonts stage.\nExample: {"class": "humanist-sans", "role": "text", "voice": ["friendly"], "limit": 10}',
+      inputSchema: {
+        class: FontClassSchema.optional().describe("Font class filter"),
+        role: FontRoleSchema.optional().describe(
+          "Role filter: text, ui, display, mono, data"
+        ),
+        voice: z
+          .preprocess(stringList, z.array(FontVoiceSchema))
+          .optional()
+          .describe("Voice tags; a font matches when it has any of them"),
+        query: z
+          .string()
+          .optional()
+          .describe("Case-insensitive substring of id, family or notes"),
+        subsets: z
+          .preprocess(stringList, z.array(z.string()))
+          .optional()
+          .describe("Required subsets, e.g. latin-ext, cyrillic"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .default(20)
+          .describe("Maximum results (default 20)"),
+      },
+    },
+    async (args) => {
+      try {
+        const query = args.query?.trim().toLowerCase();
+        const matches = catalogFamilies().filter((f) => {
+          if (args.class && f.class !== args.class) return false;
+          if (args.role && !f.roles.includes(args.role)) return false;
+          if (
+            args.voice &&
+            args.voice.length > 0 &&
+            !args.voice.some((v) => f.voice.includes(v))
+          ) {
+            return false;
+          }
+          if (args.subsets && !args.subsets.every((s) => f.subsets.includes(s))) {
+            return false;
+          }
+          if (query) {
+            const hay = `${f.id} ${f.family} ${f.notes}`.toLowerCase();
+            if (!hay.includes(query)) return false;
+          }
+          return true;
+        });
+        const fonts = matches.slice(0, args.limit).map((f) => ({
+          id: f.id,
+          family: f.family,
+          class: f.class,
+          roles: f.roles,
+          voice: f.voice,
+          weightRange: f.weightRange,
+          hasItalic: f.hasItalic,
+          xHeightRatio: f.metrics.xHeightRatio,
+          axes: f.axes.map((a) => a.tag),
+          notes: f.notes,
+        }));
+        return formatResult(
+          `Found ${matches.length} font${matches.length === 1 ? "" : "s"}${matches.length > fonts.length ? ` (showing ${fonts.length})` : ""}.`,
+          { total: matches.length, fonts }
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to search fonts: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "fonts_pair",
+    {
+      title: "Rank Font Pairs",
+      description:
+        'Rank heading and body font pairings from the catalog for a brief. Rejected pairs are omitted. A pair with sizeAdjust needs that size-adjust factor on the body face. Call during the fonts stage.\nExample: {"voice": ["editorial", "calm"], "dataHeavy": false, "limit": 5}',
+      inputSchema: {
+        voice: z
+          .preprocess(stringList, z.array(FontVoiceSchema))
+          .optional()
+          .describe("Voice tags from the brief"),
+        subsets: z
+          .preprocess(stringList, z.array(z.string()))
+          .optional()
+          .describe("Required subsets (default latin)"),
+        dataHeavy: z
+          .boolean()
+          .optional()
+          .describe("Prefer bodies with tabular figures"),
+        headingIds: z
+          .preprocess(stringList, z.array(z.string()))
+          .optional()
+          .describe("Restrict heading candidates to these font ids"),
+        bodyIds: z
+          .preprocess(stringList, z.array(z.string()))
+          .optional()
+          .describe("Restrict body candidates to these font ids"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .default(5)
+          .describe("Maximum pairs (default 5)"),
+      },
+    },
+    async (args) => {
+      try {
+        const brief: PairingBrief = {
+          ...(args.voice ? { voice: args.voice } : {}),
+          ...(args.subsets ? { subsets: args.subsets } : {}),
+          ...(args.dataHeavy !== undefined ? { dataHeavy: args.dataHeavy } : {}),
+        };
+        const pairs = rankPairs(catalogFamilies(), brief, {
+          limit: args.limit,
+          ...(args.headingIds ? { headingIds: args.headingIds } : {}),
+          ...(args.bodyIds ? { bodyIds: args.bodyIds } : {}),
+        }).map((p) => ({
+          headingId: p.headingId,
+          bodyId: p.bodyId,
+          score: p.score,
+          verdict: p.verdict,
+          reasons: p.reasons,
+          ...(p.sizeAdjust !== undefined ? { sizeAdjust: p.sizeAdjust } : {}),
+        }));
+        return formatResult(
+          `Ranked ${pairs.length} pair${pairs.length === 1 ? "" : "s"}.`,
+          { pairs }
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to rank font pairs: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "fonts_set",
+    {
+      title: "Set Fonts",
+      description:
+        'Choose heading, body and optional mono fonts from the catalog (ids or family names), download the font files and licenses into design/fonts, and write fonts.json. Requires approved guardrails. Rejected pairs are refused; use fonts_pair first. Afterwards call await_review with gate "fonts". Tokens can only use the approved families.\nExample: {"heading": "fraunces", "body": "inter", "rationale": "Editorial heading with a neutral UI body."}',
+      inputSchema: {
+        heading: z.string().min(1).describe("Heading font id or family name"),
+        body: z.string().min(1).describe("Body font id or family name"),
+        mono: z
+          .string()
+          .optional()
+          .describe("Optional mono font id or family name (role mono)"),
+        rationale: z
+          .string()
+          .refine((v) => v.trim().length > 0, {
+            message: "rationale must not be empty",
+          })
+          .describe("Why this selection fits the brief"),
+        voice: z
+          .preprocess(stringList, z.array(FontVoiceSchema))
+          .optional()
+          .describe("Voice tags from the brief, used for scoring"),
+        subsets: z
+          .preprocess(stringList, z.array(z.string()))
+          .optional()
+          .describe("Subsets to score and download (default latin, latin-ext)"),
+        dataHeavy: z
+          .boolean()
+          .optional()
+          .describe("Data-heavy brief; scoring prefers tabular figures"),
+      },
+    },
+    async (args) => {
+      try {
+        const guardrails = await store.readGuardrails();
+        if (!guardrails) {
+          return formatError(
+            "Cannot set fonts: no guardrails file exists. Call guardrails_set first.",
+            [],
+            "Call guardrails_set to define guardrails before setting fonts."
+          );
+        }
+        const commentsFile = await store.readComments();
+        const latestGuardrailsReview = findLatestSubmittedReview(
+          commentsFile.reviews,
+          "guardrails"
+        );
+        if (
+          !latestGuardrailsReview ||
+          latestGuardrailsReview.decision !== "approved"
+        ) {
+          return formatError(
+            'Cannot set fonts: guardrails have not been approved. Call await_review with gate "guardrails".',
+            [],
+            'Call await_review with gate "guardrails".'
+          );
+        }
+        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails)) {
+          return formatError(
+            'Cannot set fonts: guardrails changed after approval; call await_review with gate guardrails.',
+            [],
+            'Call await_review with gate "guardrails".'
+          );
+        }
+
+        const families = catalogFamilies();
+        const resolved: Array<[string, string]> = [
+          ["heading", args.heading],
+          ["body", args.body],
+          ...(args.mono ? [["mono", args.mono] as [string, string]] : []),
+        ];
+        const records: Record<string, FontRecord> = {};
+        for (const [slot, query] of resolved) {
+          const record = resolveFont(families, query);
+          if (!record) {
+            return formatError(
+              `Cannot set fonts: ${slot} font "${query}" is not in the catalog.`,
+              [],
+              "Call fonts_search to find a catalog id or family name."
+            );
+          }
+          records[slot] = record;
+        }
+        const heading = records["heading"] as FontRecord;
+        const body = records["body"] as FontRecord;
+        const mono = records["mono"];
+
+        if (mono && !mono.roles.includes("mono")) {
+          return formatError(
+            `Cannot set fonts: mono font "${mono.id}" does not have the mono role.`,
+            [],
+            'Call fonts_search with role "mono" to find a mono font.'
+          );
+        }
+
+        const allowed = guardrails.fonts?.allowedFamilies;
+        if (allowed !== undefined) {
+          const allowedSet = new Set(allowed.map(normalizeFamily));
+          const chosen = [heading, body, ...(mono ? [mono] : [])];
+          const outside = [
+            ...new Set(
+              chosen
+                .filter((f) => !allowedSet.has(normalizeFamily(f.family)))
+                .map((f) => f.family)
+            ),
+          ];
+          if (outside.length > 0) {
+            return formatError(
+              `Cannot set fonts: ${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} not in guardrails fonts.allowedFamilies (${allowed.join(", ")}).`,
+              [],
+              "Either choose allowed families, or update guardrails_set fonts.allowedFamilies and get the guardrails re-approved with await_review gate \"guardrails\"."
+            );
+          }
+        }
+
+        const brief: PairingBrief = {
+          ...(args.voice ? { voice: args.voice } : {}),
+          ...(args.subsets ? { subsets: args.subsets } : {}),
+          ...(args.dataHeavy !== undefined ? { dataHeavy: args.dataHeavy } : {}),
+        };
+        const pair = scorePair(heading, body, brief);
+        if (pair.verdict === "reject") {
+          return formatError(
+            `Cannot set fonts: ${heading.id} + ${body.id} scored ${pair.score} (reject): ${pair.reasons.join("; ")}.`,
+            pair.reasons.map((reason) => ({
+              rule: "font-pair-rejected",
+              severity: "error",
+              path: "fonts",
+              message: reason,
+            })),
+            "Call fonts_pair to find ranked pairings, then call fonts_set again."
+          );
+        }
+
+        const subsets = args.subsets ?? DEFAULT_FONT_SUBSETS;
+        const distinct: FontRecord[] = [];
+        for (const record of [heading, body, ...(mono ? [mono] : [])]) {
+          if (!distinct.some((d) => d.id === record.id)) distinct.push(record);
+        }
+        const downloaded = new Map<
+          string,
+          { files: FontPick["files"]; licenseFile: string }
+        >();
+        for (const record of distinct) {
+          try {
+            downloaded.set(
+              record.id,
+              await downloadFonts(
+                record,
+                path.join(store.designDir, "fonts", record.id),
+                { subsets }
+              )
+            );
+          } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            if (message.startsWith("FONT_DOWNLOAD_UNAVAILABLE")) {
+              return formatError(
+                `Cannot set fonts: font downloading is unavailable. ${message}`,
+                [],
+                "Font files could not be downloaded; fonts.json was not written. Retry later."
+              );
+            }
+            return formatError(
+              `Cannot set fonts: downloading "${record.id}" failed: ${message}`,
+              [],
+              "fonts.json was not written. Retry fonts_set."
+            );
+          }
+        }
+
+        const toPick = (record: FontRecord): FontPick => {
+          const dl = downloaded.get(record.id) as {
+            files: FontPick["files"];
+            licenseFile: string;
+          };
+          return {
+            id: record.id,
+            family: record.family,
+            fallback: fallbackStack(record.class),
+            files: dl.files,
+            license: { id: record.license.id, file: dl.licenseFile },
+          };
+        };
+
+        const fontsFile: FontsFile = {
+          version: 1,
+          selection: {
+            heading: toPick(heading),
+            body: toPick(body),
+            ...(mono ? { mono: toPick(mono) } : {}),
+          },
+          pairing: {
+            score: pair.score,
+            verdict: pair.verdict,
+            reasons: pair.reasons,
+            ...(pair.sizeAdjust !== undefined
+              ? { sizeAdjust: pair.sizeAdjust }
+              : {}),
+          },
+          rationale: args.rationale.trim(),
+          setAt: new Date().toISOString(),
+        };
+        await store.writeFonts(fontsFile);
+
+        const proj = await store.readProject();
+        if (proj && (proj.stage === "brief" || proj.stage === "inspiration")) {
+          await advanceStage(store, "fonts");
+        }
+
+        const fileCount = distinct.reduce(
+          (n, r) => n + (downloaded.get(r.id)?.files.length ?? 0),
+          0
+        );
+        const warning =
+          pair.verdict === "warn"
+            ? ` Warning: pairing scored ${pair.score} (warn); review the reasons.`
+            : "";
+        const summary = `Fonts set: heading ${heading.family}, body ${body.family}${mono ? `, mono ${mono.family}` : ""}. Pairing ${pair.score} (${pair.verdict}); ${fileCount} font file${fileCount === 1 ? "" : "s"} downloaded.${warning} Call await_review with gate "fonts".`;
+        return formatResult(summary, {
+          heading: { id: heading.id, family: heading.family },
+          body: { id: body.id, family: body.family },
+          ...(mono ? { mono: { id: mono.id, family: mono.family } } : {}),
+          score: pair.score,
+          verdict: pair.verdict,
+          reasons: pair.reasons,
+          ...(pair.sizeAdjust !== undefined
+            ? { sizeAdjust: pair.sizeAdjust }
+            : {}),
+          ...(pair.verdict === "warn" ? { warning: `Pairing scored ${pair.score} (warn).` } : {}),
+          files: fileCount,
+          instruction: 'Call await_review with gate "fonts".',
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to set fonts: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
     "tokens_set",
     {
       title: "Set Design Tokens",
@@ -602,6 +1048,26 @@ export function createServer({
           );
         }
 
+        const fontsFile = await store.readFonts();
+        const latestFontsReview = findLatestSubmittedReview(
+          commentsFile.reviews,
+          "fonts"
+        );
+        if (!fontsFile || !latestFontsReview || latestFontsReview.decision !== "approved") {
+          return formatError(
+            'Cannot set tokens: fonts have not been approved. Call fonts_set, then await_review with gate "fonts".',
+            [],
+            'Call fonts_set, then await_review with gate "fonts".'
+          );
+        }
+        if (latestFontsReview.subjectHash !== fontsHash(fontsFile)) {
+          return formatError(
+            'Cannot set tokens: fonts changed after approval; call await_review with gate "fonts".',
+            [],
+            'Call await_review with gate "fonts".'
+          );
+        }
+
         const replace = args.replace === true;
         const existing = await store.readTokens();
         let finalTokens: TokensFile = args.tokens;
@@ -614,12 +1080,25 @@ export function createServer({
         const diff = diffTokens(existing, finalTokens);
         await store.writeTokens(finalTokens);
         const proj = await store.readProject();
-        if (proj && (proj.stage === "brief" || proj.stage === "inspiration")) {
+        if (
+          proj &&
+          (proj.stage === "brief" ||
+            proj.stage === "inspiration" ||
+            proj.stage === "fonts")
+        ) {
           await advanceStage(store, "tokens");
         }
         const project = await store.readProject();
         const platforms = project?.platforms ?? ["web"];
-        const validation = validateTokens(finalTokens, platforms);
+        const tokenValidation = validateTokens(finalTokens, platforms);
+        const fontIssues = validateFontsApproved(finalTokens, fontsFile);
+        const validation =
+          fontIssues.length > 0
+            ? {
+                ok: false,
+                issues: [...tokenValidation.issues, ...fontIssues],
+              }
+            : tokenValidation;
         const errors = validation.issues.filter(
           (i) => i.severity === "error"
         ).length;
@@ -1022,10 +1501,10 @@ export function createServer({
     {
       title: "Await Review",
       description:
-        'Request and await human review at a design gate (guardrails, tokens, kit, screens). Call at the end of guardrails, tokens, kit, or screens stage.\nExample: {"gate": "guardrails"}',
+        'Request and await human review at a design gate (guardrails, fonts, tokens, kit, screens, in that order). Call at the end of the guardrails, fonts, tokens, kit, or screens stage.\nExample: {"gate": "guardrails"}',
       inputSchema: {
         gate: ReviewGateSchema.describe(
-          "Review gate: guardrails, tokens, kit, or screens"
+          "Review gate: guardrails, fonts, tokens, kit, or screens"
         ),
         timeoutSeconds: z
           .number()
@@ -1049,6 +1528,34 @@ export function createServer({
             );
           }
           subjectHash = guardrailsHash(guardrails);
+        }
+
+        if (args.gate === "fonts") {
+          const fontsFile = await store.readFonts();
+          if (!fontsFile) {
+            return formatError(
+              'Cannot open review gate "fonts": no fonts file exists. Call fonts_set first.',
+              [],
+              "Call fonts_set first to choose fonts before requesting review."
+            );
+          }
+          const guardrails = await store.readGuardrails();
+          const guardrailsReview = findLatestSubmittedReview(
+            (await store.readComments()).reviews,
+            "guardrails"
+          );
+          if (
+            !guardrails ||
+            guardrailsReview?.decision !== "approved" ||
+            guardrailsReview.subjectHash !== guardrailsHash(guardrails)
+          ) {
+            return formatError(
+              'Cannot open review gate "fonts": guardrails are not approved. Call await_review with gate "guardrails".',
+              [],
+              'Call await_review with gate "guardrails" first.'
+            );
+          }
+          subjectHash = fontsHash(fontsFile);
         }
 
         const validation = await store.validate();

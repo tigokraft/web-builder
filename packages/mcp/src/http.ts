@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { z } from "zod";
 import type {
   CommentsFile,
+  FontsFile,
   GuardrailsFile,
   Issue,
   Review,
@@ -16,7 +17,7 @@ import {
   validateGuardrails,
 } from "@design-agent/rules";
 import { tokensToCss } from "./css.js";
-import { guardrailsHash } from "./guardrails-hash.js";
+import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex } from "./render/render.js";
 import type { ReviewService } from "./reviews.js";
@@ -89,6 +90,36 @@ export function computeGuardrailsStatus(
   }
 
   return "changed";
+}
+
+export type FontsStatus = GuardrailsStatus;
+
+export function computeFontsStatus(
+  fonts: FontsFile | null,
+  comments: CommentsFile
+): FontsStatus {
+  if (!fonts) {
+    return "none";
+  }
+
+  let latestReview: Review | undefined;
+  for (let i = comments.reviews.length - 1; i >= 0; i--) {
+    const r = comments.reviews[i];
+    if (r && r.gate === "fonts" && r.status === "submitted") {
+      latestReview = r;
+      break;
+    }
+  }
+
+  if (!latestReview) {
+    return "unreviewed";
+  }
+
+  if (latestReview.decision !== "approved") {
+    return "changes-requested";
+  }
+
+  return latestReview.subjectHash === fontsHash(fonts) ? "approved" : "changed";
 }
 
 function getMimeType(filePath: string): string {
@@ -260,6 +291,7 @@ export async function startHttpServer(
           validation,
           pendingReview,
           guardrails,
+          fonts,
           critiquesFile,
           renderIndex,
         ] = await Promise.all([
@@ -271,6 +303,7 @@ export async function startHttpServer(
           store.validate(),
           reviews.pendingReview(),
           store.readGuardrails(),
+          store.readFonts(),
           store.readCritiques(),
           readRenderIndex(store),
         ]);
@@ -286,6 +319,8 @@ export async function startHttpServer(
           guardrails,
           comments
         );
+
+        const fontsStatus = computeFontsStatus(fonts, comments);
 
         const critiques = critiquesFile.critiques;
 
@@ -333,6 +368,8 @@ export async function startHttpServer(
           guardrails,
           guardrailsIssues,
           guardrailsStatus,
+          fonts,
+          fontsStatus,
           critiques,
           renders,
           currentHashes,

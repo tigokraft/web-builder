@@ -107,6 +107,18 @@ describe("ReviewService", () => {
     expect(p4?.stage).toBe("build");
   });
 
+  it("approving the fonts gate advances the fonts stage to tokens", async () => {
+    await store.writeProject({
+      name: "Fonts App",
+      platforms: ["web"],
+      stage: "fonts",
+      inspiration: [],
+    });
+    const rev = await service.requestReview("fonts", "hash");
+    await service.submitReview(rev.id, "approved");
+    expect((await store.readProject())?.stage).toBe("tokens");
+  });
+
   it("deleteComment conflict after send", async () => {
     const comment = await service.addComment({
       target: { kind: "component", id: "button" },

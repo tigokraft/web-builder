@@ -9,6 +9,7 @@ import type {
   ComponentsFile,
   Critique,
   CritiquesFile,
+  FontsFile,
   GuardrailsFile,
   Inspiration,
   Platform,
@@ -23,11 +24,13 @@ import {
   CritiqueSchema,
   CritiquesFileSchema,
   flattenTokens,
+  FontsFileSchema,
   GuardrailsFileSchema,
   InspirationSchema,
   ProjectFileSchema,
   TokensFileSchema,
   validateComponents,
+  validateFontsApproved,
   validateTokens,
 } from "@design-agent/rules";
 
@@ -51,6 +54,7 @@ export type DesignKind =
   | "inspiration"
   | "critiques"
   | "guardrails"
+  | "fonts"
   | "renders";
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
@@ -101,6 +105,7 @@ export function deriveKind(
   if (first === "comments.json") return "comments";
   if (first === "critiques.json") return "critiques";
   if (first === "guardrails.json") return "guardrails";
+  if (first === "fonts.json" || first === "fonts") return "fonts";
   if (first === "screens") return "screens";
   if (first === "inspiration") return "inspiration";
   if (first === "renders") return "renders";
@@ -111,6 +116,7 @@ export function deriveKind(
   if (normalized.endsWith("comments.json")) return "comments";
   if (normalized.endsWith("critiques.json")) return "critiques";
   if (normalized.endsWith("guardrails.json")) return "guardrails";
+  if (normalized.endsWith("fonts.json")) return "fonts";
   if (normalized.includes("screens/")) return "screens";
   if (normalized.includes("inspiration/")) return "inspiration";
   if (normalized.includes("renders/")) return "renders";
@@ -124,6 +130,7 @@ export function deriveKind(
       "comments.json",
       "critiques.json",
       "guardrails.json",
+      "fonts.json",
     ].includes(first)
   ) {
     return "screens";
@@ -304,6 +311,26 @@ export class DesignStore {
     await writeAtomicJson(filePath, validated);
   }
 
+  async readFonts(): Promise<FontsFile | null> {
+    const filePath = path.join(this.designDir, "fonts.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(FontsFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeFonts(fonts: FontsFile): Promise<void> {
+    const validated = validateWithSchema(FontsFileSchema, fonts);
+    const filePath = path.join(this.designDir, "fonts.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
   async readCritiques(): Promise<CritiquesFile> {
     const filePath = path.join(this.designDir, "critiques.json");
     try {
@@ -449,6 +476,13 @@ export class DesignStore {
       };
     } else {
       tokensResult = validateTokens(tokens, platforms);
+      const fontIssues = validateFontsApproved(tokens, await this.readFonts());
+      if (fontIssues.length > 0) {
+        tokensResult = {
+          ok: false,
+          issues: [...tokensResult.issues, ...fontIssues],
+        };
+      }
     }
 
     const componentsResult = validateComponents(components, tokens ?? {});

@@ -2,8 +2,8 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { GuardrailsFile } from "@design-agent/rules";
-import { guardrailsHash } from "./guardrails-hash.js";
+import type { FontsFile, GuardrailsFile } from "@design-agent/rules";
+import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 import type { HttpServerInstance } from "./http.js";
 import { startHttpServer } from "./http.js";
 import { ReviewService } from "./reviews.js";
@@ -62,6 +62,8 @@ describe("startHttpServer", () => {
     expect(json).toHaveProperty("guardrails");
     expect(json).toHaveProperty("guardrailsIssues");
     expect(json).toHaveProperty("guardrailsStatus");
+    expect(json).toHaveProperty("fonts");
+    expect(json).toHaveProperty("fontsStatus");
     expect(json).toHaveProperty("critiques");
     expect(json).toHaveProperty("renders");
     expect(json).toHaveProperty("currentHashes");
@@ -219,6 +221,65 @@ describe("startHttpServer", () => {
     const resReq = await fetch(`${server.url}/api/state`);
     const jsonReq = (await resReq.json()) as Record<string, unknown>;
     expect(jsonReq.guardrailsStatus).toBe("changes-requested");
+  });
+
+  it("state includes fonts and fontsStatus for none, unreviewed, approved, changed, changes-requested", async () => {
+    const resNone = await fetch(`${server.url}/api/state`);
+    const jsonNone = (await resNone.json()) as Record<string, unknown>;
+    expect(jsonNone.fonts).toBeNull();
+    expect(jsonNone.fontsStatus).toBe("none");
+
+    const pick = (id: string, family: string) => ({
+      id,
+      family,
+      fallback: "ui-sans-serif, system-ui, sans-serif",
+      files: [],
+      license: { id: "OFL-1.1", file: `design/fonts/${id}/OFL.txt` },
+    });
+    const fonts: FontsFile = {
+      version: 1,
+      selection: { heading: pick("inter", "Inter"), body: pick("inter", "Inter") },
+      pairing: { score: 80, verdict: "accept", reasons: ["ok"] },
+      rationale: "Neutral.",
+      setAt: "2026-11-02T00:00:00.000Z",
+    };
+    await store.writeFonts(fonts);
+
+    const stateOf = async () =>
+      (await (await fetch(`${server.url}/api/state`)).json()) as Record<
+        string,
+        unknown
+      >;
+    const unrev = await stateOf();
+    expect(unrev.fonts).toEqual(fonts);
+    expect(unrev.fontsStatus).toBe("unreviewed");
+
+    const review = (
+      decision: "approved" | "changes",
+      subjectHash: string
+    ) => ({
+      comments: [],
+      reviews: [
+        {
+          id: "rev-fonts-1",
+          gate: "fonts" as const,
+          status: "submitted" as const,
+          requestedAt: "2026-11-02T10:00:00.000Z",
+          submittedAt: "2026-11-02T10:05:00.000Z",
+          decision,
+          subjectHash,
+        },
+      ],
+    });
+
+    await store.writeComments(review("approved", fontsHash(fonts)));
+    expect((await stateOf()).fontsStatus).toBe("approved");
+
+    await store.writeFonts({ ...fonts, rationale: "Changed rationale." });
+    expect((await stateOf()).fontsStatus).toBe("changed");
+
+    await store.writeComments(review("changes", fontsHash(fonts)));
+    expect((await stateOf()).fontsStatus).toBe("changes-requested");
   });
 
   it("guardrailsStatus is changes-requested when approved review is followed by a later submitted changes review", async () => {

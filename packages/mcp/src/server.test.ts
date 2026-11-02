@@ -12,6 +12,7 @@ import { renderTarget, type RenderIndexEntry } from "./render/render.js";
 import { ReviewService } from "./reviews.js";
 import { createServer } from "./server.js";
 import { DesignStore } from "./storage.js";
+import { fakeDownloadFonts, fixtureCatalog } from "./fonts/fixtures.js";
 
 async function waitForPendingReview(
   reviews: ReviewService,
@@ -47,6 +48,31 @@ async function setAndApproveGuardrails(
     arguments: { gate: "guardrails", timeoutSeconds: 5 },
   });
   const pending = await waitForPendingReview(reviews, "guardrails");
+  await reviews.submitReview(pending.id, "approved");
+  const revRes = await revPromise;
+  expect(revRes.isError).toBeFalsy();
+}
+
+async function setAndApproveFonts(
+  client: Client,
+  reviews: ReviewService,
+  selection: Record<string, unknown> = {
+    heading: "inter",
+    body: "inter",
+    rationale: "Test fonts.",
+  }
+): Promise<void> {
+  const setRes = await client.callTool({
+    name: "fonts_set",
+    arguments: selection,
+  });
+  expect(setRes.isError).toBeFalsy();
+
+  const revPromise = client.callTool({
+    name: "await_review",
+    arguments: { gate: "fonts", timeoutSeconds: 5 },
+  });
+  const pending = await waitForPendingReview(reviews, "fonts");
   await reviews.submitReview(pending.id, "approved");
   const revRes = await revPromise;
   expect(revRes.isError).toBeFalsy();
@@ -143,6 +169,8 @@ describe("design-agent MCP server", () => {
       reviews,
       getCanvasUrl: async () => "http://localhost:4777",
       capture: (opts) => mockCapture(opts),
+      fontCatalog: fixtureCatalog,
+      downloadFonts: fakeDownloadFonts,
     });
 
     [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -167,6 +195,9 @@ describe("design-agent MCP server", () => {
       "inspiration_add",
       "inspiration_get",
       "guardrails_set",
+      "fonts_search",
+      "fonts_pair",
+      "fonts_set",
       "tokens_set",
       "component_upsert",
       "component_remove",
@@ -194,6 +225,8 @@ describe("design-agent MCP server", () => {
     });
 
     await setAndApproveGuardrails(client, reviews);
+
+    await setAndApproveFonts(client, reviews);
 
     const failingTokens = {
       color: {
@@ -252,6 +285,8 @@ describe("design-agent MCP server", () => {
     });
 
     await setAndApproveGuardrails(client, reviews);
+
+    await setAndApproveFonts(client, reviews);
 
     const failingTokens = {
       color: {
@@ -328,6 +363,7 @@ describe("design-agent MCP server", () => {
 
   it("export writes design tokens to disk", async () => {
     await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
 
     const validTokens = {
       color: {
@@ -401,6 +437,12 @@ describe("design-agent MCP server", () => {
 
     await setAndApproveGuardrails(client, reviews);
 
+    await setAndApproveFonts(client, reviews);
+
+    const approved = await store.readProject();
+    expect(approved?.stage).toBe("tokens");
+    if (approved) await store.writeProject({ ...approved, stage: "brief" });
+
     const project1 = await store.readProject();
     expect(project1?.stage).toBe("brief");
 
@@ -439,6 +481,8 @@ describe("design-agent MCP server", () => {
     });
 
     await setAndApproveGuardrails(client, reviews);
+
+    await setAndApproveFonts(client, reviews);
 
     const validTokens = {
       color: {
@@ -510,6 +554,8 @@ describe("design-agent MCP server", () => {
     });
 
     await setAndApproveGuardrails(client, reviews);
+
+    await setAndApproveFonts(client, reviews);
 
     const validTokens = {
       color: {
@@ -822,6 +868,7 @@ describe("design-agent MCP server", () => {
 
     it("keeps both groups across two calls without replace", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
       const res = await client.callTool({
         name: "tokens_set",
@@ -843,6 +890,7 @@ describe("design-agent MCP server", () => {
 
     it("reports changed and added paths grouped by top two segments", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
       const res = await client.callTool({
         name: "tokens_set",
@@ -869,6 +917,7 @@ describe("design-agent MCP server", () => {
 
     it("ignores the deprecated merge flag", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
       await client.callTool({
         name: "tokens_set",
@@ -880,6 +929,7 @@ describe("design-agent MCP server", () => {
 
     it("replace: true overwrites and reports removed groups prominently", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({ name: "tokens_set", arguments: { tokens: colors } });
       const res = await client.callTool({
         name: "tokens_set",
@@ -905,6 +955,7 @@ describe("design-agent MCP server", () => {
 
     it("validate rejects the file left holding only font sizes", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({
         name: "tokens_set",
         arguments: { tokens: fonts },
@@ -957,6 +1008,39 @@ describe("design-agent MCP server", () => {
     const revRes = await revPromise;
     expect(revRes.isError).toBeFalsy();
 
+    // Guardrails approved, fonts not yet chosen
+    const resNoFonts = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(resNoFonts.isError).toBe(true);
+    expect((resNoFonts.content[0] as { text: string }).text).toContain(
+      'Cannot set tokens: fonts have not been approved. Call fonts_set, then await_review with gate "fonts".'
+    );
+
+    // Fonts set but not yet approved
+    const fontsRes = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "inter", body: "inter", rationale: "Neutral UI." },
+    });
+    expect(fontsRes.isError).toBeFalsy();
+    const resFontsPending = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: validTokens },
+    });
+    expect(resFontsPending.isError).toBe(true);
+    expect((resFontsPending.content[0] as { text: string }).text).toContain(
+      "fonts have not been approved"
+    );
+
+    const fontsRev = client.callTool({
+      name: "await_review",
+      arguments: { gate: "fonts", timeoutSeconds: 5 },
+    });
+    const pendingFonts = await waitForPendingReview(reviews, "fonts");
+    await reviews.submitReview(pendingFonts.id, "approved");
+    expect((await fontsRev).isError).toBeFalsy();
+
     // Now tokens_set succeeds
     const resSuccess = await client.callTool({
       name: "tokens_set",
@@ -983,6 +1067,7 @@ describe("design-agent MCP server", () => {
 
   it("critique_submit refusals (stale hash, no render) and success", async () => {
     await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
     const validTokens = {
       color: {
         text: { primary: { $value: "#000000", $type: "color" } },
@@ -1099,6 +1184,7 @@ describe("design-agent MCP server", () => {
 
   it("await_review gate kit refuses without critique or with stale critique, and opens with valid critique", async () => {
     await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
     const validTokens = completeTokens;
     await client.callTool({
       name: "tokens_set",
@@ -1238,6 +1324,7 @@ describe("design-agent MCP server", () => {
 
   it("await_review gate screens refuses without critique or with stale critique, and opens with valid critique", async () => {
     await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
     const validTokens = completeTokens;
     await client.callTool({
       name: "tokens_set",
@@ -1370,6 +1457,8 @@ describe("design-agent MCP server", () => {
     const revRes1 = await revPromise1;
     expect(revRes1.isError).toBeFalsy();
 
+    await setAndApproveFonts(client, reviews);
+
     const initialTokensRes = await client.callTool({
       name: "tokens_set",
       arguments: { tokens: validTokens },
@@ -1399,6 +1488,7 @@ describe("design-agent MCP server", () => {
 
   it("await_review gate screens refuses when no screens exist", async () => {
     await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
     const validTokens = completeTokens;
     await client.callTool({
       name: "tokens_set",
@@ -1418,6 +1508,7 @@ describe("design-agent MCP server", () => {
 
   it("an unanswered user comment blocks opening the tokens gate with an error containing comment id, and opens after reply_comment with parentId", async () => {
     await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
     await client.callTool({
       name: "tokens_set",
       arguments: { tokens: completeTokens },
@@ -1465,6 +1556,7 @@ describe("design-agent MCP server", () => {
 
   it("comments posted while a review is pending do not block the pending await_review call", async () => {
     await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
     await client.callTool({
       name: "tokens_set",
       arguments: { tokens: completeTokens },
@@ -1545,7 +1637,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(16);
+      expect(listResult.tools.length).toBe(19);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];
@@ -1560,6 +1652,7 @@ describe("design-agent MCP server", () => {
 
     it("reply_comment accepts commentId alias in a review round", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({
         name: "tokens_set",
         arguments: { tokens: completeTokens },
@@ -2111,6 +2204,7 @@ describe("design-agent MCP server", () => {
 
     it("critique_submit accepts renderHash and result pass/fail aliases, unlocking await_review", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({
         name: "tokens_set",
         arguments: { tokens: completeTokens },
@@ -2190,6 +2284,7 @@ describe("design-agent MCP server", () => {
 
     it("critique_submit accepts rationale item using id instead of decision and stores it with decision set", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({
         name: "tokens_set",
         arguments: { tokens: completeTokens },
@@ -2265,6 +2360,7 @@ describe("design-agent MCP server", () => {
 
     it("critique_submit canonical fields take precedence when aliases are also provided", async () => {
       await setAndApproveGuardrails(client, reviews);
+      await setAndApproveFonts(client, reviews);
       await client.callTool({
         name: "tokens_set",
         arguments: { tokens: completeTokens },
@@ -2353,5 +2449,392 @@ describe("design-agent MCP server", () => {
       const text = (res.content[0] as { text: string }).text;
       expect(text).toContain("hash");
     });
+  });
+});
+
+describe("design-agent MCP server fonts", () => {
+  let tempDir: string;
+  let store: DesignStore;
+  let reviews: ReviewService;
+  let client: Client;
+  let downloadFonts: ReturnType<typeof vi.fn>;
+
+  async function connect(
+    extra: Partial<Parameters<typeof createServer>[0]> = {}
+  ): Promise<void> {
+    const server = createServer({
+      store,
+      reviews,
+      getCanvasUrl: async () => "http://localhost:4777",
+      fontCatalog: fixtureCatalog,
+      downloadFonts: (...args) => downloadFonts(...args),
+      ...extra,
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([
+      client.connect(clientTransport),
+      server.connect(serverTransport),
+    ]);
+  }
+
+  function textOf(res: Awaited<ReturnType<Client["callTool"]>>): string {
+    return (res.content as Array<{ text: string }>)[0]?.text ?? "";
+  }
+
+  function jsonOf(res: Awaited<ReturnType<Client["callTool"]>>): {
+    [key: string]: any;
+  } {
+    const text = textOf(res);
+    return JSON.parse(text.slice(text.indexOf("\n\n") + 2));
+  }
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-mcp-fonts-")
+    );
+    store = new DesignStore(tempDir);
+    reviews = new ReviewService(store);
+    downloadFonts = vi.fn(fakeDownloadFonts);
+    await connect();
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  it("fonts_search filters by class, role, voice, subsets, query and limit", async () => {
+    const all = jsonOf(await client.callTool({ name: "fonts_search", arguments: {} }));
+    expect(all["total"]).toBe(5);
+
+    const serif = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { class: "transitional-serif" },
+      })
+    );
+    expect(serif["fonts"].map((f: { id: string }) => f.id)).toEqual(["lora"]);
+
+    const mono = jsonOf(
+      await client.callTool({ name: "fonts_search", arguments: { role: "mono" } })
+    );
+    expect(mono["fonts"].map((f: { id: string }) => f.id)).toEqual([
+      "jetbrains-mono",
+    ]);
+    expect(mono["fonts"][0]).toMatchObject({
+      family: "JetBrains Mono",
+      class: "mono",
+      hasItalic: true,
+      axes: ["wght"],
+    });
+
+    const voice = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { voice: "warm" },
+      })
+    );
+    expect(voice["fonts"].map((f: { id: string }) => f.id)).toEqual(["fraunces"]);
+
+    const query = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { query: "jetbrains" },
+      })
+    );
+    expect(query["total"]).toBe(1);
+
+    const subsets = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { subsets: ["cyrillic"] },
+      })
+    );
+    expect(subsets["total"]).toBe(0);
+
+    const limited = jsonOf(
+      await client.callTool({ name: "fonts_search", arguments: { limit: 2 } })
+    );
+    expect(limited["total"]).toBe(5);
+    expect(limited["fonts"]).toHaveLength(2);
+  });
+
+  it("fonts_pair returns ranked pairs without rejected ones", async () => {
+    const res = jsonOf(
+      await client.callTool({
+        name: "fonts_pair",
+        arguments: { voice: ["editorial"], limit: 3 },
+      })
+    );
+    const pairs = res["pairs"] as Array<{
+      headingId: string;
+      bodyId: string;
+      score: number;
+      verdict: string;
+      reasons: string[];
+    }>;
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.length).toBeLessThanOrEqual(3);
+    for (let i = 1; i < pairs.length; i++) {
+      expect(pairs[i - 1]!.score).toBeGreaterThanOrEqual(pairs[i]!.score);
+    }
+    for (const p of pairs) {
+      expect(p.verdict).not.toBe("reject");
+      expect(p.bodyId).not.toBe("anton");
+      expect(p.reasons.length).toBeGreaterThan(0);
+    }
+
+    const restricted = jsonOf(
+      await client.callTool({
+        name: "fonts_pair",
+        arguments: { headingIds: ["fraunces"], bodyIds: ["inter"] },
+      })
+    );
+    expect(restricted["pairs"]).toHaveLength(1);
+    expect(restricted["pairs"][0]).toMatchObject({
+      headingId: "fraunces",
+      bodyId: "inter",
+    });
+  });
+
+  it("fonts_set refuses without guardrails and without approved guardrails", async () => {
+    const args = { heading: "inter", body: "inter", rationale: "x" };
+    const none = await client.callTool({ name: "fonts_set", arguments: args });
+    expect(none.isError).toBe(true);
+    expect(textOf(none)).toContain("no guardrails file exists");
+
+    await client.callTool({
+      name: "guardrails_set",
+      arguments: { guardrails: { version: 1 } },
+    });
+    const unapproved = await client.callTool({
+      name: "fonts_set",
+      arguments: args,
+    });
+    expect(unapproved.isError).toBe(true);
+    expect(textOf(unapproved)).toContain("guardrails have not been approved");
+    expect(downloadFonts).not.toHaveBeenCalled();
+  });
+
+  it("fonts_set refuses a family outside guardrails fonts.allowedFamilies", async () => {
+    await setAndApproveGuardrails(client, reviews, {
+      version: 1,
+      fonts: { allowedFamilies: ["Inter"] },
+    });
+    const res = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "lora", body: "inter", rationale: "Serif heading." },
+    });
+    expect(res.isError).toBe(true);
+    const text = textOf(res);
+    expect(text).toContain("Lora");
+    expect(text).toContain("allowedFamilies");
+    expect(text).toContain("re-approved");
+    expect(await store.readFonts()).toBeNull();
+    expect(downloadFonts).not.toHaveBeenCalled();
+  });
+
+  it("fonts_set refuses a rejected pair and a non-mono mono font, and unknown fonts", async () => {
+    await setAndApproveGuardrails(client, reviews);
+
+    const rejected = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "inter", body: "anton", rationale: "Bold body." },
+    });
+    expect(rejected.isError).toBe(true);
+    expect(textOf(rejected)).toContain("anton");
+    expect(textOf(rejected)).toContain("fonts_pair");
+
+    const notMono = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        mono: "lora",
+        rationale: "Mono slot.",
+      },
+    });
+    expect(notMono.isError).toBe(true);
+    expect(textOf(notMono)).toContain("mono role");
+
+    const unknown = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "nope", body: "inter", rationale: "x" },
+    });
+    expect(unknown.isError).toBe(true);
+    expect(textOf(unknown)).toContain("not in the catalog");
+
+    const empty = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "inter", body: "inter", rationale: "  " },
+    });
+    expect(empty.isError).toBe(true);
+    expect(downloadFonts).not.toHaveBeenCalled();
+  });
+
+  it("fonts_set writes fonts.json and downloads each distinct family once", async () => {
+    await setAndApproveGuardrails(client, reviews);
+
+    const same = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "Inter", body: "inter", rationale: "One family." },
+    });
+    expect(same.isError).toBeFalsy();
+    expect(downloadFonts).toHaveBeenCalledTimes(1);
+
+    downloadFonts.mockClear();
+    const res = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "fraunces",
+        body: "inter",
+        mono: "jetbrains-mono",
+        rationale: "Warm heading, neutral body, mono for code.",
+        voice: ["warm"],
+      },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(downloadFonts).toHaveBeenCalledTimes(3);
+    const call = downloadFonts.mock.calls[0]!;
+    expect(call[0].id).toBe("fraunces");
+    expect(call[1]).toBe(path.join(store.designDir, "fonts", "fraunces"));
+    expect(call[2]).toEqual({ subsets: ["latin", "latin-ext"] });
+
+    const summary = jsonOf(res);
+    expect(summary["files"]).toBe(3);
+    expect(summary["instruction"]).toContain('gate "fonts"');
+    expect(summary["verdict"]).toMatch(/accept|warn/);
+
+    const fonts = await store.readFonts();
+    expect(fonts?.version).toBe(1);
+    expect(fonts?.selection.heading).toMatchObject({
+      id: "fraunces",
+      family: "Fraunces",
+      fallback: "ui-serif, Georgia, serif",
+      license: { id: "OFL-1.1", file: "design/fonts/fraunces/OFL.txt" },
+    });
+    expect(fonts?.selection.body.fallback).toBe(
+      "ui-sans-serif, system-ui, sans-serif"
+    );
+    expect(fonts?.selection.mono?.fallback).toBe(
+      "ui-monospace, SFMono-Regular, Menlo, monospace"
+    );
+    expect(fonts?.selection.heading.files[0]?.path).toBe(
+      "design/fonts/fraunces/fraunces.woff2"
+    );
+    expect(fonts?.rationale).toBe("Warm heading, neutral body, mono for code.");
+    expect(fonts?.pairing.score).toBeGreaterThan(0);
+  });
+
+  it("fonts_set reports the download stub error cleanly and writes nothing", async () => {
+    await client.close();
+    await connect({ downloadFonts: undefined });
+    await setAndApproveGuardrails(client, reviews);
+
+    const res = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "inter", body: "inter", rationale: "One family." },
+    });
+    expect(res.isError).toBe(true);
+    const text = textOf(res);
+    expect(text).toContain("font downloading is unavailable");
+    expect(text).toContain("FONT_DOWNLOAD_UNAVAILABLE");
+    expect(await store.readFonts()).toBeNull();
+  });
+
+  it("await_review fonts requires fonts.json and approved guardrails, then opens a review", async () => {
+    const noFile = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "fonts", timeoutSeconds: 1 },
+    });
+    expect(noFile.isError).toBe(true);
+    expect(textOf(noFile)).toContain("no fonts file exists");
+
+    await setAndApproveGuardrails(client, reviews);
+    await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "inter", body: "inter", rationale: "One family." },
+    });
+    // Guardrails changed after approval
+    await client.callTool({
+      name: "guardrails_set",
+      arguments: { guardrails: { version: 1, radius: { maxPx: 8 } } },
+    });
+    const stale = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "fonts", timeoutSeconds: 1 },
+    });
+    expect(stale.isError).toBe(true);
+    expect(textOf(stale)).toContain("guardrails are not approved");
+  });
+
+  it("an approved fonts review goes stale when the selection changes", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    const review = (await store.readComments()).reviews.find(
+      (r) => r.gate === "fonts"
+    );
+    expect(review?.status).toBe("submitted");
+    expect(review?.decision).toBe("approved");
+    expect(review?.subjectHash).toBeTruthy();
+
+    await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "fraunces", body: "inter", rationale: "Changed." },
+    });
+    const res = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: { space: { "4": { $value: 16 } } } },
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("fonts changed after approval");
+  });
+
+  it("validate and tokens_set report font-not-approved for unapproved families", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+
+    const setRes = await client.callTool({
+      name: "tokens_set",
+      arguments: {
+        tokens: {
+          font: {
+            family: {
+              body: { $value: "Inter, sans-serif", $type: "fontFamily" },
+              heading: { $value: "Georgia, serif", $type: "fontFamily" },
+            },
+          },
+        },
+      },
+    });
+    expect(setRes.isError).toBeFalsy();
+    expect(
+      (jsonOf(setRes)["issues"] as Array<{ rule: string; path: string }>).some(
+        (i) => i.rule === "font-not-approved" && i.path === "font.family.heading"
+      )
+    ).toBe(true);
+
+    const validateRes = jsonOf(
+      await client.callTool({ name: "validate", arguments: {} })
+    );
+    const issues = validateRes["tokens"]["issues"] as Array<{
+      rule: string;
+      severity: string;
+      path: string;
+    }>;
+    const fontIssues = issues.filter((i) => i.rule === "font-not-approved");
+    expect(fontIssues).toHaveLength(1);
+    expect(fontIssues[0]).toMatchObject({
+      severity: "error",
+      path: "font.family.heading",
+    });
+    expect(validateRes["ok"]).toBe(false);
   });
 });
