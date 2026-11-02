@@ -745,7 +745,14 @@ describe("renderTarget", () => {
   });
 });
 
-describe("renderTarget text defects (real Chromium)", () => {
+// Real Chromium on a loaded or stalling host (observed on macOS with Google Chrome
+// and with Playwright's headless shell) intermittently freezes one launch,
+// newContext, newPage or screenshot call for 15s to several minutes, whatever the
+// test parallelism. A frozen attempt hits the 30s test timeout; a retry uses a
+// fresh browser and passes. Assertions are unchanged.
+const realChromium = { retry: 2 };
+
+describe("renderTarget text defects (real Chromium)", realChromium, () => {
   let tempDir: string;
   let store: DesignStore;
 
@@ -1083,7 +1090,7 @@ describe("renderTarget text defects (real Chromium)", () => {
   });
 });
 
-describe("renderTarget fonts (real Chromium)", () => {
+describe("renderTarget fonts (real Chromium)", realChromium, () => {
   let tempDir: string;
   let store: DesignStore;
 
