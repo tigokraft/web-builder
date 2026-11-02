@@ -28,7 +28,8 @@ async function waitForPendingReview(
       }
       return pending;
     },
-    { timeout: 3000, interval: 10 }
+    // Returns as soon as the review exists; the bound only matters on a stalled host.
+    { timeout: 20_000, interval: 10 }
   );
 }
 
@@ -1580,6 +1581,14 @@ describe("design-agent MCP server", () => {
       arguments: { gate: "tokens", timeoutSeconds: 5 },
     });
 
+    // Submit only once both await_review calls are listening, so the re-call
+    // joins the same pending review instead of racing the submission.
+    await vi.waitFor(
+      () => {
+        expect(reviews.events.listenerCount("change")).toBeGreaterThanOrEqual(2);
+      },
+      { timeout: 20_000, interval: 10 }
+    );
     await reviews.submitReview(pending.id, "approved");
 
     const [res1, res2] = await Promise.all([waitPromise, reCallPromise]);
