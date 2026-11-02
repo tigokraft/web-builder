@@ -1,17 +1,23 @@
 <script lang="ts">
   import { store } from "../lib/canvas-state.svelte";
+  import { uploadFont } from "../lib/api";
   import {
     CAPTION_SIZES,
     HEADING_SIZES,
     HEADING_WEIGHTS,
-    fontStack,
+    customizationSteps,
     fontTargets,
     fontsStatusLabel,
     formatSizeAdjust,
+    isFontFileName,
+    originalFontFaceCss,
+    roleStack,
     specimenPalette,
+    uploadLicenseLabel,
+    uploadLicenseTone,
     verdictLabel,
   } from "../lib/fonts";
-  import type { SpecimenColors } from "../lib/fonts";
+  import type { FontRole, FontView, SpecimenColors } from "../lib/fonts";
   import type { FontsStatus } from "../lib/types";
 
   let fonts = $derived(store.state?.fonts ?? null);
@@ -22,13 +28,76 @@
   let palette = $derived(specimenPalette(store.state?.tokens));
   let colors = $derived<SpecimenColors>(palette[store.theme]);
 
+  let views = $state<Record<FontRole, FontView>>({
+    heading: "customized",
+    body: "customized",
+    mono: "customized",
+  });
   let headingStack = $derived(
-    fonts ? fontStack(fonts.selection.heading) : "inherit"
+    fonts ? roleStack(fonts.selection.heading, views.heading) : "inherit"
   );
-  let bodyStack = $derived(fonts ? fontStack(fonts.selection.body) : "inherit");
+  let bodyStack = $derived(
+    fonts ? roleStack(fonts.selection.body, views.body) : "inherit"
+  );
   let monoStack = $derived(
-    fonts?.selection.mono ? fontStack(fonts.selection.mono) : "monospace"
+    fonts?.selection.mono
+      ? roleStack(fonts.selection.mono, views.mono)
+      : "monospace"
   );
+
+  // Original faces of customized fonts, registered for the before/after toggle.
+  let originalCss = $derived(originalFontFaceCss(fonts));
+  $effect(() => {
+    const css = originalCss;
+    let el = document.getElementById("fonts-original-css");
+    if (!css) {
+      el?.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement("style");
+      el.id = "fonts-original-css";
+      document.head.appendChild(el);
+    }
+    el.textContent = css;
+  });
+
+  let uploads = $derived(store.state?.fontUploads ?? []);
+  let dragging = $state(false);
+  let fileInput = $state<HTMLInputElement | null>(null);
+  let uploadMessages = $state<Array<{ name: string; ok: boolean; text: string }>>([]);
+
+  async function handleFiles(list: FileList | null | undefined): Promise<void> {
+    const files = [...(list ?? [])];
+    if (files.length === 0) return;
+    uploadMessages = [];
+    for (const file of files) {
+      if (!isFontFileName(file.name)) {
+        uploadMessages.push({ name: file.name, ok: false, text: "Not a TTF, OTF or WOFF2 file." });
+        continue;
+      }
+      try {
+        const result = await uploadFont(file);
+        uploadMessages.push({
+          name: file.name,
+          ok: true,
+          text: `Added to ${result.family} (${result.license}).`,
+        });
+      } catch (err: unknown) {
+        uploadMessages.push({
+          name: file.name,
+          ok: false,
+          text: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  function onDrop(event: DragEvent): void {
+    event.preventDefault();
+    dragging = false;
+    void handleFiles(event.dataTransfer?.files);
+  }
 
   const HEADING_SAMPLE = "Clear structure, quietly set";
   const PARAGRAPH =
@@ -98,6 +167,74 @@
       </div>
     </section>
 
+    <section class="font-section uploads-section">
+      <header class="section-heading">
+        <h2 class="section-title">Uploaded fonts</h2>
+        <span class="section-note">TTF, OTF or WOFF2</span>
+      </header>
+      <div
+        class="drop-zone"
+        class:dragging
+        role="region"
+        aria-label="Drop font files to upload"
+        ondragover={(e) => {
+          e.preventDefault();
+          dragging = true;
+        }}
+        ondragleave={() => (dragging = false)}
+        ondrop={onDrop}
+      >
+        <p class="drop-text">
+          Drop your font files here. The license is read from each file;
+          fonts that are not OFL, Apache or UFL are never modified.
+        </p>
+        <button type="button" class="choose-button" onclick={() => fileInput?.click()}>
+          Choose files
+        </button>
+        <input
+          bind:this={fileInput}
+          class="file-input"
+          type="file"
+          accept=".ttf,.otf,.woff2"
+          multiple
+          onchange={(e) => {
+            void handleFiles(e.currentTarget.files);
+            e.currentTarget.value = "";
+          }}
+        />
+      </div>
+      {#if uploadMessages.length > 0}
+        <ul class="upload-messages">
+          {#each uploadMessages as msg, idx (idx)}
+            <li class:upload-error={!msg.ok}>
+              <strong>{msg.name}</strong>: {msg.text}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if uploads.length > 0}
+        <ul class="upload-list">
+          {#each uploads as upload (upload.id)}
+            <li class="upload-item">
+              <div class="upload-head">
+                <span class="upload-family">{upload.family}</span>
+                <span class="license-badge license-{uploadLicenseTone(upload)}">
+                  {uploadLicenseLabel(upload)}
+                </span>
+              </div>
+              <span class="upload-meta">
+                {upload.files.length} face{upload.files.length === 1 ? "" : "s"},
+                {upload.meta ? "described" : "waiting for the agent to describe it"}
+              </span>
+              {#each upload.license.warnings as warning, idx (idx)}
+                <p class="upload-warning">{warning}</p>
+              {/each}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
     {#if !fonts || !pairing}
       <div class="empty-fonts">
         <p class="empty-text">
@@ -142,7 +279,50 @@
           <header class="section-heading">
             <h2 class="section-title">{target.label}</h2>
             <span class="family-name">{target.pick.family}</span>
+            {#if target.pick.customized}
+              <span
+                class="custom-badge"
+                title={customizationSteps(target.pick).join("\n")}
+              >
+                Customized
+              </span>
+            {:else if target.pick.source === "upload"}
+              <span class="custom-badge upload-badge">Uploaded</span>
+            {/if}
           </header>
+
+          {#if target.pick.customized}
+            {@const from = target.pick.customized.from}
+            <div class="customization">
+              <div class="view-toggle" role="group" aria-label="Compare with the original">
+                <button
+                  type="button"
+                  class:active={views[target.id] === "customized"}
+                  aria-pressed={views[target.id] === "customized"}
+                  onclick={() => (views[target.id] = "customized")}
+                >
+                  Customized
+                </button>
+                <button
+                  type="button"
+                  class:active={views[target.id] === "original"}
+                  aria-pressed={views[target.id] === "original"}
+                  onclick={() => (views[target.id] = "original")}
+                >
+                  Original ({from.family})
+                </button>
+              </div>
+              <ol class="customization-steps">
+                {#each customizationSteps(target.pick) as step, idx (idx)}
+                  <li>{step}</li>
+                {/each}
+                <li>renamed from {from.family}</li>
+              </ol>
+              <p class="customization-note">
+                Changes and license notes: <code>{target.pick.customized.changesFile}</code>
+              </p>
+            </div>
+          {/if}
 
           <dl class="meta-list">
             <div class="meta-row">
@@ -157,6 +337,12 @@
               <dt>Fallback</dt>
               <dd><code>{target.pick.fallback}</code></dd>
             </div>
+            {#if target.pick.licenseWarning}
+              <div class="meta-row">
+                <dt>Note</dt>
+                <dd class="license-warning">{target.pick.licenseWarning}</dd>
+              </div>
+            {/if}
           </dl>
 
           <div
@@ -289,6 +475,139 @@
 </div>
 
 <style>
+  .drop-zone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-4);
+    border: 1px dashed var(--ui-border-strong);
+    border-radius: var(--ui-radius-md);
+  }
+
+  .drop-zone.dragging {
+    border-style: solid;
+    border-color: var(--ui-accent);
+    background-color: var(--ui-accent-subtle);
+  }
+
+  .drop-text {
+    margin: 0;
+    flex: 1 1 18rem;
+    color: var(--ui-text-muted);
+    font-size: var(--ui-font-size-sm);
+  }
+
+  .file-input {
+    display: none;
+  }
+
+  .choose-button,
+  .view-toggle button {
+    font: inherit;
+    font-size: var(--ui-font-size-sm);
+    padding: var(--ui-space-1) var(--ui-space-3);
+    border: 1px solid var(--ui-border-strong);
+    border-radius: var(--ui-radius-sm);
+    background-color: var(--ui-surface);
+    color: var(--ui-text);
+    cursor: pointer;
+  }
+
+  .choose-button:hover,
+  .view-toggle button:hover {
+    background-color: var(--ui-surface-hover);
+  }
+
+  .view-toggle {
+    display: inline-flex;
+    gap: var(--ui-space-1);
+  }
+
+  .view-toggle button.active {
+    background-color: var(--ui-surface-selected);
+    border-color: var(--ui-accent);
+  }
+
+  .upload-messages,
+  .customization-steps {
+    margin: var(--ui-space-2) 0 0;
+    padding-left: var(--ui-space-5);
+    font-size: var(--ui-font-size-sm);
+  }
+
+  .upload-list {
+    list-style: none;
+    margin: var(--ui-space-3) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-3);
+  }
+
+  .upload-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-space-2);
+  }
+
+  .upload-family {
+    font-weight: 600;
+  }
+
+  .upload-meta,
+  .customization-note {
+    margin: 0;
+    color: var(--ui-text-muted);
+    font-size: var(--ui-font-size-sm);
+  }
+
+  .upload-warning,
+  .upload-error,
+  .license-warning {
+    margin: var(--ui-space-1) 0 0;
+    color: var(--ui-warning-text);
+    font-size: var(--ui-font-size-sm);
+  }
+
+  .custom-badge,
+  .license-badge {
+    font-size: var(--ui-font-size-xs);
+    font-weight: 600;
+    padding: 2px var(--ui-space-2);
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--ui-border-strong);
+    background-color: var(--ui-surface-hover);
+    color: var(--ui-text);
+  }
+
+  .custom-badge {
+    border-color: var(--ui-accent);
+    background-color: var(--ui-accent-subtle);
+    color: var(--ui-accent);
+  }
+
+  .license-confirm {
+    border-color: var(--ui-warning);
+    background-color: var(--ui-warning-subtle);
+    color: var(--ui-warning-text);
+  }
+
+  .license-blocked {
+    border-color: var(--ui-danger);
+    background-color: var(--ui-danger-subtle);
+    color: var(--ui-danger-text);
+  }
+
+  .customization {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-2);
+    margin-bottom: var(--ui-space-3);
+  }
+
   .font-specimen-wrapper {
     padding: var(--ui-space-4);
     min-height: 100%;

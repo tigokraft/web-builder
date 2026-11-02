@@ -1,3 +1,5 @@
+import { describeOperation } from "@design-agent/rules";
+import type { UploadRecord } from "@design-agent/rules";
 import { flattenTokens, resolveDarkMode } from "./types";
 import type {
   FlattenedToken,
@@ -48,6 +50,79 @@ export function fontTargets(fonts: FontsFile | null | undefined): FontTarget[] {
 export function fontStack(pick: FontPick): string {
   const family = `"${pick.family.replace(/["\\]/g, "")}"`;
   return pick.fallback ? `${family}, ${pick.fallback}` : family;
+}
+
+export type FontView = "customized" | "original";
+
+/** Family name the canvas registers for the original of a customized font. */
+export function originalFamilyName(pick: FontPick): string | null {
+  return pick.customized ? `${pick.customized.from.family} (original)` : null;
+}
+
+/** Font stack for a role, showing the original faces when asked and available. */
+export function roleStack(pick: FontPick, view: FontView): string {
+  const original = originalFamilyName(pick);
+  if (view === "original" && original) {
+    const family = `"${original.replace(/["\\]/g, "")}"`;
+    return pick.fallback ? `${family}, ${pick.fallback}` : family;
+  }
+  return fontStack(pick);
+}
+
+/** Canvas URL of a repo-relative font file (design/fonts/... is served at /fonts/...). */
+export function servedFontPath(filePath: string): string {
+  const prefix = "design/fonts/";
+  const rel = filePath.startsWith(prefix) ? filePath.slice(prefix.length) : filePath;
+  return `/fonts/${rel.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/** @font-face rules for the original files of every customized pick. */
+export function originalFontFaceCss(fonts: FontsFile | null | undefined): string {
+  if (!fonts) return "";
+  const seen = new Set<string>();
+  const blocks: string[] = [];
+  for (const target of fontTargets(fonts)) {
+    const pick = target.pick;
+    const family = originalFamilyName(pick);
+    if (!family || !pick.customized || seen.has(pick.id)) continue;
+    seen.add(pick.id);
+    for (const file of pick.customized.from.files) {
+      blocks.push(
+        `@font-face { font-family: "${family.replace(/["\\]/g, "")}"; font-style: ${file.style}; font-weight: ${file.weight}; font-display: swap; src: url("${servedFontPath(file.path)}") format("woff2");${file.unicodeRange ? ` unicode-range: ${file.unicodeRange};` : ""} }`
+      );
+    }
+  }
+  return blocks.join("\n");
+}
+
+/** One line per customization step, for the badge tooltip and list. */
+export function customizationSteps(pick: FontPick): string[] {
+  return pick.customized ? pick.customized.operations.map(describeOperation) : [];
+}
+
+export type LicenseTone = "open" | "confirm" | "blocked";
+
+export function uploadLicenseTone(upload: UploadRecord): LicenseTone {
+  if (!upload.license.embeddable) return "blocked";
+  return upload.license.modifiable ? "open" : "confirm";
+}
+
+export function uploadLicenseLabel(upload: UploadRecord): string {
+  const id = upload.license.id;
+  const name = id === "proprietary" ? "Proprietary" : id === "unknown" ? "Unknown license" : id;
+  switch (uploadLicenseTone(upload)) {
+    case "blocked":
+      return `${name}: web embedding not allowed`;
+    case "confirm":
+      return `${name}: use as-is after the user confirms a web license`;
+    default:
+      return `${name}: can be used and customized`;
+  }
+}
+
+/** Font file extensions the drop zone accepts. */
+export function isFontFileName(name: string): boolean {
+  return /\.(ttf|otf|woff2)$/i.test(name);
 }
 
 export function fontsStatusLabel(status: FontsStatus | undefined): string {
