@@ -507,7 +507,7 @@ export function createServer({
     {
       title: "Get Inspiration",
       description:
-        'Get inspiration items or an item with capture details and region crops by ID.\nExample: {} or {"id": "insp-1"}',
+        'Get inspiration item with capture details and region crops by ID. Call with no arguments to list every board item and region.\nExample: {"id": "insp-1"}',
       inputSchema: {
         id: z
           .string()

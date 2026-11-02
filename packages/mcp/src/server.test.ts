@@ -840,6 +840,14 @@ describe("design-agent MCP server", () => {
   }
 
   it("inspiration_get with id on an image item with two regions returns two image content items whose decoded sizes match crop rectangles", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Test Project",
+        platforms: ["web"],
+      },
+    });
+
     const pngBytes = createTestPng(100, 80);
     const addRes = await addImageInspiration(store, { bytes: pngBytes });
     const item = addRes.item;
@@ -905,6 +913,14 @@ describe("design-agent MCP server", () => {
   });
 
   it("inspiration_get without id (list mode) returns both items and no images", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Test Project",
+        platforms: ["web"],
+      },
+    });
+
     const png1 = createTestPng(64, 64);
     const add1 = await addImageInspiration(store, {
       bytes: png1,
@@ -963,6 +979,14 @@ describe("design-agent MCP server", () => {
   });
 
   it("inspiration_get with maxImages 1 returns one image", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Test Project",
+        platforms: ["web"],
+      },
+    });
+
     const pngBytes = createTestPng(80, 80);
     const addRes = await addImageInspiration(store, { bytes: pngBytes });
     const item = addRes.item;
@@ -1010,6 +1034,14 @@ describe("design-agent MCP server", () => {
   });
 
   it("inspiration_get reports a region pointing at a missing file without crashing", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Test Project",
+        platforms: ["web"],
+      },
+    });
+
     const pngBytes = createTestPng(60, 60);
     const addRes = await addImageInspiration(store, { bytes: pngBytes });
     const item = addRes.item;
@@ -1049,6 +1081,14 @@ describe("design-agent MCP server", () => {
   });
 
   it("inspiration_get with id on item without regions behaves as before", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Test Project",
+        platforms: ["web"],
+      },
+    });
+
     const pngBytes = createTestPng(50, 50);
     const addRes = await addImageInspiration(store, { bytes: pngBytes });
     const item = addRes.item;
