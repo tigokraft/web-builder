@@ -3,7 +3,7 @@
   import { store } from "../lib/canvas-state.svelte";
   import type { Inspiration, CanvasFrame } from "../lib/types";
   import { uploadInspirationImage, addInspirationUrl } from "../lib/api";
-  import { urlsFromText } from "../lib/regions";
+  import { urlsFromText, isLikelyUrl, inspirationLabel } from "../lib/regions";
   import { fileToPngBase64 } from "../lib/image-upload";
   import Canvas from "./Canvas.svelte";
   import InspirationCard from "./InspirationCard.svelte";
@@ -15,23 +15,6 @@
   let itemMap = $derived(
     new Map<string, Inspiration>(items.map((it) => [it.id, it]))
   );
-
-  function getHost(item: Inspiration): string {
-    if (item.kind !== "url") {
-      const src = item.source.replace(/^design\/inspiration\//, "");
-      return src.split("/").pop() ?? src;
-    }
-    try {
-      const src =
-        item.source.startsWith("http://") || item.source.startsWith("https://")
-          ? item.source
-          : `https://${item.source}`;
-      const u = new URL(src);
-      return u.hostname.replace(/^www\./, "");
-    } catch {
-      return item.source;
-    }
-  }
 
   function formatStatus(status?: string): string {
     switch (status) {
@@ -52,7 +35,7 @@
     items.map((item, idx) => ({
       id: item.id,
       kind: "inspiration",
-      title: `${getHost(item)} · ${formatStatus(item.status)}`,
+      title: `${inspirationLabel(item, items)} · ${formatStatus(item.status)}`,
       x: idx * (560 + 64),
       y: 0,
       width: 560,
@@ -73,17 +56,17 @@
   function enqueueTasks(tasks: UploadTask[]) {
     if (tasks.length === 0) return;
     latestError = null; // New action clears previous error
+    inFlightCount += tasks.length;
     queue.push(...tasks);
-    inFlightCount = queue.length;
     if (!isProcessing) {
       void processQueue();
     }
   }
 
   async function processQueue() {
+    if (isProcessing) return;
     isProcessing = true;
     while (queue.length > 0) {
-      inFlightCount = queue.length;
       const task = queue.shift()!;
       try {
         if (task.kind === "file") {
@@ -94,8 +77,9 @@
         }
       } catch (err) {
         latestError = err instanceof Error ? err.message : String(err);
+      } finally {
+        inFlightCount = Math.max(0, inFlightCount - 1);
       }
-      inFlightCount = queue.length;
     }
     isProcessing = false;
   }
@@ -123,6 +107,10 @@
   function handleAddUrlClick() {
     const trimmed = urlInputValue.trim();
     if (!trimmed) return;
+    if (!isLikelyUrl(trimmed)) {
+      latestError = "Enter a link that starts with http:// or https://";
+      return;
+    }
     latestError = null;
     enqueueTasks([{ kind: "url", url: trimmed }]);
     urlInputValue = "";
@@ -138,9 +126,19 @@
   // Drag and drop state
   let isDraggingOver = $state(false);
   let dragCounter = 0;
+  let isInternalDrag = false;
+
+  function handleWindowDragStart() {
+    isInternalDrag = true;
+  }
+
+  function handleWindowDragEnd() {
+    isInternalDrag = false;
+  }
 
   function handleDragEnter(e: DragEvent) {
     e.preventDefault();
+    if (isInternalDrag) return;
     dragCounter++;
     if (e.dataTransfer) {
       const types = Array.from(e.dataTransfer.types);
@@ -156,6 +154,7 @@
 
   function handleDragOver(e: DragEvent) {
     e.preventDefault();
+    if (isInternalDrag) return;
     if (e.dataTransfer) {
       e.dataTransfer.dropEffect = "copy";
     }
@@ -163,6 +162,7 @@
 
   function handleDragLeave(e: DragEvent) {
     e.preventDefault();
+    if (isInternalDrag) return;
     dragCounter--;
     if (dragCounter <= 0) {
       dragCounter = 0;
@@ -174,6 +174,10 @@
     e.preventDefault();
     dragCounter = 0;
     isDraggingOver = false;
+    if (isInternalDrag) {
+      isInternalDrag = false;
+      return;
+    }
     const dt = e.dataTransfer;
     if (!dt) return;
 
@@ -183,7 +187,11 @@
     if (dt.files && dt.files.length > 0) {
       for (let i = 0; i < dt.files.length; i++) {
         const file = dt.files[i];
-        if (file && (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name))) {
+        if (
+          file &&
+          (file.type.startsWith("image/") ||
+            /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name))
+        ) {
           tasks.push({ kind: "file", file });
         }
       }
@@ -234,7 +242,11 @@
     if (cd.files && cd.files.length > 0) {
       for (let i = 0; i < cd.files.length; i++) {
         const file = cd.files[i];
-        if (file && (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name))) {
+        if (
+          file &&
+          (file.type.startsWith("image/") ||
+            /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name))
+        ) {
           tasks.push({ kind: "file", file });
         }
       }
@@ -269,8 +281,12 @@
 
   onMount(() => {
     window.addEventListener("paste", handleWindowPaste);
+    window.addEventListener("dragstart", handleWindowDragStart);
+    window.addEventListener("dragend", handleWindowDragEnd);
     return () => {
       window.removeEventListener("paste", handleWindowPaste);
+      window.removeEventListener("dragstart", handleWindowDragStart);
+      window.removeEventListener("dragend", handleWindowDragEnd);
     };
   });
 </script>
@@ -337,7 +353,7 @@
         {@const item = itemMap.get(frame.id)}
         {#if item}
           <div class="frame-header-row">
-            <span class="host-title">{getHost(item)}</span>
+            <span class="host-title">{inspirationLabel(item, items)}</span>
             <span
               class="status-chip"
               class:is-pending={item.status === "pending"}

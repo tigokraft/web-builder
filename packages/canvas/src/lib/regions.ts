@@ -1,3 +1,5 @@
+import type { Inspiration } from "./types";
+
 export interface ClientPoint {
   x?: number;
   y?: number;
@@ -156,3 +158,40 @@ export function urlsFromText(text: string): string[] {
 
   return result;
 }
+
+/**
+ * Labels an inspiration item:
+ * - URL items show hostname without leading 'www.'
+ * - Image items show their notes' first line (up to 40 chars) if set,
+ *   otherwise "Image N" where N is their 1-based index among image items in `allItems`.
+ */
+export function inspirationLabel(
+  item: Inspiration,
+  allItems: Inspiration[] = []
+): string {
+  if (item.kind !== "image") {
+    try {
+      const src =
+        item.source.startsWith("http://") || item.source.startsWith("https://")
+          ? item.source
+          : `https://${item.source}`;
+      const u = new URL(src);
+      return u.hostname.replace(/^www\./, "");
+    } catch {
+      return item.source;
+    }
+  }
+
+  if (item.notes && item.notes.trim().length > 0) {
+    const firstLine = item.notes.split(/\r?\n/)[0]?.trim();
+    if (firstLine && firstLine.length > 0) {
+      return firstLine.slice(0, 40);
+    }
+  }
+
+  const imageItems = allItems.filter((it) => it.kind === "image");
+  const idx = imageItems.findIndex((it) => it.id === item.id);
+  const number = idx >= 0 ? idx + 1 : 1;
+  return `Image ${number}`;
+}
+

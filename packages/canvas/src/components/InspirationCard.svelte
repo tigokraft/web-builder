@@ -17,10 +17,12 @@
     InspirationRegion,
     InspirationRegionTag,
   } from "../lib/types";
+  import { store } from "../lib/canvas-state.svelte";
   import {
     rectFromDrag,
     toPercentStyle,
     newRegionId,
+    inspirationLabel,
     type NormalizedRect,
   } from "../lib/regions";
   import IssueList from "./IssueList.svelte";
@@ -65,10 +67,13 @@
   let editingRegion = $state<EditingRegionState | null>(null);
   let tagSelectEl = $state<HTMLSelectElement | null>(null);
 
-  let notesValue = $state(item.notes ?? "");
+  let notesValue = $state("");
+  let isNotesFocused = $state(false);
 
   $effect(() => {
-    notesValue = item.notes ?? "";
+    if (!isNotesFocused) {
+      notesValue = item.notes ?? "";
+    }
   });
 
   $effect(() => {
@@ -77,24 +82,9 @@
     }
   });
 
-  function getHost(it: Inspiration): string {
-    if (it.kind !== "url") {
-      const src = it.source.replace(/^design\/inspiration\//, "");
-      return src.split("/").pop() ?? src;
-    }
-    try {
-      const src =
-        it.source.startsWith("http://") || it.source.startsWith("https://")
-          ? it.source
-          : `https://${it.source}`;
-      const u = new URL(src);
-      return u.hostname.replace(/^www\./, "");
-    } catch {
-      return it.source;
-    }
-  }
-
-  let host = $derived(getHost(item));
+  let host = $derived(
+    inspirationLabel(item, store.state?.project?.inspiration ?? [])
+  );
 
   function loadCapture(): void {
     if (item.kind !== "url" || item.status === "failed") return;
@@ -485,6 +475,7 @@
 {#snippet imageWithOverlay(imageSrc: string, imagePath: string, altText: string, width?: number, height?: number, extraClass = "")}
   <div class="image-region-wrapper {extraClass}">
     <img
+      draggable="false"
       loading="lazy"
       src={imageSrc}
       alt={altText}
@@ -528,6 +519,15 @@
           class="region-box live-box"
           style={toPercentStyle(activeDrawRect)}
         ></div>
+      {/if}
+
+      {#if editingRegion && editingRegion.isNew && editingRegion.image === imagePath}
+        <div
+          class="region-box pending-box"
+          style={toPercentStyle(editingRegion)}
+        >
+          <span class="region-tag-label">{editingRegion.tag}</span>
+        </div>
       {/if}
 
       {#if editingRegion && editingRegion.image === imagePath}
@@ -637,7 +637,11 @@
       rows="2"
       placeholder="Add notes..."
       bind:value={notesValue}
-      onblur={handleNotesBlur}
+      onfocus={() => (isNotesFocused = true)}
+      onblur={() => {
+        isNotesFocused = false;
+        handleNotesBlur();
+      }}
     ></textarea>
   </div>
 
@@ -1156,7 +1160,8 @@
     outline-offset: 1px;
   }
 
-  .region-box.live-box {
+  .region-box.live-box,
+  .region-box.pending-box {
     border: 2px dashed var(--ui-accent);
     background-color: rgba(59, 130, 246, 0.2);
     pointer-events: none;

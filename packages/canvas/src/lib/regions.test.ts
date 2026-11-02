@@ -5,7 +5,9 @@ import {
   newRegionId,
   isLikelyUrl,
   urlsFromText,
+  inspirationLabel,
 } from "./regions";
+import type { Inspiration } from "./types";
 
 describe("rectFromDrag", () => {
   const box = { left: 100, top: 50, width: 200, height: 100 };
@@ -235,3 +237,96 @@ describe("urlsFromText", () => {
     ]);
   });
 });
+
+describe("inspirationLabel", () => {
+  const urlItem1: Inspiration = {
+    id: "url-1",
+    kind: "url",
+    source: "https://www.example.com/page",
+    traits: [],
+  };
+
+  const urlItem2: Inspiration = {
+    id: "url-2",
+    kind: "url",
+    source: "http://sub.domain.org",
+    traits: [],
+  };
+
+  const imgItem1: Inspiration = {
+    id: "img-1",
+    kind: "image",
+    source: "design/inspiration/board-1.png",
+    traits: [],
+  };
+
+  const imgItem2: Inspiration = {
+    id: "img-2",
+    kind: "image",
+    source: "design/inspiration/board-2.png",
+    traits: [],
+    notes: "Hero banner variation\nSome extra details",
+  };
+
+  const imgItem3: Inspiration = {
+    id: "img-3",
+    kind: "image",
+    source: "board-3.png",
+    traits: [],
+    notes: "A very long note that definitely exceeds the maximum forty character limit",
+  };
+
+  const imgItem4: Inspiration = {
+    id: "img-4",
+    kind: "image",
+    source: "board-4.png",
+    traits: [],
+  };
+
+  const imgItemEmptyNotes: Inspiration = {
+    id: "img-5",
+    kind: "image",
+    source: "board-5.png",
+    traits: [],
+    notes: "   \n  ",
+  };
+
+  const allItems: Inspiration[] = [
+    urlItem1,
+    imgItem1,
+    urlItem2,
+    imgItem2,
+    imgItem3,
+    imgItem4,
+    imgItemEmptyNotes,
+  ];
+
+  it("labels url items with their hostname without www", () => {
+    expect(inspirationLabel(urlItem1, allItems)).toBe("example.com");
+    expect(inspirationLabel(urlItem2, allItems)).toBe("sub.domain.org");
+  });
+
+  it("labels image items without notes as Image N based on order among image items", () => {
+    // imgItem1 is 1st image
+    expect(inspirationLabel(imgItem1, allItems)).toBe("Image 1");
+    // imgItem4 is 4th image
+    expect(inspirationLabel(imgItem4, allItems)).toBe("Image 4");
+    // imgItemEmptyNotes has whitespace-only notes, falls back to Image 5
+    expect(inspirationLabel(imgItemEmptyNotes, allItems)).toBe("Image 5");
+  });
+
+  it("labels image items with notes using the first line", () => {
+    expect(inspirationLabel(imgItem2, allItems)).toBe("Hero banner variation");
+  });
+
+  it("cuts notes to at most 40 characters", () => {
+    const label = inspirationLabel(imgItem3, allItems);
+    expect(label.length).toBe(40);
+    expect(label).toBe("A very long note that definitely exceeds");
+  });
+
+  it("defaults to Image 1 when allItems is omitted or empty", () => {
+    expect(inspirationLabel(imgItem1)).toBe("Image 1");
+  });
+});
+

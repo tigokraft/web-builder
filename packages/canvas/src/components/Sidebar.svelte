@@ -1,6 +1,7 @@
 <script lang="ts">
   import { store } from "../lib/canvas-state.svelte";
   import { flattenTokens } from "../lib/types";
+  import { inspirationLabel } from "../lib/regions";
 
   let tokenCount = $derived(
     store.state?.tokens ? flattenTokens(store.state.tokens).length : 0
@@ -54,22 +55,6 @@
   function selectInspiration(id: string) {
     store.setView("inspiration");
     store.select({ kind: "inspiration", id });
-  }
-
-  function getHost(item: import("../lib/types").Inspiration): string {
-    if (item.kind !== "url") {
-      return item.source;
-    }
-    try {
-      const src =
-        item.source.startsWith("http://") || item.source.startsWith("https://")
-          ? item.source
-          : `https://${item.source}`;
-      const u = new URL(src);
-      return u.hostname.replace(/^www\./, "");
-    } catch {
-      return item.source;
-    }
   }
 
   let fontsStatus = $derived(store.state?.fontsStatus ?? "none");
@@ -139,7 +124,7 @@
                 store.selection.id === item.id}
               onclick={() => selectInspiration(item.id)}
             >
-              <span class="item-name">{getHost(item)}</span>
+              <span class="item-name">{inspirationLabel(item, store.state?.project?.inspiration ?? [])}</span>
               <span
                 class="status-tag"
                 class:is-pending={item.status === "pending"}
