@@ -9,6 +9,7 @@ export const Platform = PlatformSchema;
 export const StageSchema = z.enum([
   "brief",
   "inspiration",
+  "fonts",
   "tokens",
   "kit",
   "screens",
@@ -266,6 +267,7 @@ export const Comment = CommentSchema;
 // Review
 export const ReviewGateSchema = z.enum([
   "guardrails",
+  "fonts",
   "tokens",
   "kit",
   "screens",

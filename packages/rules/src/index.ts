@@ -8,3 +8,5 @@ export * from "./copy.js";
 export * from "./render.js";
 export * from "./fonts/schema.js";
 export * from "./fonts/pairing.js";
+export * from "./fonts/approved.js";
+export * from "./fonts/catalog.js";

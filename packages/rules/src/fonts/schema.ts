@@ -119,3 +119,41 @@ export const CatalogFileSchema = z.object({
   families: z.array(FontRecordSchema),
 });
 export type CatalogFile = z.infer<typeof CatalogFileSchema>;
+
+export const FontPickFileSchema = z.object({
+  path: z.string().min(1),
+  style: z.enum(["normal", "italic"]),
+  weight: z.string().min(1),
+  unicodeRange: z.string().optional(),
+});
+export type FontPickFile = z.infer<typeof FontPickFileSchema>;
+
+export const FontPickSchema = z.object({
+  id: z.string().min(1),
+  family: z.string().min(1),
+  fallback: z.string().min(1),
+  files: z.array(FontPickFileSchema),
+  license: z.object({
+    id: z.string().min(1),
+    file: z.string().min(1),
+  }),
+});
+export type FontPick = z.infer<typeof FontPickSchema>;
+
+export const FontsFileSchema = z.object({
+  version: z.literal(1),
+  selection: z.object({
+    heading: FontPickSchema,
+    body: FontPickSchema,
+    mono: FontPickSchema.optional(),
+  }),
+  pairing: z.object({
+    score: z.number(),
+    verdict: z.enum(["accept", "warn", "reject"]),
+    reasons: z.array(z.string()),
+    sizeAdjust: z.number().optional(),
+  }),
+  rationale: z.string(),
+  setAt: z.string(),
+});
+export type FontsFile = z.infer<typeof FontsFileSchema>;
