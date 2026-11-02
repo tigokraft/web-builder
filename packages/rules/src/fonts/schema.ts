@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CustomizeOperationSchema } from "./custom.js";
 
 export const FontClassSchema = z.enum([
   "humanist-sans",
@@ -128,6 +129,22 @@ export const FontPickFileSchema = z.object({
 });
 export type FontPickFile = z.infer<typeof FontPickFileSchema>;
 
+export const FontCustomizationSchema = z.object({
+  /** The pick this family was derived from. */
+  from: z.object({
+    id: z.string().min(1),
+    family: z.string().min(1),
+    source: z.enum(["catalog", "upload"]),
+    files: z.array(FontPickFileSchema),
+  }),
+  /** Operations in the order they ran. */
+  operations: z.array(CustomizeOperationSchema).min(1),
+  changesFile: z.string().min(1),
+  provenanceFile: z.string().min(1),
+  customizedAt: z.string(),
+});
+export type FontCustomization = z.infer<typeof FontCustomizationSchema>;
+
 export const FontPickSchema = z.object({
   id: z.string().min(1),
   family: z.string().min(1),
@@ -137,6 +154,13 @@ export const FontPickSchema = z.object({
     id: z.string().min(1),
     file: z.string().min(1),
   }),
+  /** Absent means catalog. */
+  source: z.enum(["catalog", "upload", "custom"]).optional(),
+  customized: FontCustomizationSchema.optional(),
+  /** Set for uploads whose license is not OFL, Apache or UFL. */
+  licenseWarning: z.string().optional(),
+  /** The user confirmed a web-font license for a proprietary or unknown upload. */
+  licenseConfirmed: z.boolean().optional(),
 });
 export type FontPick = z.infer<typeof FontPickSchema>;
 

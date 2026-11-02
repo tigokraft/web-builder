@@ -10,3 +10,7 @@ export * from "./fonts/schema.js";
 export * from "./fonts/pairing.js";
 export * from "./fonts/approved.js";
 export * from "./fonts/catalog.js";
+export * from "./fonts/custom.js";
+export * from "./fonts/license.js";
+export * from "./fonts/naming.js";
+export * from "./fonts/upload.js";
