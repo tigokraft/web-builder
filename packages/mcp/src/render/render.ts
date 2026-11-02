@@ -169,6 +169,26 @@ function snapStatesToPixelGrid(): void {
   });
 }
 
+/** Page-space boxes of the state elements, for clipped page screenshots. */
+function measureStateClips(): Array<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}> {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(".state-container > [data-state]")
+  ).map((el) => {
+    const box = el.getBoundingClientRect();
+    return {
+      x: box.left + window.scrollX,
+      y: box.top + window.scrollY,
+      width: Math.max(box.width, 1),
+      height: Math.max(box.height, 1),
+    };
+  });
+}
+
 /**
  * Screenshots each state's content element and reports non-default states whose
  * PNG bytes equal the default state's PNG. Identical bytes imply identical
@@ -187,11 +207,21 @@ async function findIdenticalStates(
 
   await page.evaluate(snapStatesToPixelGrid);
 
+  // Clip screenshots of the page, not locator.screenshot: a locator shot first
+  // scrolls the element into view and waits until its box is unchanged across
+  // animation frames, which never settles for a state that resizes itself
+  // (script-driven height, content that keeps reflowing) and then times out
+  // the whole render.
+  const clips = await page.evaluate(measureStateClips);
+  if (clips.length !== states.length) return [];
+
   const shots: Buffer[] = [];
-  for (let i = 0; i < states.length; i++) {
+  for (const clip of clips) {
     shots.push(
-      (await locator.nth(i).screenshot({
+      (await page.screenshot({
         type: "png",
+        fullPage: true,
+        clip,
         animations: "disabled",
         caret: "hide",
       })) as Buffer

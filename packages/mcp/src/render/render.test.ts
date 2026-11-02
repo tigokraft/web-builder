@@ -612,14 +612,24 @@ describe("renderTarget", () => {
           if (typeof fn === "function" && fn.name === "detectTextDefects") {
             return noDefects;
           }
+          if (typeof fn === "function" && fn.name === "measureStateClips") {
+            return stateShots.map((_, i) => ({
+              x: 24,
+              y: i * 40,
+              width: 100,
+              height: 32,
+            }));
+          }
           return currentLayout;
         }),
-        screenshot: vi.fn().mockResolvedValue(fakePngBuffer),
+        // Full-page renders have no clip; state shots are clipped at y = i * 40.
+        screenshot: vi
+          .fn()
+          .mockImplementation(async (opts?: { clip?: { y: number } }) =>
+            opts?.clip ? stateShots[opts.clip.y / 40] : fakePngBuffer
+          ),
         locator: vi.fn().mockReturnValue({
           count: vi.fn().mockResolvedValue(domCount),
-          nth: (i: number) => ({
-            screenshot: vi.fn().mockResolvedValue(stateShots[i]),
-          }),
         }),
       };
       const context = {
@@ -824,6 +834,36 @@ describe("renderTarget text defects (real Chromium)", realChromium, () => {
     expect(issues[0]!.message).toContain("desktop light");
     expect(issues[0]!.fix).toContain("data-allow-overlap");
   });
+
+  it("renders a component whose box never stops changing and still compares its states", async () => {
+    // locator.screenshot waits for a stable box and times out on this; the
+    // render must not depend on that wait.
+    await store.upsertComponent({
+      id: "probe",
+      name: "Probe",
+      description: "Probe",
+      variants: ["default"],
+      states: ["default", "hover"],
+      tokens: [],
+      html: `<div style="width:120px;background:#ccc"></div>
+        <script>
+          (function () {
+            var el = document.currentScript.previousElementSibling;
+            var n = 0;
+            (function tick() {
+              el.style.height = 20 + (n++ % 2) * 3 + "px";
+              requestAnimationFrame(tick);
+            })();
+          })();
+        </script>`,
+    });
+    const result = await renderTarget(store, {
+      target: { kind: "component", id: "probe" },
+      viewports: ["desktop", "mobile"],
+      theme: "both",
+    });
+    expect(result.entries.filter((e) => e.kind === "component")).toHaveLength(4);
+  }, 20_000);
 
   it("does not report stacked paragraphs, tight lines or a normal flex row", async () => {
     const result = await renderComponentHtml(
