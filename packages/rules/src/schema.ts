@@ -49,6 +49,54 @@ export const InspirationStatusSchema = z.enum([
 export type InspirationStatus = z.infer<typeof InspirationStatusSchema>;
 export const InspirationStatus = InspirationStatusSchema;
 
+export const INSPIRATION_REGION_TAGS = [
+  "nav",
+  "hero",
+  "card",
+  "footer",
+  "form",
+  "button",
+  "typography",
+  "color",
+  "layout",
+  "other",
+] as const;
+
+export const InspirationRegionTagSchema = z.enum(INSPIRATION_REGION_TAGS);
+export type InspirationRegionTag = z.infer<typeof InspirationRegionTagSchema>;
+export const InspirationRegionTag = InspirationRegionTagSchema;
+
+export const InspirationRegionSchema = z
+  .object({
+    id: z.string().min(1),
+    image: z.string().min(1),
+    tag: InspirationRegionTagSchema,
+    note: z.string().max(500).optional(),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().gt(0).max(1),
+    height: z.number().gt(0).max(1),
+  })
+  .refine(
+    (region) =>
+      region.x + region.width <= 1.000001 &&
+      region.y + region.height <= 1.000001,
+    {
+      message: "Region must stay inside the image",
+    }
+  );
+export type InspirationRegion = z.infer<typeof InspirationRegionSchema>;
+export const InspirationRegion = InspirationRegionSchema;
+
+export const InspirationPaletteColorSchema = z.object({
+  hex: z.string().regex(/^#[0-9a-f]{6}$/),
+  share: z.number().min(0).max(1),
+});
+export type InspirationPaletteColor = z.infer<
+  typeof InspirationPaletteColorSchema
+>;
+export const InspirationPaletteColor = InspirationPaletteColorSchema;
+
 export const InspirationSchema = z.object({
   id: z.string(),
   kind: InspirationKindSchema,
@@ -60,6 +108,8 @@ export const InspirationSchema = z.object({
   capturedAt: z.string().optional(),
   status: InspirationStatusSchema.optional(),
   error: z.string().optional(),
+  regions: z.array(InspirationRegionSchema).optional(),
+  palette: z.array(InspirationPaletteColorSchema).max(12).optional(),
 });
 export type Inspiration = z.infer<typeof InspirationSchema>;
 export const Inspiration = InspirationSchema;

@@ -4,6 +4,10 @@ import {
   CommentSchema,
   CommentTargetSchema,
   InspirationSchema,
+  InspirationRegionSchema,
+  InspirationRegionTagSchema,
+  InspirationPaletteColorSchema,
+  INSPIRATION_REGION_TAGS,
 } from "./schema.js";
 
 describe("schema", () => {
@@ -156,6 +160,197 @@ describe("schema", () => {
       if (result.success) {
         expect(result.data.kind).toBe("inspiration");
       }
+    });
+  });
+
+  describe("Inspiration regions and palette", () => {
+    it("parses a valid region", () => {
+      const validRegion = {
+        id: "reg-1",
+        image: "design/inspiration/insp-1/desktop.png",
+        tag: "hero",
+        note: "Hero banner area",
+        x: 0.1,
+        y: 0.2,
+        width: 0.5,
+        height: 0.4,
+      };
+
+      const result = InspirationRegionSchema.safeParse(validRegion);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.id).toBe("reg-1");
+        expect(result.data.image).toBe("design/inspiration/insp-1/desktop.png");
+        expect(result.data.tag).toBe("hero");
+        expect(result.data.note).toBe("Hero banner area");
+        expect(result.data.x).toBe(0.1);
+        expect(result.data.y).toBe(0.2);
+        expect(result.data.width).toBe(0.5);
+        expect(result.data.height).toBe(0.4);
+      }
+    });
+
+    it("parses each tag value", () => {
+      expect(INSPIRATION_REGION_TAGS).toEqual([
+        "nav",
+        "hero",
+        "card",
+        "footer",
+        "form",
+        "button",
+        "typography",
+        "color",
+        "layout",
+        "other",
+      ]);
+
+      for (const tag of INSPIRATION_REGION_TAGS) {
+        const tagResult = InspirationRegionTagSchema.safeParse(tag);
+        expect(tagResult.success).toBe(true);
+        if (tagResult.success) {
+          expect(tagResult.data).toBe(tag);
+        }
+
+        const regionResult = InspirationRegionSchema.safeParse({
+          id: `reg-${tag}`,
+          image: "image.png",
+          tag,
+          x: 0,
+          y: 0,
+          width: 0.5,
+          height: 0.5,
+        });
+        expect(regionResult.success).toBe(true);
+      }
+    });
+
+    it("fails when an unknown tag is provided", () => {
+      const tagResult = InspirationRegionTagSchema.safeParse("sidebar");
+      expect(tagResult.success).toBe(false);
+
+      const regionResult = InspirationRegionSchema.safeParse({
+        id: "reg-1",
+        image: "image.png",
+        tag: "sidebar",
+        x: 0,
+        y: 0,
+        width: 0.5,
+        height: 0.5,
+      });
+      expect(regionResult.success).toBe(false);
+    });
+
+    it("fails with inside-the-image message when x is 0.8 and width is 0.3", () => {
+      const result = InspirationRegionSchema.safeParse({
+        id: "reg-1",
+        image: "image.png",
+        tag: "hero",
+        x: 0.8,
+        y: 0.1,
+        width: 0.3,
+        height: 0.2,
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const messages = result.error.issues.map((i) => i.message);
+        expect(messages).toContain("Region must stay inside the image");
+      }
+    });
+
+    it("fails when width is 0", () => {
+      const result = InspirationRegionSchema.safeParse({
+        id: "reg-1",
+        image: "image.png",
+        tag: "hero",
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0.5,
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("parses an inspiration item without regions and palette (backward compatible)", () => {
+      const itemWithoutNewFields = {
+        id: "insp-legacy",
+        kind: "url",
+        source: "https://example.com",
+        traits: ["clean layout"],
+      };
+
+      const result = InspirationSchema.safeParse(itemWithoutNewFields);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.regions).toBeUndefined();
+        expect(result.data.palette).toBeUndefined();
+      }
+    });
+
+    it("parses an inspiration item with regions and palette", () => {
+      const itemWithRegionsAndPalette = {
+        id: "insp-full",
+        kind: "image",
+        source: "design/inspiration/insp-1/desktop.png",
+        traits: ["minimal", "dark mode"],
+        regions: [
+          {
+            id: "reg-1",
+            image: "design/inspiration/insp-1/desktop.png",
+            tag: "nav",
+            note: "Header navigation",
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 0.1,
+          },
+          {
+            id: "reg-2",
+            image: "design/inspiration/insp-1/desktop.png",
+            tag: "hero",
+            x: 0,
+            y: 0.1,
+            width: 1,
+            height: 0.5,
+          },
+        ],
+        palette: [
+          { hex: "#000000", share: 0.5 },
+          { hex: "#ffffff", share: 0.3 },
+          { hex: "#3b82f6", share: 0.2 },
+        ],
+      };
+
+      const result = InspirationSchema.safeParse(itemWithRegionsAndPalette);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.regions).toHaveLength(2);
+        expect(result.data.regions?.[0]?.id).toBe("reg-1");
+        expect(result.data.regions?.[0]?.tag).toBe("nav");
+        expect(result.data.regions?.[0]?.note).toBe("Header navigation");
+        expect(result.data.palette).toHaveLength(3);
+        expect(result.data.palette?.[0]?.hex).toBe("#000000");
+        expect(result.data.palette?.[0]?.share).toBe(0.5);
+      }
+    });
+
+    it("fails when an uppercase hex color is provided", () => {
+      const uppercasePalette = {
+        hex: "#FFFFFF",
+        share: 0.5,
+      };
+      const result = InspirationPaletteColorSchema.safeParse(uppercasePalette);
+      expect(result.success).toBe(false);
+
+      const itemWithUppercaseHex = {
+        id: "insp-upper-hex",
+        kind: "image",
+        source: "desktop.png",
+        traits: [],
+        palette: [{ hex: "#AABBCC", share: 0.5 }],
+      };
+      expect(InspirationSchema.safeParse(itemWithUppercaseHex).success).toBe(
+        false
+      );
     });
   });
 });
