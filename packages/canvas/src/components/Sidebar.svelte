@@ -16,6 +16,11 @@
     store.select(null);
   }
 
+  function openFonts() {
+    store.setView("fonts");
+    store.select(null);
+  }
+
   function openInspiration() {
     store.setView("inspiration");
     store.select(null);
@@ -64,6 +69,23 @@
       return u.hostname.replace(/^www\./, "");
     } catch {
       return item.source;
+    }
+  }
+
+  let fontsStatus = $derived(store.state?.fontsStatus ?? "none");
+
+  function formatFontsStatus(status: string): string {
+    switch (status) {
+      case "approved":
+        return "Approved";
+      case "unreviewed":
+        return "Unreviewed";
+      case "changed":
+        return "Changed";
+      case "changes-requested":
+        return "Changes requested";
+      default:
+        return "";
     }
   }
 
@@ -129,6 +151,27 @@
           {/each}
         </div>
       {/if}
+    </div>
+
+    <!-- Fonts -->
+    <div class="section">
+      <button
+        class="section-header"
+        class:active={store.view === "fonts" && !store.selection}
+        onclick={openFonts}
+      >
+        <span class="section-title">Fonts</span>
+        {#if fontsStatus !== "none"}
+          <span
+            class="status-tag"
+            class:is-pending={fontsStatus === "changed" ||
+              fontsStatus === "unreviewed"}
+            class:is-failed={fontsStatus === "changes-requested"}
+          >
+            {formatFontsStatus(fontsStatus)}
+          </span>
+        {/if}
+      </button>
     </div>
 
     <!-- Tokens -->

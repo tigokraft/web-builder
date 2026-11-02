@@ -54,6 +54,48 @@ export type GuardrailsStatus =
   | "changed"
   | "changes-requested";
 
+export type FontsStatus =
+  | "none"
+  | "unreviewed"
+  | "approved"
+  | "changed"
+  | "changes-requested";
+
+export interface FontPickFile {
+  path: string;
+  style: string;
+  weight: number;
+  unicodeRange?: string;
+}
+
+export interface FontPick {
+  id: string;
+  family: string;
+  fallback: string;
+  class?: string;
+  files: FontPickFile[];
+  license: { id: string; file: string };
+}
+
+export interface FontPairing {
+  score: number;
+  verdict: "accept" | "warn" | "reject";
+  reasons: string[];
+  sizeAdjust?: number;
+}
+
+export interface FontsFile {
+  version: 1;
+  selection: {
+    heading: FontPick;
+    body: FontPick;
+    mono?: FontPick;
+  };
+  pairing: FontPairing;
+  rationale: string;
+  setAt: string;
+}
+
 export interface GuardrailsFonts {
   maxFamilies?: number;
   allowedFamilies?: string[];
@@ -216,6 +258,8 @@ export interface CanvasState {
   guardrails?: Guardrails | null;
   guardrailsIssues?: import("@design-agent/rules").Issue[];
   guardrailsStatus?: GuardrailsStatus;
+  fonts?: FontsFile | null;
+  fontsStatus?: FontsStatus;
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;
@@ -228,6 +272,7 @@ export interface ChangeEventData {
 
 export type CanvasView =
   | "guardrails"
+  | "fonts"
   | "inspiration"
   | "tokens"
   | "kit"

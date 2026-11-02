@@ -18,6 +18,8 @@
 
   function gateLabel(gate: string): string {
     switch (gate) {
+      case "fonts":
+        return "Fonts";
       case "tokens":
         return "Tokens";
       case "kit":

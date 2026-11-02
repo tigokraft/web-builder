@@ -4,6 +4,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import TokenSheet from "./components/TokenSheet.svelte";
   import GuardrailsPanel from "./components/GuardrailsPanel.svelte";
+  import FontSpecimen from "./components/FontSpecimen.svelte";
   import CritiquePanel from "./components/CritiquePanel.svelte";
   import Canvas from "./components/Canvas.svelte";
   import ComponentPreview from "./components/ComponentPreview.svelte";
@@ -14,6 +15,7 @@
   import ReviewBar from "./components/ReviewBar.svelte";
   import Composer from "./components/Composer.svelte";
   import { computeKitFrames } from "./lib/layout";
+  import { FONTS_STYLESHEET } from "./lib/fonts";
   import {
     getCritiqueForTarget,
     getCurrentHashForTarget,
@@ -186,6 +188,15 @@
   );
 </script>
 
+<svelte:head>
+  {#if store.state?.fonts}
+    <link
+      rel="stylesheet"
+      href="{FONTS_STYLESHEET}?v={encodeURIComponent(store.state.fonts.setAt)}"
+    />
+  {/if}
+</svelte:head>
+
 <div class="shell">
   <header class="top-bar">
     <div class="top-left">
@@ -255,6 +266,8 @@
         </div>
       {:else if store.view === "guardrails"}
         <GuardrailsPanel />
+      {:else if store.view === "fonts"}
+        <FontSpecimen />
       {:else if store.view === "tokens"}
         <TokenSheet />
       {:else if store.view === "kit"}

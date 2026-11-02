@@ -85,6 +85,17 @@
     } else if (thread.target.kind === "kit") {
       store.setView("kit");
       store.select({ kind: "kit", id: thread.target.id });
+    } else if (thread.target.kind === "font") {
+      store.setView("fonts");
+      store.select({ kind: "font", id: thread.target.id });
+      if (typeof document !== "undefined") {
+        setTimeout(() => {
+          const el = document.querySelector(
+            `[data-target-kind="font"][data-target-id="${thread.target.id}"]`
+          );
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 50);
+      }
     }
   }
 
