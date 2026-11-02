@@ -17,6 +17,12 @@ import {
 import type { Page } from "playwright-core";
 import { launchBrowser } from "../capture/browser.js";
 import { tokensToCss } from "../css.js";
+import {
+  approvedFamiliesInTokens,
+  buildEmbeddedFontCss,
+  checkFontsLoaded,
+  type FontLoadFailure,
+} from "../fonts/embed.js";
 import type { DesignStore } from "../storage.js";
 import { detectTextDefects, type TextDefectFindings } from "./defects.js";
 import { type RenderTargetKind, versionHash } from "./hash.js";
@@ -210,6 +216,21 @@ async function findIdenticalStates(
 
 const MAX_DEFECT_ISSUES_PER_RULE = 5;
 
+function fontLoadIssues(
+  failures: FontLoadFailure[],
+  evalPath: string,
+  viewport: ViewportName,
+  theme: "light" | "dark"
+): Issue[] {
+  return failures.map((f) => ({
+    rule: "font-not-loaded",
+    severity: "error" as const,
+    path: evalPath,
+    message: `Approved font "${f.family}" did not load at ${viewport} ${theme}: ${f.reason}, so the render used a fallback font.`,
+    fix: "Call fonts_set again to download the font files into design/fonts, or restore the missing files listed in design/fonts.json.",
+  }));
+}
+
 /**
  * Turns raw in-page findings into error issues. States of a component repeat
  * the same html, so identical findings are collapsed; each rule is capped so a
@@ -281,7 +302,12 @@ export async function renderTarget(
     firstPlatform === "ios" || firstPlatform === "android"
       ? "mobile"
       : "dashboard";
-  const cssVars = tokens ? tokensToCss(tokens) : "";
+  const fonts = await store.readFonts();
+  const fontFaceCss = await buildEmbeddedFontCss(store.root, fonts);
+  const familiesToCheck = approvedFamiliesInTokens(tokens, fonts);
+  const cssVars = [fontFaceCss, tokens ? tokensToCss(tokens) : ""]
+    .filter((part) => part !== "")
+    .join("\n");
 
   const targetHash = versionHash(
     input.target.kind,
@@ -455,10 +481,17 @@ export async function renderTarget(
           let layout: MeasuredLayout;
           let stateIssues: Issue[] = [];
           let defects: TextDefectFindings;
+          let fontFailures: FontLoadFailure[] = [];
 
           try {
             const page = await context.newPage();
             await page.setContent(docHtml, { waitUntil: "load" });
+            if (familiesToCheck.length > 0) {
+              fontFailures = await page.evaluate(
+                checkFontsLoaded,
+                familiesToCheck
+              );
+            }
             await page.evaluate(() => document.fonts?.ready);
 
             screenshotBuffer = (await page.screenshot({
@@ -509,7 +542,10 @@ export async function renderTarget(
             }
           });
 
-          const textIssues = defectIssues(defects, evalPath, viewport, theme);
+          const textIssues = [
+            ...defectIssues(defects, evalPath, viewport, theme),
+            ...fontLoadIssues(fontFailures, evalPath, viewport, theme),
+          ];
 
           const entryIssues = [
             ...layoutIssues,

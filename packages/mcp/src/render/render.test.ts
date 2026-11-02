@@ -1,6 +1,7 @@
 import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Component,
@@ -984,5 +985,143 @@ describe("renderTarget text defects (real Chromium)", () => {
         (i) => i.rule === "text-overlap" && i.severity === "error"
       )
     ).toBe(true);
+  });
+});
+
+describe("renderTarget fonts (real Chromium)", () => {
+  let tempDir: string;
+  let store: DesignStore;
+
+  // Every glyph in this font is exactly 1em wide, so a fallback font cannot
+  // produce the same widths. Generated with fontTools; family "Test Box".
+  const fixtureFont = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "fonts",
+    "testdata",
+    "test-box.woff2"
+  );
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-fonts-render-test-")
+    );
+    store = new DesignStore(tempDir);
+    const actual = await vi.importActual<typeof import("../capture/browser.js")>(
+      "../capture/browser.js"
+    );
+    vi.mocked(launchBrowser).mockImplementation(actual.launchBrowser);
+    await store.writeProject({
+      name: "Fonts",
+      platforms: ["web"],
+      stage: "screens",
+      inspiration: [],
+    });
+    await store.writeTokens({
+      font: {
+        family: { sans: { $value: "'Test Box', sans-serif" } },
+      },
+    });
+    await store.upsertComponent({
+      id: "probe",
+      name: "Probe",
+      description: "Probe",
+      variants: ["default"],
+      states: ["default"],
+      tokens: [],
+      // 4 glyphs of 16px = 64px in Test Box; far less in any fallback font.
+      html: `<div style="width:40px;overflow:hidden;white-space:nowrap;font:16px var(--font-family-sans)">iiii</div>`,
+    });
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  async function writeFonts(copyFile: boolean): Promise<void> {
+    const relPath = "design/fonts/test-box/test-box-latin-normal.woff2";
+    if (copyFile) {
+      await fsPromises.mkdir(path.join(tempDir, "design/fonts/test-box"), {
+        recursive: true,
+      });
+      await fsPromises.copyFile(fixtureFont, path.join(tempDir, relPath));
+    }
+    const pick = {
+      id: "test-box",
+      family: "Test Box",
+      fallback: "sans-serif",
+      files: [
+        {
+          path: relPath,
+          style: "normal" as const,
+          weight: "400",
+          unicodeRange: "U+0000-00FF",
+        },
+      ],
+      license: { id: "OFL-1.1", file: "design/fonts/test-box/OFL.txt" },
+    };
+    await store.writeFonts({
+      version: 1,
+      selection: { heading: pick, body: pick },
+      pairing: { score: 80, verdict: "accept", reasons: [] },
+      rationale: "Test.",
+      setAt: "2026-11-02T00:00:00.000Z",
+    });
+  }
+
+  function render() {
+    return renderTarget(store, {
+      target: { kind: "component", id: "probe" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+  }
+
+  it("renders with the downloaded font and reports no font-not-loaded", async () => {
+    await writeFonts(true);
+    const result = await render();
+    expect(result.issues.filter((i) => i.rule === "font-not-loaded")).toEqual([]);
+    // The 64px wide text only overflows the 40px box when Test Box is used.
+    expect(result.issues.filter((i) => i.rule === "text-clipped")).toHaveLength(1);
+  });
+
+  it("reports font-not-loaded when a font file is missing and blocks the kit entry", async () => {
+    await writeFonts(false);
+    const result = await render();
+    const issues = result.issues.filter((i) => i.rule === "font-not-loaded");
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: "error",
+      path: "components.probe.desktop.light",
+    });
+    expect(issues[0]!.message).toContain("Test Box");
+    expect(result.issues.filter((i) => i.rule === "text-clipped")).toEqual([]);
+
+    const kit = await renderTarget(store, {
+      target: { kind: "kit" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+    const marker = kit.entries.find((e) => e.kind === "kit" && e.id === "kit");
+    expect(marker!.issues.some((i) => i.rule === "font-not-loaded")).toBe(true);
+  });
+
+  it("skips the font check when no token uses an approved family", async () => {
+    await writeFonts(false);
+    await store.writeTokens({
+      font: { family: { sans: { $value: "Georgia, serif" } } },
+    });
+    const result = await render();
+    expect(result.issues.filter((i) => i.rule === "font-not-loaded")).toEqual([]);
+  });
+
+  it("renders without fonts.json as before", async () => {
+    const result = await render();
+    expect(result.issues.filter((i) => i.rule === "font-not-loaded")).toEqual([]);
   });
 });
