@@ -4,10 +4,10 @@ import { requireTable, SFNT_CFF } from "./sfnt.js";
 
 /**
  * Baked spacing for TrueType-outline fonts: tracking split over both
- * sidebearings of every spacing glyph (marks keep theirs) plus per-character
- * sidebearing deltas. Outlines move right by the left delta, advances grow by
- * both deltas, composite offsets compensate for shifted components, and GPOS
- * anchors move with their glyph so marks stay attached.
+ * sidebearings of every spacing glyph (mark advances stay zero) plus
+ * per-character sidebearing deltas. Outlines move right by the left delta,
+ * advances grow by both deltas, composite offsets compensate for shifted
+ * components, and GPOS anchors move with their glyph so marks stay attached.
  */
 
 export interface SpacingOptions {
@@ -329,14 +329,13 @@ export function applySpacing(sfnt: Sfnt, options: SpacingOptions): SpacingReport
   const trackLeft = Math.round(total / 2);
   const trackRight = total - trackLeft;
   const classes = glyphClasses(sfnt, numGlyphs);
-  const left = new Int32Array(numGlyphs);
-  const right = new Int32Array(numGlyphs);
+  // Every outline (marks included) moves by the same left amount, so GPOS
+  // anchors shared between glyphs stay consistent; only spacing glyphs grow.
+  const left = new Int32Array(numGlyphs).fill(trackLeft);
+  const grow = new Int32Array(numGlyphs);
   if (total !== 0) {
-    for (let g = 1; g < numGlyphs; g++) {
-      if ((advances[g] ?? 0) > 0 && classes[g] !== 3) {
-        left[g] = trackLeft;
-        right[g] = trackRight;
-      }
+    for (let g = 0; g < numGlyphs; g++) {
+      if ((advances[g] ?? 0) > 0 && classes[g] !== 3) grow[g] = total;
     }
   }
   const sidebearings = Object.entries(options.sidebearings ?? {});
@@ -349,8 +348,9 @@ export function applySpacing(sfnt: Sfnt, options: SpacingOptions): SpacingReport
         missing.push(ch);
         continue;
       }
-      left[gid] = (left[gid] ?? 0) + units(delta.left ?? 0);
-      right[gid] = (right[gid] ?? 0) + units(delta.right ?? 0);
+      const l = units(delta.left ?? 0);
+      left[gid] = (left[gid] ?? 0) + l;
+      grow[gid] = (grow[gid] ?? 0) + l + units(delta.right ?? 0);
     }
     if (missing.length > 0) throw new Error(`the font has no glyph for ${missing.map((c) => `"${c}"`).join(", ")}`);
   }
@@ -369,8 +369,8 @@ export function applySpacing(sfnt: Sfnt, options: SpacingOptions): SpacingReport
     const end = offsets[g + 1] as number;
     let data: Buffer = glyf.subarray(start, end);
     const dx = left[g] ?? 0;
-    const dAdvance = dx + (right[g] ?? 0);
-    if (dx !== 0 || dAdvance !== 0) changed++;
+    const dAdvance = grow[g] ?? 0;
+    if (dAdvance !== 0 || (dx !== trackLeft && dx !== 0)) changed++;
     if (data.length > 0) {
       const contours = data.readInt16BE(0);
       if (contours >= 0) {

@@ -27,14 +27,15 @@ function xs(g: OracleGlyph): number[] {
   return g.path.commands.flatMap((c) => c.args.filter((_, i) => i % 2 === 0));
 }
 
-/** Absolute x of the mark minus the base's left outline edge. */
+/** Left edge of the mark's outline minus the base's left outline edge. */
 function markOffset(font: Buffer, text: string): number {
   const run = fontkit.create(font).layout(text);
   expect(run.glyphs).toHaveLength(2);
   const base = run.glyphs[0] as OracleGlyph;
+  const mark = run.glyphs[1] as OracleGlyph;
   const pos = run.positions;
-  const markX = (pos[0]?.xAdvance ?? 0) + (pos[1]?.xOffset ?? 0);
-  return markX - base.bbox.minX;
+  const markOrigin = (pos[0]?.xAdvance ?? 0) + (pos[1]?.xOffset ?? 0);
+  return markOrigin + mark.bbox.minX - base.bbox.minX;
 }
 
 function spaced(options: Parameters<typeof applySpacing>[1]): { font: Buffer; report: ReturnType<typeof applySpacing> } {
@@ -69,9 +70,12 @@ describe("applySpacing", () => {
   });
 
   it("keeps combining marks attached through GPOS anchors", () => {
-    const { font } = spaced({ tracking: 50 });
+    const { font, report } = spaced({ tracking: 50 });
+    expect(report.warnings.filter((w) => w.includes("anchors"))).toEqual([]);
     expect(markOffset(original, "x\u0301")).not.toBe(0);
     expect(markOffset(font, "x\u0301")).toBe(markOffset(original, "x\u0301"));
+    const shifted = spaced({ tracking: 20, sidebearings: { x: { left: 30, right: 10 } } }).font;
+    expect(markOffset(shifted, "x\u0301")).toBe(markOffset(original, "x\u0301"));
     const mark = glyph(font, "\u0301");
     expect(mark.advanceWidth).toBe(glyph(original, "\u0301").advanceWidth);
   });
