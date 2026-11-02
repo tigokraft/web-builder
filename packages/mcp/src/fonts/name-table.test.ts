@@ -10,7 +10,7 @@ import {
   renameFont,
 } from "./name-table.js";
 import { readSfnt } from "./sfnt.js";
-import { interSubset } from "./testfont.js";
+import { interSubset, interVariant } from "./testfont.js";
 
 describe("name table", () => {
   it("parses and rebuilds the same records", () => {
@@ -42,6 +42,18 @@ describe("name table", () => {
     expect(getName(after, NAME_ID.licenseUrl)).toBe(getName(before, NAME_ID.licenseUrl));
     expect(forbiddenNameHits(after, ["inter"])).toEqual([]);
     expect(after.filter((r) => r.nameID === NAME_ID.variationsPostScriptPrefix).every((r) => r.value === "AcmeText")).toBe(true);
+  });
+
+  it("builds the unique ID without the original version string", () => {
+    const font = readSfnt(interVariant({ 5: "Version 2.015; 2015-08-06; http://www.interfonts.example/" }));
+    renameFont(font, {
+      newFamily: "Acme Text",
+      originalFamily: "Inter",
+      forbiddenWords: ["inter"],
+      copyrightAddition: "x",
+      versionSuffix: "acme-text customized 2026-11-02",
+    });
+    expect(getName(readNames(font), NAME_ID.uniqueId)).toBe("2.015;acme-text customized 2026-11-02;AcmeText-Regular");
   });
 
   it("refuses when a forbidden word would survive", () => {

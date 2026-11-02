@@ -177,6 +177,7 @@ export function renameFont(sfnt: Sfnt, options: RenameOptions): NameRecord[] {
   const newLegacyFamily = [options.newFamily, legacyStyleWords].filter(Boolean).join(" ");
   const version = (getName(records, NAME_ID.version) ?? "Version 1.000").trim();
   const newVersion = `${version}; ${options.versionSuffix}`;
+  const versionNumber = /\d+(?:\.\d+)*/.exec(version)?.[0] ?? "1.000";
   const psName = `${newPs}-${subfamily.replace(/\s+/g, "")}`.slice(0, 63);
 
   const replaced = (value: string, nameID: number): string => {
@@ -184,7 +185,8 @@ export function renameFont(sfnt: Sfnt, options: RenameOptions): NameRecord[] {
       case NAME_ID.family:
         return newLegacyFamily;
       case NAME_ID.uniqueId:
-        return `${newVersion.replace(/^Version\s*/i, "")};${psName}`;
+        // Only the version number: version strings often carry the original's URL.
+        return `${versionNumber};${options.versionSuffix};${psName}`;
       case NAME_ID.fullName:
         return subfamily === "Regular" ? options.newFamily : `${options.newFamily} ${subfamily}`;
       case NAME_ID.postScript:
