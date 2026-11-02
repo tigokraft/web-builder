@@ -8,6 +8,8 @@ import type {
 import { flattenTokens, getDarkModeValue, resolveDarkMode } from "./schema.js";
 import { strictest } from "./platforms.js";
 
+const MIN_FONT_SIZE_PX = 12;
+
 export function parsePx(
   val: string | number | undefined | null
 ): number | null {
@@ -460,17 +462,34 @@ export function validateTokens(
     }
   }
 
-  // 9. (body-size) font.size.body below strictest minBodySize: error.
-  const bodySizeToken = tokenMap.get("font.size.body");
+  // 9. (body-size) font.size.body (else font.size.base) below strictest minBodySize: error.
+  const bodySizePath = tokenMap.has("font.size.body")
+    ? "font.size.body"
+    : "font.size.base";
+  const bodySizeToken = tokenMap.get(bodySizePath);
   if (bodySizeToken) {
     const px = parsePx(bodySizeToken.resolvedValue);
     if (px !== null && px < thresholds.minBodySize) {
       issues.push({
         rule: "body-size",
         severity: "error",
-        path: "font.size.body",
-        message: `font.size.body (${px}px) is below strictest minimum body size (${thresholds.minBodySize}px).`,
+        path: bodySizePath,
+        message: `${bodySizePath} (${px}px) is below strictest minimum body size (${thresholds.minBodySize}px).`,
         fix: `${thresholds.minBodySize}px`,
+      });
+    }
+  }
+
+  // 9b. (font-size-min) any token under font.size below 12px: error.
+  for (const token of fontSizeTokens) {
+    const px = parsePx(token.resolvedValue);
+    if (px !== null && px < MIN_FONT_SIZE_PX) {
+      issues.push({
+        rule: "font-size-min",
+        severity: "error",
+        path: token.path,
+        message: `Font size token "${token.path}" (${px}px) is below the ${MIN_FONT_SIZE_PX}px minimum for any text.`,
+        fix: `${MIN_FONT_SIZE_PX}px`,
       });
     }
   }
@@ -494,8 +513,11 @@ export function validateTokens(
     });
   }
 
-  // 11. (line-height) font.lineHeight.body below 1.3 (unitless): warning.
-  const bodyLineHeightToken = tokenMap.get("font.lineHeight.body");
+  // 11. (line-height) font.lineHeight.body (else font.lineHeight.base) outside 1.4 to 1.6 (unitless): error.
+  const lineHeightPath = tokenMap.has("font.lineHeight.body")
+    ? "font.lineHeight.body"
+    : "font.lineHeight.base";
+  const bodyLineHeightToken = tokenMap.get(lineHeightPath);
   if (bodyLineHeightToken && bodyLineHeightToken.resolvedValue !== undefined) {
     let lh: number | null = null;
     if (typeof bodyLineHeightToken.resolvedValue === "number") {
@@ -504,17 +526,17 @@ export function validateTokens(
       const s = bodyLineHeightToken.resolvedValue.trim();
       if (s.endsWith("%")) {
         lh = parseFloat(s) / 100;
-      } else {
+      } else if (!/(px|rem)$/.test(s)) {
         lh = parseFloat(s);
       }
     }
-    if (lh !== null && !isNaN(lh) && lh < 1.3) {
+    if (lh !== null && !isNaN(lh) && (lh < 1.4 || lh > 1.6)) {
       issues.push({
         rule: "line-height",
-        severity: "warning",
-        path: "font.lineHeight.body",
-        message: `font.lineHeight.body (${lh}) is below recommended 1.3.`,
-        fix: "1.3",
+        severity: "error",
+        path: lineHeightPath,
+        message: `${lineHeightPath} (${lh}) is outside the required 1.4 to 1.6 range.`,
+        fix: "1.5",
       });
     }
   }

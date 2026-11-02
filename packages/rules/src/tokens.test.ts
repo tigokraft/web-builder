@@ -539,6 +539,52 @@ describe("tokens validator", () => {
     });
   });
 
+  describe("rule: body-size base fallback", () => {
+    it("checks font.size.base when font.size.body is absent", () => {
+      const result = validateTokens({
+        font: { size: { base: { $value: "14px" } } },
+      } as TokensFile);
+      const issues = result.issues.filter((i) => i.rule === "body-size");
+      expect(issues).toHaveLength(1);
+      expect(issues[0].path).toBe("font.size.base");
+      expect(issues[0].message).toContain("font.size.base");
+      expect(issues[0].severity).toBe("error");
+    });
+
+    it("passes when font.size.base meets the minimum", () => {
+      const result = validateTokens({
+        font: { size: { base: { $value: "16px" } } },
+      } as TokensFile);
+      expect(result.issues.filter((i) => i.rule === "body-size")).toHaveLength(
+        0
+      );
+    });
+  });
+
+  describe("rule: font-size-min", () => {
+    const run = (size: Record<string, { $value: string | number }>) =>
+      validateTokens({ font: { size } } as TokensFile).issues.filter(
+        (i) => i.rule === "font-size-min"
+      );
+
+    it("errors on 11px", () => {
+      const issues = run({ caption: { $value: "11px" } });
+      expect(issues).toHaveLength(1);
+      expect(issues[0].severity).toBe("error");
+      expect(issues[0].path).toBe("font.size.caption");
+      expect(issues[0].fix).toBe("12px");
+    });
+
+    it("passes on 12px", () => {
+      expect(run({ caption: { $value: "12px" } })).toHaveLength(0);
+    });
+
+    it("resolves rem values at a 16px root", () => {
+      expect(run({ caption: { $value: "0.7rem" } })).toHaveLength(1);
+      expect(run({ caption: { $value: "0.75rem" } })).toHaveLength(0);
+    });
+  });
+
   describe("rule: font-weights", () => {
     it("passes when 3 or fewer distinct font weights are declared", () => {
       const tokens: TokensFile = {
@@ -578,32 +624,46 @@ describe("tokens validator", () => {
   });
 
   describe("rule: line-height", () => {
-    it("passes when font.lineHeight.body is at least 1.3", () => {
-      const tokens: TokensFile = {
-        font: {
-          lineHeight: {
-            body: { $value: 1.5 },
-          },
-        },
-      };
-      const result = validateTokens(tokens);
-      const lhIssues = result.issues.filter((i) => i.rule === "line-height");
-      expect(lhIssues).toHaveLength(0);
+    const lhIssues = (lineHeight: Record<string, { $value: number | string }>) =>
+      validateTokens({ font: { lineHeight } } as TokensFile).issues.filter(
+        (i) => i.rule === "line-height"
+      );
+
+    it("passes when font.lineHeight.body is 1.5", () => {
+      expect(lhIssues({ body: { $value: 1.5 } })).toHaveLength(0);
     });
 
-    it("warns when font.lineHeight.body is below 1.3", () => {
-      const tokens: TokensFile = {
-        font: {
-          lineHeight: {
-            body: { $value: 1.2 },
-          },
-        },
-      };
-      const result = validateTokens(tokens);
-      const lhIssues = result.issues.filter((i) => i.rule === "line-height");
-      expect(lhIssues).toHaveLength(1);
-      expect(lhIssues[0].severity).toBe("warning");
-      expect(lhIssues[0].fix).toBe("1.3");
+    it("errors when font.lineHeight.body is 1.3", () => {
+      const issues = lhIssues({ body: { $value: 1.3 } });
+      expect(issues).toHaveLength(1);
+      expect(issues[0].severity).toBe("error");
+      expect(issues[0].fix).toBe("1.5");
+      expect(issues[0].message).toContain("1.4 to 1.6");
+    });
+
+    it("errors when font.lineHeight.body is 1.7", () => {
+      const issues = lhIssues({ body: { $value: 1.7 } });
+      expect(issues).toHaveLength(1);
+      expect(issues[0].severity).toBe("error");
+    });
+
+    it("falls back to font.lineHeight.base", () => {
+      const issues = lhIssues({ base: { $value: 1.2 } });
+      expect(issues).toHaveLength(1);
+      expect(issues[0].path).toBe("font.lineHeight.base");
+      expect(lhIssues({ base: { $value: 1.5 } })).toHaveLength(0);
+    });
+
+    it("prefers font.lineHeight.body over base", () => {
+      const issues = lhIssues({
+        body: { $value: 1.5 },
+        base: { $value: 1.2 },
+      });
+      expect(issues).toHaveLength(0);
+    });
+
+    it("leaves other lineHeight tokens unchecked", () => {
+      expect(lhIssues({ tight: { $value: 1.1 } })).toHaveLength(0);
     });
   });
 

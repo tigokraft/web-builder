@@ -46,9 +46,10 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Use one modular scale (e.g. 1.125 to 1.25 for UI, larger for editorial) across typography tokens (`type-scale`) [Typography practice].
 - Limit typography to at most 3 font weights (`font-weights`) [Typography practice].
 - Body text must be at least 16px on web, 17pt on iOS, and 16sp on Android (`body-size`) [Apple HIG] [Material 3] [W3C Web].
-- Body line height must be between 1.4 and 1.6 (`line-height`) [Typography practice].
+- Body text must be at least 16px for prose and inputs; non-prose UI text may go down to 12px but never below (`font-size-min`) [Typography practice].
+- Body line height must be between 1.4 and 1.6 (`line-height`, error) [Typography practice].
 - Layouts must survive user overrides of line height 1.5, paragraph spacing 2x, letter spacing 0.12em, word spacing 0.16em [WCAG 2.2 SC 1.4.12].
-- Line length must stay between 45 and 75 characters [Typography practice] [WCAG 2.2 SC 1.4.8, AAA: 80 characters max].
+- Line length targets 45 to 75 characters and fails above 80 (`measure`, render rule) [Typography practice] [WCAG 2.2 SC 1.4.8, AAA: 80 characters max].
 
 ## Targets
 
