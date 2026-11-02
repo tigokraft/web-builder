@@ -145,14 +145,53 @@ describe("scorePair scoring", () => {
     expect(withTnum.score).toBe(scorePair(serif, sans, {}).score);
   });
 
-  it("handles a same-family pair without contrast or proportion", () => {
+  it("credits a same-family pair with contrast 15 and proportion 25", () => {
     const result = scorePair(sans, sans, {});
     expect(result.gateFailures).toEqual([]);
     const text = result.reasons.join(" ");
-    expect(text).toContain("single family");
+    expect(text).toContain("contrast 15: single family");
+    expect(text).toContain("proportion 25: single family");
     expect(text).toContain("shared origin 10");
-    expect(text).not.toMatch(/contrast \d/);
-    expect(text).not.toMatch(/proportion \d/);
+    expect(result.sizeAdjust).toBeUndefined();
+    // 15 + 25 + 11 role fit + 10 origin + 8 voice
+    expect(result.score).toBe(69);
+    expect(result.verdict).toBe("warn");
+  });
+
+  it("accepts a versatile single family that matches the brief voice", () => {
+    const superFamily = font({
+      id: "super",
+      roles: ["text", "display"],
+      voice: ["editorial", "elegant"],
+      axes: [
+        { tag: "wght", min: 100, default: 400, max: 900 },
+        { tag: "opsz", min: 9, default: 14, max: 144 },
+      ],
+    });
+    const result = scorePair(superFamily, superFamily, {
+      voice: ["editorial", "elegant"],
+    });
+    // 15 + 25 + 15 role fit + 10 origin + 15 voice
+    expect(result.score).toBe(80);
+    expect(result.verdict).toBe("accept");
+    expect(result.score).toBeGreaterThanOrEqual(70);
+  });
+
+  it("puts a single family with mismatched voice in warn", () => {
+    const superFamily = font({
+      id: "super",
+      roles: ["text", "display"],
+      voice: ["editorial", "elegant"],
+      axes: [
+        { tag: "wght", min: 100, default: 400, max: 900 },
+        { tag: "opsz", min: 9, default: 14, max: 144 },
+      ],
+    });
+    const result = scorePair(superFamily, superFamily, {
+      voice: ["playful", "bold"],
+    });
+    expect(result.score).toBe(65);
+    expect(result.verdict).toBe("warn");
   });
 
   it("gates a same-family pair with a narrow weight range", () => {
@@ -191,6 +230,22 @@ describe("rankPairs", () => {
         expect(key(prev) <= key(cur)).toBe(true);
       }
     }
+  });
+
+  it("can return a same-family pair", () => {
+    const superFamily = font({
+      id: "super",
+      roles: ["text", "display"],
+      axes: [
+        { tag: "wght", min: 100, default: 400, max: 900 },
+        { tag: "opsz", min: 9, default: 14, max: 144 },
+      ],
+    });
+    const ranked = rankPairs([superFamily], {}, {});
+    expect(ranked).toHaveLength(1);
+    expect(ranked[0]!.headingId).toBe("super");
+    expect(ranked[0]!.bodyId).toBe("super");
+    expect(ranked[0]!.verdict).toBe("accept");
   });
 
   it("respects limit", () => {

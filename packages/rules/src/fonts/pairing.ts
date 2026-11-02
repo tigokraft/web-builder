@@ -121,7 +121,10 @@ export function scorePair(
   let sizeAdjust: number | undefined;
 
   if (sameFamily) {
-    reasons.push("single family, contrast and proportion skipped");
+    // One family: identical x-height by definition, weight and size give hierarchy.
+    total += 15 + 25;
+    reasons.push("contrast 15: single family");
+    reasons.push("proportion 25: single family, identical x-height");
   } else {
     // Contrast 0-30
     const gh = classGroup(heading.class);
