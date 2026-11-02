@@ -910,13 +910,6 @@ export function createServer({
             );
           } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
-            if (message.startsWith("FONT_DOWNLOAD_UNAVAILABLE")) {
-              return formatError(
-                `Cannot set fonts: font downloading is unavailable. ${message}`,
-                [],
-                "Font files could not be downloaded; fonts.json was not written. Retry later."
-              );
-            }
             return formatError(
               `Cannot set fonts: downloading "${record.id}" failed: ${message}`,
               [],

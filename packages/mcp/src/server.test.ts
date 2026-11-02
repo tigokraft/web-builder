@@ -2741,26 +2741,6 @@ describe("design-agent MCP server fonts", () => {
     expect(css).toContain('src: url("./fraunces/fraunces.woff2") format("woff2");');
   });
 
-  it("fonts_set reports an unavailable downloader cleanly and writes nothing", async () => {
-    await client.close();
-    await connect({
-      downloadFonts: async () => {
-        throw new Error("FONT_DOWNLOAD_UNAVAILABLE: offline.");
-      },
-    });
-    await setAndApproveGuardrails(client, reviews);
-
-    const res = await client.callTool({
-      name: "fonts_set",
-      arguments: { heading: "inter", body: "inter", rationale: "One family." },
-    });
-    expect(res.isError).toBe(true);
-    const text = textOf(res);
-    expect(text).toContain("font downloading is unavailable");
-    expect(text).toContain("FONT_DOWNLOAD_UNAVAILABLE");
-    expect(await store.readFonts()).toBeNull();
-  });
-
   it("await_review fonts requires fonts.json and approved guardrails, then opens a review", async () => {
     const noFile = await client.callTool({
       name: "await_review",
