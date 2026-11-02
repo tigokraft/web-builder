@@ -616,7 +616,7 @@ export function createServer({
     {
       title: "Search Fonts",
       description:
-        'Search the curated font catalog by class, role, voice, subsets, or a substring of id, family or notes. Returns a compact list; use fonts_pair to rank pairings. Call during the fonts stage.\nExample: {"class": "humanist-sans", "role": "text", "voice": ["friendly"], "limit": 10}',
+        'Search the curated font catalog by class, role, voice, subsets, features, or a substring of id, family or notes. Returns a compact list; use fonts_pair to rank pairings. Call during the fonts stage.\nExample: {"class": "humanist-sans", "role": "text", "voice": ["friendly"], "limit": 10}',
       inputSchema: {
         class: FontClassSchema.optional().describe("Font class filter"),
         role: FontRoleSchema.optional().describe(
@@ -626,6 +626,12 @@ export function createServer({
           .preprocess(stringList, z.array(FontVoiceSchema))
           .optional()
           .describe("Voice tags; a font matches when it has any of them"),
+        features: z
+          .preprocess(stringList, z.array(z.string()))
+          .optional()
+          .describe(
+            "Required OpenType features, e.g. tnum for tabular figures; a font matches when it has all of them"
+          ),
         query: z
           .string()
           .optional()
@@ -656,11 +662,20 @@ export function createServer({
           ) {
             return false;
           }
+          if (
+            args.features &&
+            !args.features.every((tag) => {
+              const lower = tag.trim().toLowerCase();
+              return f.features.some((feat) => feat.toLowerCase() === lower);
+            })
+          ) {
+            return false;
+          }
           if (args.subsets && !args.subsets.every((s) => f.subsets.includes(s))) {
             return false;
           }
           if (query) {
-            const hay = `${f.id} ${f.family} ${f.notes}`.toLowerCase();
+            const hay = `${f.id} ${f.family} ${f.notes} ${f.features.join(" ")}`.toLowerCase();
             if (!hay.includes(query)) return false;
           }
           return true;
@@ -675,6 +690,7 @@ export function createServer({
           hasItalic: f.hasItalic,
           xHeightRatio: f.metrics.xHeightRatio,
           axes: f.axes.map((a) => a.tag),
+          features: f.features,
           notes: f.notes,
         }));
         return formatResult(

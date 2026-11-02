@@ -35,7 +35,7 @@ export function makeFont(
       avgCharWidthRatio: 0.5,
       widthClass: 5,
     },
-    features: ["tnum"],
+    features: [],
     subsets: ["latin", "latin-ext"],
     files: [
       { filename: `${family}.ttf`, style: "normal", weight: 400, italic: false },
@@ -49,7 +49,10 @@ export const fixtureCatalog: CatalogFile = {
   version: 1,
   generatedAt: "2026-11-02T00:00:00.000Z",
   families: [
-    makeFont("inter", "Inter", { voice: ["neutral", "technical"] }),
+    makeFont("inter", "Inter", {
+      voice: ["neutral", "technical"],
+      features: ["tnum"],
+    }),
     makeFont("lora", "Lora", {
       class: "transitional-serif",
       category: "SERIF",

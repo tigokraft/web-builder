@@ -2575,6 +2575,57 @@ describe("design-agent MCP server fonts", () => {
     expect(limited["fonts"]).toHaveLength(2);
   });
 
+  it("fonts_search filters by OpenType features, matches query against features, and returns features", async () => {
+    // 1. features filter returns only fonts with the tag
+    const tnumRes = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { features: ["tnum"] },
+      })
+    );
+    expect(tnumRes["total"]).toBe(1);
+    expect(tnumRes["fonts"].map((f: { id: string }) => f.id)).toEqual(["inter"]);
+
+    // Case-insensitive feature tag and stringList preprocessing
+    const upperRes = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { features: "TNUM" },
+      })
+    );
+    expect(upperRes["total"]).toBe(1);
+    expect(upperRes["fonts"].map((f: { id: string }) => f.id)).toEqual(["inter"]);
+
+    const missingRes = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { features: ["ss01"] },
+      })
+    );
+    expect(missingRes["total"]).toBe(0);
+    expect(missingRes["fonts"]).toHaveLength(0);
+
+    // 2. query "tnum" matches fonts that have tnum in features
+    const queryRes = jsonOf(
+      await client.callTool({
+        name: "fonts_search",
+        arguments: { query: "tnum" },
+      })
+    );
+    expect(queryRes["total"]).toBe(1);
+    expect(queryRes["fonts"].map((f: { id: string }) => f.id)).toEqual(["inter"]);
+
+    // 3. results include features
+    expect(tnumRes["fonts"][0]["features"]).toEqual(["tnum"]);
+
+    const all = jsonOf(
+      await client.callTool({ name: "fonts_search", arguments: {} })
+    );
+    const lora = all["fonts"].find((f: { id: string }) => f.id === "lora");
+    expect(lora).toBeDefined();
+    expect(lora["features"]).toEqual([]);
+  });
+
   it("fonts_pair returns ranked pairs without rejected ones", async () => {
     const res = jsonOf(
       await client.callTool({
