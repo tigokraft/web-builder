@@ -14,8 +14,8 @@ import {
   resolveLayoutThresholds,
   validateGuardrails,
 } from "@design-agent/rules";
-import type { Page } from "playwright-core";
-import { launchBrowser } from "../capture/browser.js";
+import type { Browser, Page } from "playwright-core";
+import { launchBrowser, type LaunchedBrowser } from "../capture/browser.js";
 import { tokensToCss } from "../css.js";
 import {
   approvedFamiliesInTokens,
@@ -333,10 +333,163 @@ function defectIssues(
   return issues;
 }
 
+export interface RenderTargetOptions {
+  attemptTimeoutMs?: number;
+  launch?: () => Promise<LaunchedBrowser>;
+}
+
+export interface RenderOnceResult {
+  screenshotBuffer: Buffer;
+  layout: MeasuredLayout;
+  stateIssues: Issue[];
+  defects: TextDefectFindings;
+  fontFailures: FontLoadFailure[];
+}
+
+export interface RenderOnceParams {
+  viewport: ViewportName;
+  size: { width: number; height: number };
+  docHtml: string;
+  familiesToCheck: string[];
+  isComponent: boolean;
+  docId: string;
+  docStates?: string[];
+}
+
+export async function withDeadline<T>(
+  promise: Promise<T>,
+  ms: number
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  promise.catch(() => {});
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`Render timed out after ${ms}ms`) as Error & {
+            code: string;
+          };
+          err.code = "RENDER_TIMEOUT";
+          reject(err);
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function isRenderTimeoutOrBrowserClosed(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as { code?: unknown; name?: unknown; message?: unknown };
+  if (anyErr.code === "RENDER_TIMEOUT") return true;
+  if (anyErr.name === "TimeoutError") return true;
+  if (typeof anyErr.message === "string") {
+    if (
+      anyErr.message.includes(
+        "Target page, context or browser has been closed"
+      ) ||
+      anyErr.message.includes("Browser has been closed")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function safeCloseBrowser(closeFn: () => Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const closePromise = Promise.resolve().then(() => closeFn());
+    closePromise.catch(() => {});
+    await Promise.race([
+      closePromise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 5000);
+      }),
+    ]);
+  } catch {
+    // ignore errors
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export async function renderOnce(
+  browser: Browser,
+  params: RenderOnceParams
+): Promise<RenderOnceResult> {
+  const isMobile = params.viewport === "mobile";
+  const context = await browser.newContext({
+    viewport: { width: params.size.width, height: params.size.height },
+    ...(isMobile
+      ? {
+          isMobile: true,
+          hasTouch: true,
+          deviceScaleFactor: 2,
+        }
+      : {}),
+  });
+
+  let screenshotBuffer: Buffer;
+  let layout: MeasuredLayout;
+  let stateIssues: Issue[] = [];
+  let defects: TextDefectFindings;
+  let fontFailures: FontLoadFailure[] = [];
+
+  try {
+    const page = await context.newPage();
+    await page.setContent(params.docHtml, { waitUntil: "load" });
+    if (params.familiesToCheck.length > 0) {
+      fontFailures = await page.evaluate(
+        checkFontsLoaded,
+        params.familiesToCheck
+      );
+    }
+    await page.evaluate(() => document.fonts?.ready);
+
+    screenshotBuffer = (await page.screenshot({
+      fullPage: true,
+      type: "png",
+    })) as Buffer;
+
+    layout = await page.evaluate(measureDocument);
+    defects = await page.evaluate(detectTextDefects);
+
+    if (params.isComponent) {
+      stateIssues = await findIdenticalStates(
+        page,
+        params.docId,
+        params.docStates && params.docStates.length > 0
+          ? params.docStates
+          : ["default"]
+      );
+    }
+  } finally {
+    await context.close();
+  }
+
+  return {
+    screenshotBuffer,
+    layout,
+    stateIssues,
+    defects,
+    fontFailures,
+  };
+}
+
 export async function renderTarget(
   store: DesignStore,
-  input: RenderTargetInput
+  input: RenderTargetInput,
+  options?: RenderTargetOptions
 ): Promise<RenderTargetResult> {
+  const attemptTimeoutMs = options?.attemptTimeoutMs ?? 60000;
+  const launch = options?.launch ?? launchBrowser;
   const project = await store.readProject();
   const tokens = await store.readTokens();
   const componentsFile = await store.readComponents();
@@ -466,7 +619,7 @@ export async function renderTarget(
   const rendersDir = path.join(store.designDir, "renders");
   await fsPromises.mkdir(rendersDir, { recursive: true });
 
-  const { browser, close } = await launchBrowser();
+  let currentBrowser: LaunchedBrowser = await launch();
 
   const newEntries: RenderIndexEntry[] = [];
   const pngBuffers: Buffer[] = [];
@@ -511,53 +664,67 @@ export async function renderTarget(
                 measureHook: true,
               });
 
-          const isMobile = viewport === "mobile";
-          const context = await browser.newContext({
-            viewport: { width: size.width, height: size.height },
-            ...(isMobile
-              ? {
-                  isMobile: true,
-                  hasTouch: true,
-                  deviceScaleFactor: 2,
-                }
-              : {}),
-          });
+          const renderParams: RenderOnceParams = {
+            viewport,
+            size,
+            docHtml,
+            familiesToCheck,
+            isComponent: doc.isComponent,
+            docId: doc.id,
+            docStates: doc.states,
+          };
 
-          let screenshotBuffer: Buffer;
-          let layout: MeasuredLayout;
-          let stateIssues: Issue[] = [];
-          let defects: TextDefectFindings;
-          let fontFailures: FontLoadFailure[] = [];
-
+          let renderResult: RenderOnceResult;
           try {
-            const page = await context.newPage();
-            await page.setContent(docHtml, { waitUntil: "load" });
-            if (familiesToCheck.length > 0) {
-              fontFailures = await page.evaluate(
-                checkFontsLoaded,
-                familiesToCheck
-              );
+            renderResult = await withDeadline(
+              renderOnce(currentBrowser.browser, renderParams),
+              attemptTimeoutMs
+            );
+          } catch (err: unknown) {
+            if (!isRenderTimeoutOrBrowserClosed(err)) {
+              throw err;
             }
-            await page.evaluate(() => document.fonts?.ready);
-
-            screenshotBuffer = (await page.screenshot({
-              fullPage: true,
-              type: "png",
-            })) as Buffer;
-
-            layout = await page.evaluate(measureDocument);
-            defects = await page.evaluate(detectTextDefects);
-
-            if (doc.isComponent) {
-              stateIssues = await findIdenticalStates(
-                page,
-                doc.id,
-                doc.states && doc.states.length > 0 ? doc.states : ["default"]
+            const oldBrowser = currentBrowser;
+            currentBrowser = {
+              browser: undefined as unknown as Browser,
+              close: async () => {},
+            };
+            await safeCloseBrowser(oldBrowser.close);
+            try {
+              currentBrowser = await withDeadline(
+                launch(),
+                attemptTimeoutMs
               );
+            } catch (launchErr: unknown) {
+              if (isRenderTimeoutOrBrowserClosed(launchErr)) {
+                throw new Error(
+                  `Render of ${doc.id} at ${viewport} ${theme} timed out twice; the browser froze. Call render_check again, or render one viewport and theme at a time.`
+                );
+              }
+              throw launchErr;
             }
-          } finally {
-            await context.close();
+            try {
+              renderResult = await withDeadline(
+                renderOnce(currentBrowser.browser, renderParams),
+                attemptTimeoutMs
+              );
+            } catch (secondErr: unknown) {
+              if (isRenderTimeoutOrBrowserClosed(secondErr)) {
+                throw new Error(
+                  `Render of ${doc.id} at ${viewport} ${theme} timed out twice; the browser froze. Call render_check again, or render one viewport and theme at a time.`
+                );
+              }
+              throw secondErr;
+            }
           }
+
+          const {
+            screenshotBuffer,
+            layout,
+            stateIssues,
+            defects,
+            fontFailures,
+          } = renderResult;
 
           const metrics = computeLayoutMetrics(layout);
           const evalPath = doc.isComponent
@@ -642,7 +809,7 @@ export async function renderTarget(
       });
     }
   } finally {
-    await close();
+    await safeCloseBrowser(currentBrowser.close);
   }
 
   const mutex = getDirMutex(store.designDir);

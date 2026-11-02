@@ -1128,6 +1128,183 @@ describe("renderTarget text defects (real Chromium)", realChromium, () => {
       )
     ).toBe(true);
   });
+
+  describe("timeout and retry", () => {
+    it("retries with a new browser when the first attempt hangs", async () => {
+      const close1 = vi.fn().mockResolvedValue(undefined);
+      const browser1 = {
+        newContext: vi.fn().mockReturnValue(new Promise(() => {})),
+      };
+
+      const mockPage = {
+        setContent: vi.fn().mockResolvedValue(undefined),
+        evaluate: vi.fn().mockImplementation(async (fn: unknown) => {
+          if (
+            typeof fn === "function" &&
+            fn.toString().includes("document.fonts")
+          ) {
+            return undefined;
+          }
+          if (typeof fn === "function" && fn.name === "detectTextDefects") {
+            return noDefects;
+          }
+          return currentLayout;
+        }),
+        screenshot: vi.fn().mockResolvedValue(fakePngBuffer),
+      };
+      const context2 = {
+        newPage: vi.fn().mockResolvedValue(mockPage),
+        close: vi.fn().mockResolvedValue(undefined),
+      };
+      const close2 = vi.fn().mockResolvedValue(undefined);
+      const browser2 = {
+        newContext: vi.fn().mockResolvedValue(context2),
+      };
+
+      const launch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          browser: browser1 as unknown as import("playwright-core").Browser,
+          close: close1,
+        })
+        .mockResolvedValueOnce({
+          browser: browser2 as unknown as import("playwright-core").Browser,
+          close: close2,
+        });
+
+      const result = await renderTarget(
+        store,
+        {
+          target: { kind: "screen", id: "home" },
+          viewports: ["desktop"],
+          theme: "light",
+        },
+        {
+          attemptTimeoutMs: 50,
+          launch,
+        }
+      );
+
+      expect(result.entries).toHaveLength(1);
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(close1).toHaveBeenCalledTimes(1);
+      expect(close2).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails with timed out twice when both attempts hang", async () => {
+      const close1 = vi.fn().mockResolvedValue(undefined);
+      const browser1 = {
+        newContext: vi.fn().mockReturnValue(new Promise(() => {})),
+      };
+      const close2 = vi.fn().mockResolvedValue(undefined);
+      const browser2 = {
+        newContext: vi.fn().mockReturnValue(new Promise(() => {})),
+      };
+
+      const launch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          browser: browser1 as unknown as import("playwright-core").Browser,
+          close: close1,
+        })
+        .mockResolvedValueOnce({
+          browser: browser2 as unknown as import("playwright-core").Browser,
+          close: close2,
+        });
+
+      await expect(
+        renderTarget(
+          store,
+          {
+            target: { kind: "screen", id: "home" },
+            viewports: ["desktop"],
+            theme: "light",
+          },
+          {
+            attemptTimeoutMs: 50,
+            launch,
+          }
+        )
+      ).rejects.toThrow(/timed out twice/);
+
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(close1).toHaveBeenCalledTimes(1);
+      expect(close2).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not retry on a non-timeout error and propagates it", async () => {
+      const mockPage = {
+        setContent: vi
+          .fn()
+          .mockRejectedValue(new Error("Document parsing failed")),
+        evaluate: vi.fn(),
+        screenshot: vi.fn(),
+      };
+      const context = {
+        newPage: vi.fn().mockResolvedValue(mockPage),
+        close: vi.fn().mockResolvedValue(undefined),
+      };
+      const close1 = vi.fn().mockResolvedValue(undefined);
+      const browser1 = {
+        newContext: vi.fn().mockResolvedValue(context),
+      };
+      const launch = vi.fn().mockResolvedValue({
+        browser: browser1 as unknown as import("playwright-core").Browser,
+        close: close1,
+      });
+
+      await expect(
+        renderTarget(
+          store,
+          {
+            target: { kind: "screen", id: "home" },
+            viewports: ["desktop"],
+            theme: "light",
+          },
+          {
+            attemptTimeoutMs: 50,
+            launch,
+          }
+        )
+      ).rejects.toThrow("Document parsing failed");
+
+      expect(launch).toHaveBeenCalledTimes(1);
+      expect(close1).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails with timed out twice when relaunch hangs after a first timeout", async () => {
+      const close1 = vi.fn().mockResolvedValue(undefined);
+      const browser1 = {
+        newContext: vi.fn().mockReturnValue(new Promise(() => {})),
+      };
+
+      const launch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          browser: browser1 as unknown as import("playwright-core").Browser,
+          close: close1,
+        })
+        .mockReturnValueOnce(new Promise(() => {}));
+
+      await expect(
+        renderTarget(
+          store,
+          {
+            target: { kind: "screen", id: "home" },
+            viewports: ["desktop"],
+            theme: "light",
+          },
+          {
+            attemptTimeoutMs: 50,
+            launch,
+          }
+        )
+      ).rejects.toThrow(/timed out twice/);
+
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(close1).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 describe("renderTarget fonts (real Chromium)", realChromium, () => {
