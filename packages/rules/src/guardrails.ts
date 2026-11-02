@@ -95,7 +95,7 @@ export const BUILTIN_FORBID_PATTERNS: Record<string, string> = {
   "text-shadow": "text-shadow",
   important: "!\\s*important",
   emoji: "\\p{Extended_Pictographic}",
-  "inline-font-family": "font-family\\s*:",
+  "inline-font-family": "font-family\\s*:(?!\\s*var\\()",
 };
 
 export interface GuardrailScreen {

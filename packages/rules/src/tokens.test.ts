@@ -5,6 +5,7 @@ import {
   relativeLuminance,
   parseColor,
   parsePx,
+  countAccentTokens,
 } from "./tokens.js";
 import { flattenTokens } from "./schema.js";
 import type { TokensFile } from "./schema.js";
@@ -752,6 +753,47 @@ describe("tokens validator", () => {
       );
       expect(accentIssues).toHaveLength(1);
       expect(accentIssues[0].severity).toBe("warning");
+    });
+
+    it("counts base plus hover, pressed, subtle, disabled, focus and on-base as 1 accent", () => {
+      const tokens: TokensFile = {
+        color: {
+          accent: {
+            base: { $value: "#0066cc" },
+            hover: { $value: "#0055bb" },
+            pressed: { $value: "#004499" },
+            subtle: { $value: "#eef6ff" },
+            disabled: { $value: "#cccccc" },
+            focus: { $value: "#0077dd" },
+            "on-base": { $value: "#ffffff" },
+          },
+        },
+      };
+      expect(countAccentTokens(tokens)).toBe(1);
+    });
+
+    it("counts base plus secondary as 2 accents", () => {
+      const tokens: TokensFile = {
+        color: {
+          accent: {
+            base: { $value: "#0066cc" },
+            secondary: { $value: "#9900cc" },
+          },
+        },
+      };
+      expect(countAccentTokens(tokens)).toBe(2);
+    });
+
+    it("counts a token named online as an accent", () => {
+      const tokens: TokensFile = {
+        color: {
+          accent: {
+            base: { $value: "#0066cc" },
+            online: { $value: "#00cc66" },
+          },
+        },
+      };
+      expect(countAccentTokens(tokens)).toBe(2);
     });
   });
 

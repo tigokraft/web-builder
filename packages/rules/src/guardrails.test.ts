@@ -615,6 +615,51 @@ describe("validateGuardrails", () => {
       expect(result.ok).toBe(false);
     });
 
+    it("inline-font-family forbids literal families like Inter or \"Inter\" but permits var() token usage", () => {
+      const components: ComponentsFile = {
+        components: [
+          {
+            id: "token-usage",
+            name: "Token Usage",
+            description: "Using token variable",
+            variants: [],
+            states: [],
+            tokens: [],
+            html: '<p style="font-family: var(--font-family-sans)">Text</p>',
+          },
+          {
+            id: "literal-inter",
+            name: "Literal Inter",
+            description: "Using literal family Inter",
+            variants: [],
+            states: [],
+            tokens: [],
+            html: '<p style="font-family: Inter">Text</p>',
+          },
+          {
+            id: "literal-quoted-inter",
+            name: "Literal Quoted Inter",
+            description: 'Using literal family "Inter"',
+            variants: [],
+            states: [],
+            tokens: [],
+            html: '<p style=\'font-family:"Inter"\'>Text</p>',
+          },
+        ],
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        forbid: [{ id: "inline-font-family", description: "No inline font family" }],
+      };
+      const result = validateGuardrails(guardrails, emptyTokens, components);
+      const forbidIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-forbid"
+      );
+      expect(forbidIssues.find((i) => i.path === "components.token-usage.html")).toBeUndefined();
+      expect(forbidIssues.find((i) => i.path === "components.literal-inter.html")).toBeDefined();
+      expect(forbidIssues.find((i) => i.path === "components.literal-quoted-inter.html")).toBeDefined();
+    });
+
     it("matches forbid patterns against screens with path screens.ID.html", () => {
       const screens = [
         {

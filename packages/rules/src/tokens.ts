@@ -123,11 +123,27 @@ export function countAccentTokens(
       const namePart = parts[2];
       if (namePart !== undefined) {
         const name = namePart.toLowerCase();
-        const isExcluded =
+        const isState =
           name.includes("hover") ||
           name.includes("pressed") ||
           name.includes("subtle") ||
-          name.includes("muted");
+          name.includes("muted") ||
+          name.includes("disabled") ||
+          name.includes("focus") ||
+          name.includes("active") ||
+          name.includes("selected");
+
+        const isForeground =
+          name === "fg" ||
+          name === "foreground" ||
+          name === "contrast" ||
+          name === "text";
+
+        const isOnVariant =
+          /^on[-_]/i.test(namePart) ||
+          /^[oO]n[A-Z]/.test(namePart);
+
+        const isExcluded = isState || isForeground || isOnVariant;
 
         if (!isExcluded) {
           accentCount++;
