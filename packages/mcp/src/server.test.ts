@@ -332,6 +332,95 @@ describe("design-agent MCP server", () => {
     expect(parsed.issues.length).toBeGreaterThan(0);
   });
 
+  it("with guardrails maxAccents 1, tokens with two distinct accent hues make tokens_set report guardrail-accents and await_review return error, while base, hover, disabled open gate normally", async () => {
+    await setAndApproveGuardrails(client, reviews, {
+      version: 1,
+      color: { maxAccents: 1 },
+    });
+    await setAndApproveFonts(client, reviews);
+
+    const tokensWithTwoAccents = {
+      ...completeTokens,
+      color: {
+        ...completeTokens.color,
+        accent: {
+          base: { $value: "#0066cc", $type: "color" },
+          secondary: { $value: "#9900cc", $type: "color" },
+        },
+      },
+    };
+
+    const tokensRes = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: tokensWithTwoAccents },
+    });
+    expect(tokensRes.isError).toBeFalsy();
+    const contentItem = tokensRes.content[0] as { text: string };
+    const parsedTokens = JSON.parse(
+      contentItem.text.slice(contentItem.text.indexOf("\n\n") + 2)
+    );
+    expect(parsedTokens.ok).toBe(false);
+    expect(
+      parsedTokens.issues.some(
+        (i: { rule: string; severity: string }) =>
+          i.rule === "guardrail-accents" && i.severity === "error"
+      )
+    ).toBe(true);
+
+    const reviewRes = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens" },
+    });
+    expect(reviewRes.isError).toBe(true);
+    const reviewContent = reviewRes.content[0] as { text: string };
+    expect(reviewContent.text).toContain('Cannot open review gate "tokens"');
+    const parsedReview = JSON.parse(
+      reviewContent.text.slice(reviewContent.text.indexOf("\n\n") + 2)
+    );
+    expect(
+      parsedReview.issues.some(
+        (i: { rule: string; severity: string }) =>
+          i.rule === "guardrail-accents" && i.severity === "error"
+      )
+    ).toBe(true);
+
+    const tokensWithStateVariants = {
+      ...completeTokens,
+      color: {
+        ...completeTokens.color,
+        accent: {
+          base: { $value: "#0066cc", $type: "color" },
+          hover: { $value: "#0055bb", $type: "color" },
+          disabled: { $value: "#cccccc", $type: "color" },
+        },
+      },
+    };
+
+    const tokensRes2 = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: tokensWithStateVariants, replace: true },
+    });
+    expect(tokensRes2.isError).toBeFalsy();
+    const contentItem2 = tokensRes2.content[0] as { text: string };
+    const parsedTokens2 = JSON.parse(
+      contentItem2.text.slice(contentItem2.text.indexOf("\n\n") + 2)
+    );
+    expect(
+      parsedTokens2.issues.some(
+        (i: { rule: string }) => i.rule === "guardrail-accents"
+      )
+    ).toBe(false);
+
+    const waitPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens", timeoutSeconds: 5 },
+    });
+    const pending = await waitForPendingReview(reviews, "tokens");
+    await reviews.submitReview(pending.id, "approved");
+    const openRes = await waitPromise;
+    expect(openRes.isError).toBeFalsy();
+  });
+
   it("reply_comment containing seamless is rejected", async () => {
     const replyRes = await client.callTool({
       name: "reply_comment",
@@ -3179,5 +3268,75 @@ describe("design-agent MCP server fonts", () => {
       path: "font.family.heading",
     });
     expect(validateRes["ok"]).toBe(false);
+  });
+
+  it("with guardrails maxAccents 1, tokens with two distinct accent hues report issue and block await_review tokens, while state variants pass", async () => {
+    await setAndApproveGuardrails(client, reviews, {
+      version: 1,
+      color: { maxAccents: 1 },
+    });
+    await setAndApproveFonts(client, reviews);
+
+    const twoAccentsTokens = {
+      ...completeTokens,
+      color: {
+        ...completeTokens.color,
+        accent: {
+          base: { $value: "#0066cc", $type: "color" },
+          secondary: { $value: "#9900cc", $type: "color" },
+        },
+      },
+    };
+
+    const setRes = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: twoAccentsTokens, replace: true },
+    });
+    expect(setRes.isError).toBeFalsy();
+    const setJson = jsonOf(setRes);
+    const issues = setJson["issues"] as Array<{
+      rule: string;
+      severity: string;
+      path: string;
+    }>;
+    expect(issues.some((i) => i.rule === "guardrail-accents")).toBe(true);
+
+    const reviewErr = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens", timeoutSeconds: 1 },
+    });
+    expect(reviewErr.isError).toBe(true);
+    expect(textOf(reviewErr)).toContain('Cannot open review gate "tokens"');
+    expect(textOf(reviewErr)).toContain("guardrails");
+
+    const singleAccentTokens = {
+      ...completeTokens,
+      color: {
+        ...completeTokens.color,
+        accent: {
+          base: { $value: "#0066cc", $type: "color" },
+          hover: { $value: "#0055bb", $type: "color" },
+          disabled: { $value: "#cccccc", $type: "color" },
+        },
+      },
+    };
+
+    const setRes2 = await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: singleAccentTokens, replace: true },
+    });
+    expect(setRes2.isError).toBeFalsy();
+    const setJson2 = jsonOf(setRes2);
+    const issues2 = setJson2["issues"] as Array<{ rule: string }>;
+    expect(issues2.some((i) => i.rule === "guardrail-accents")).toBe(false);
+
+    const waitPromise = client.callTool({
+      name: "await_review",
+      arguments: { gate: "tokens", timeoutSeconds: 5 },
+    });
+    const pending = await waitForPendingReview(reviews, "tokens");
+    await reviews.submitReview(pending.id, "approved");
+    const openRes = await waitPromise;
+    expect(openRes.isError).toBeFalsy();
   });
 });

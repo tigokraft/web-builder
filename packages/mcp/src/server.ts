@@ -123,6 +123,17 @@ function componentCopyErrors(componentsFile: ComponentsFile): CopyIssue[] {
   });
 }
 
+function isTokenGuardrailIssue(issue: Issue): boolean {
+  return (
+    issue.rule === "guardrail-radius" ||
+    issue.rule === "guardrail-accents" ||
+    issue.rule === "guardrail-fonts" ||
+    issue.path.startsWith("color.") ||
+    issue.path.startsWith("radius.") ||
+    issue.path.startsWith("font.")
+  );
+}
+
 function findLatestSubmittedReview(
   reviews: Review[],
   gate: ReviewGate
@@ -1220,13 +1231,25 @@ export function createServer({
         const platforms = project?.platforms ?? ["web"];
         const tokenValidation = validateTokens(finalTokens, platforms);
         const fontIssues = validateFontsApproved(finalTokens, fontsFile);
-        const validation =
-          fontIssues.length > 0
-            ? {
-                ok: false,
-                issues: [...tokenValidation.issues, ...fontIssues],
-              }
-            : tokenValidation;
+        let guardrailTokenIssues: Issue[] = [];
+        if (guardrails) {
+          const emptyComponents: ComponentsFile = { components: [] };
+          const guardrailRes = validateGuardrails(
+            guardrails,
+            finalTokens,
+            emptyComponents
+          );
+          guardrailTokenIssues = guardrailRes.issues.filter(isTokenGuardrailIssue);
+        }
+        const allIssues = [
+          ...tokenValidation.issues,
+          ...fontIssues,
+          ...guardrailTokenIssues,
+        ];
+        const validation = {
+          ok: allIssues.every((i) => i.severity !== "error"),
+          issues: allIssues,
+        };
         const errors = validation.issues.filter(
           (i) => i.severity === "error"
         ).length;
@@ -1694,12 +1717,30 @@ export function createServer({
           (i) => i.severity === "error"
         );
 
-        if (args.gate === "tokens" && tokenErrors.length > 0) {
-          return formatError(
-            `Cannot open review gate "tokens": tokens validation has ${tokenErrors.length} error(s). Fix them first.`,
-            tokenErrors,
-            "Fix validation errors before requesting review; the gate cannot open with errors."
-          );
+        if (args.gate === "tokens") {
+          const guardrails = await store.readGuardrails();
+          let guardrailTokenErrors: Issue[] = [];
+          if (guardrails) {
+            const tokens = await store.readTokens();
+            const emptyComponents: ComponentsFile = { components: [] };
+            const guardrailRes = validateGuardrails(
+              guardrails,
+              tokens ?? {},
+              emptyComponents
+            );
+            guardrailTokenErrors = guardrailRes.issues.filter(
+              (i) => i.severity === "error" && isTokenGuardrailIssue(i)
+            );
+          }
+
+          const combinedErrors = [...tokenErrors, ...guardrailTokenErrors];
+          if (combinedErrors.length > 0) {
+            return formatError(
+              `Cannot open review gate "tokens": validation has ${combinedErrors.length} error(s) across tokens and guardrails. Fix them first.`,
+              combinedErrors,
+              "Fix validation errors before requesting review; the gate cannot open with errors."
+            );
+          }
         }
 
         if (args.gate === "kit") {
