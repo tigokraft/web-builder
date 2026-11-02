@@ -45,7 +45,6 @@ Save guardrails during stage 3 (Guardrails).
     "version": 1,
     "fonts": {
       "maxFamilies": 2,
-      "allowedFamilies": ["Inter", "Newsreader"],
       "severity": "error"
     },
     "radius": {
@@ -77,9 +76,51 @@ Save guardrails during stage 3 (Guardrails).
 }
 ```
 
+## fonts_search
+
+Search the curated catalog (about 100 open-licensed Google Fonts families) during stage 4 (Fonts). All parameters are optional. `class` is one of `humanist-sans`, `geometric-sans`, `neo-grotesque`, `grotesque`, `transitional-serif`, `old-style-serif`, `didone`, `slab-serif`, `glyphic`, `mono`, `display`, `script`. `role` is one of `text`, `ui`, `display`, `mono`, `data`. `voice` tags: `neutral`, `technical`, `friendly`, `editorial`, `elegant`, `warm`, `playful`, `authoritative`, `calm`, `bold`, `retro`, `literary`, `geometric`, `humanist`. Entries carry `id`, `family`, `class`, `roles`, `voice`, `weightRange`, `hasItalic`, `xHeightRatio`, `axes`, and `notes`.
+
+```json
+{
+  "class": "humanist-sans",
+  "role": "text",
+  "voice": ["calm", "friendly"],
+  "subsets": ["latin"],
+  "limit": 10
+}
+```
+
+## fonts_pair
+
+Rank heading/body pairs. Each result has `score` (0 to 100), `verdict` (`accept` at 70 or above, `warn` at 50 to 69, `reject` below 50), `reasons`, and `sizeAdjust` (set when x-heights differ a lot). Same-family choices are valid and score up to about 80. Narrow the field with `headingIds` and `bodyIds`.
+
+```json
+{
+  "voice": ["calm", "editorial"],
+  "subsets": ["latin"],
+  "dataHeavy": false,
+  "limit": 5
+}
+```
+
+## fonts_set
+
+Save the font choice. `heading`, `body`, and optional `mono` take catalog ids or family names. Requires approved guardrails. Families must be in `guardrails.fonts.allowedFamilies` when that list is set. Pairs with a `reject` verdict are refused. Downloads WOFF2 files and the license into `design/fonts` and writes `design/fonts.json`. Call `await_review` with gate `fonts` afterwards.
+
+```json
+{
+  "heading": "Newsreader",
+  "body": "Inter",
+  "rationale": "Compared Newsreader/Inter, Fraunces/Inter, and Inter alone. Fraunces rejected: too playful for a calm brief. Single-family Inter rejected: no contrast between headings and prose.",
+  "voice": ["calm", "editorial"],
+  "subsets": ["latin"],
+  "dataHeavy": false
+}
+```
+
 ## tokens_set
 
-Write design tokens during stage 4 (Tokens). Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
+Write design tokens during stage 5 (Tokens). Refused until the `fonts` gate is approved. Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
 
 ```json
 {
@@ -130,7 +171,7 @@ Write design tokens during stage 4 (Tokens). Merges by default; pass `"replace":
 
 ## component_upsert
 
-Create or update a kit component during stage 5 (Kit). Every declared state must look different from default. The component html is rendered once per state inside a wrapper div with class `state-NAME` and attribute `data-state="NAME"`.
+Create or update a kit component during stage 6 (Kit). Every declared state must look different from default. The component html is rendered once per state inside a wrapper div with class `state-NAME` and attribute `data-state="NAME"`.
 
 ```json
 {
@@ -164,7 +205,7 @@ Remove a component from the kit by ID.
 
 ## screen_upsert
 
-Create or update a screen during stage 6 (Screens). Set `profile` to `marketing`, `dashboard`, or `mobile`.
+Create or update a screen during stage 7 (Screens). Set `profile` to `marketing`, `dashboard`, or `mobile`.
 
 ```json
 {
@@ -273,7 +314,7 @@ Submit self-critique for kit or screen. Requires matching render hash. The hash 
 
 ## await_review
 
-Request human review at a gate (`guardrails`, `tokens`, `kit`, or `screens`). Refuses to open a gate while user comments are unanswered; reply to every open thread with `reply_comment` before retrying.
+Request human review at a gate (`guardrails`, `fonts`, `tokens`, `kit`, or `screens`). Refuses to open a gate while user comments are unanswered; reply to every open thread with `reply_comment` before retrying.
 
 ```json
 {
@@ -283,7 +324,7 @@ Request human review at a gate (`guardrails`, `tokens`, `kit`, or `screens`). Re
 
 ## get_feedback
 
-Check for open and unsent canvas review comments between gates. Takes no parameters. Comment targets include kind `"kit"` with id `"kit"` for kit-wide notes.
+Check for open and unsent canvas review comments between gates. Takes no parameters. Comment targets include kind `"kit"` with id `"kit"` for kit-wide notes and kind `"font"` with id `heading`, `body`, or `mono` for font notes.
 
 ```json
 {}

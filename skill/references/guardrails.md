@@ -7,7 +7,7 @@ Guardrails define machine-enforced constraints in `design/guardrails.json`. They
 `design/guardrails.json` requires top-level `version: 1` and supports six optional sections:
 
 - `version`: Literal `1` (required).
-- `fonts`: `maxFamilies` (number), `allowedFamilies` (string array), `severity` (`"error"` | `"warning"`).
+- `fonts`: `maxFamilies` (number), `allowedFamilies` (string array, normally unset), `severity` (`"error"` | `"warning"`).
 - `radius`: `maxPx` (number), `allowedPx` (number array), `severity` (`"error"` | `"warning"`). Pill radii (>= 9999px) are exempt.
 - `color`: `maxAccents` (number), `severity` (`"error"` | `"warning"`).
 - `layout`: `profile` (`"marketing"` | `"dashboard"` | `"mobile"` as project default), optional `profiles` map (`marketing`, `dashboard`, `mobile`) for per-profile threshold overrides, `minWhitespaceRatio` (number 0 to 1), `maxDistinctFontSizes` (number), `maxAlignmentEdges` (number), `maxDistinctColors` (number), `severity` (`"error"` | `"warning"`).
@@ -31,7 +31,7 @@ Rules not modeled as explicit schema fields (such as font weight counts or banni
 ## Severity Semantics
 
 - Guardrails are evaluated during `validate` and `render_check`.
-- Explicit guardrail rules default to `"error"` severity. Violations block review gates (`guardrails`, `tokens`, `kit`, `screens`).
+- Explicit guardrail rules default to `"error"` severity. Violations block review gates (`guardrails`, `fonts`, `tokens`, `kit`, `screens`).
 - Sections or rules configured with `severity: "warning"` report issues without blocking gates.
 - Layout metrics without explicit thresholds or profile defaults report as warnings. Defining thresholds escalates violations to that section's configured severity (default `"error"`).
 - Plain-language `notes` cannot be checked automatically; verify them exclusively through the self-critique loop (`critique_submit`).
@@ -48,7 +48,7 @@ When `pattern` is omitted in a `forbid` entry, `validateGuardrails` resolves the
 
 ## Deriving Guardrails from Brief and Inspiration
 
-- **Fonts**: Set `maxFamilies` to 1 or 2; list concrete family names in `allowedFamilies`. Put weight limits in `notes` or rely on `validate` (`font-weights`).
+- **Fonts**: Set `maxFamilies` to 1 or 2. Leave `allowedFamilies` unset unless the user named required families; the `fonts` gate decides the families, and `fonts_set` rejects families outside `allowedFamilies` when it is set. Put weight limits in `notes` or rely on `validate` (`font-weights`).
 - **Radius**: Set `maxPx` and `allowedPx` matching reference traits (e.g., `maxPx: 0, allowedPx: [0]` for editorial; `maxPx: 4, allowedPx: [0, 2, 4]` for dense dashboards).
 - **Color**: Set `maxAccents` (default 1). State dark background preferences (e.g. no pure black) in `notes`.
 - **Layout**: Select `profile` (`marketing`, `dashboard`, `mobile`) and supply explicit thresholds where stricter density is needed.
@@ -68,7 +68,6 @@ Project default layout profile is `dashboard`. Screens override profile via `scr
   "version": 1,
   "fonts": {
     "maxFamilies": 2,
-    "allowedFamilies": ["Inter", "Newsreader"],
     "severity": "error"
   },
   "radius": {
@@ -116,7 +115,6 @@ Project default layout profile is `dashboard`. Screens override profile via `scr
   "version": 1,
   "fonts": {
     "maxFamilies": 2,
-    "allowedFamilies": ["Newsreader", "Inter"],
     "severity": "error"
   },
   "radius": {
@@ -175,7 +173,6 @@ Project default layout profile is `dashboard`. Screens override profile via `scr
   "version": 1,
   "fonts": {
     "maxFamilies": 1,
-    "allowedFamilies": ["Inter"],
     "severity": "error"
   },
   "radius": {

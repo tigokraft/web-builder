@@ -13,6 +13,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Never write app UI before the UI kit passes `validate` and the user approves it at the kit gate.
 - Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
+- Fonts come only from the curated catalog via `fonts_set`; no other families, no CDN links.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
 - Every declared state must look different from default.
@@ -33,20 +34,31 @@ Ask for references: Pinterest boards (user connects their account; only their ow
 - **Exit Condition**: User confirms which concrete traits to retain.
 
 ### 3. Guardrails
-Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`.
+Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). Set `fonts.maxFamilies`; leave `fonts.allowedFamilies` unset unless the user named required families, since the `fonts` gate decides the families. `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`.
 - **Tools**: Call `guardrails_set`. Call `await_review` for gate `guardrails`.
-- **Exit Condition**: User approves the `guardrails` gate before tokens are set.
+- **Exit Condition**: User approves the `guardrails` gate before fonts are set.
 
-### 4. Tokens
+### 4. Fonts
+Requires approved guardrails. Derive from the brief: voice tags (for example `calm`, `technical`, `editorial`), subsets (the languages the product ships), and `dataHeavy` (tables, money, metrics). Call `fonts_pair` with them; call `fonts_search` to widen the field when the ranked pairs are weak or too similar. Choose one family or a heading/body pair; add mono only if the product shows code or ids. Write a `rationale` naming what was compared and rejected. Call `fonts_set`, then `await_review` for gate `fonts`. See [references/fonts.md](references/fonts.md) for scoring, verdicts, and specimen review.
+
+After approval:
+- `font.family` tokens use exactly the approved families, each with its fallback stack.
+- Apply `sizeAdjust` when `fonts_pair` returned one (CSS `size-adjust` or `font-size-adjust` on the heading).
+- Use `font-variant-numeric: tabular-nums` for money and tables; when `dataHeavy`, prefer a body font whose features include `tnum`.
+- **Tools**: Call `fonts_pair`. Call `fonts_search` as needed. Call `fonts_set`. Call `await_review` for gate `fonts`.
+- **Exit Condition**: User approves the `fonts` gate before tokens are set.
+
+### 5. Tokens
 Build primitives first, then semantic tokens in light and dark modes:
 - `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.divider.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
 - `space.*`, `radius.*`, `font.*`, `size.control.*`, `shadow.*`, `motion.*`
 `tokens_set` merges by default; `replace: true` replaces the whole file; the result lists groups added, changed, removed.
+`tokens_set` is refused until the `fonts` gate is approved; `validate` reports `font-not-approved` for a `font.family` token that uses a family that was not approved.
 `validate` rule `tokens-incomplete` requires tokens under `color.text`, `color.surface` or `color.bg`, `font.family`, `font.size`, `space` or `spacing`, and `radius`.
 - **Tools**: Call `tokens_set`. Fix every `validate` error. Call `canvas_open`, then call `await_review` for gate `tokens`.
 - **Exit Condition**: `validate` passes with zero errors and user approves the `tokens` gate.
 
-### 5. Kit
+### 6. Kit
 Build components in this exact order:
 1. button
 2. icon button
@@ -70,12 +82,12 @@ End with: call `render_check` with viewports desktop and mobile so components ar
 - **Tools**: Call `component_upsert` for each component. Call `validate`. Call `render_check`. Call `critique_submit` with target `{ kind: "kit", id: "kit" }` and the latest render hash. Call `await_review` for gate `kit`.
 - **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
-### 6. Screens
+### 7. Screens
 Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
 - **Tools**: Call `screen_upsert` for each screen. Call `render_check`. Call `critique_submit` for each screen with its latest render hash. Call `await_review` for gate `screens`.
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
-### 7. Build
+### 8. Build
 Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation. Recommend the lint plugin for CI.
 - **Tools**: Call `export` with target format (`css`, `tailwind`, `swift`, `compose`). Call `validate`.
 - **Exit Condition**: UI implementation matches screens, preview routes load in canvas iframes, and `validate` passes.
@@ -86,11 +98,13 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 - When `await_review` returns pending, call `await_review` again.
 - After a changes decision, call `get_feedback` before editing and again right before calling `await_review`; reply to every open thread with `reply_comment`.
 - `await_review` refuses to open a gate while user comments are unanswered and lists them.
+- Gates open in order: `guardrails`, `fonts`, `tokens`, `kit`, `screens`.
+- The canvas shows a font specimen board for the `fonts` gate; the reviewer can comment on a font (comment target kind `font`, id `heading`, `body`, or `mono`).
 - Call `get_feedback` between gates to inspect unblocked user notes or comments.
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 
@@ -121,6 +135,8 @@ If the design-agent MCP server is unavailable, manage files and gates manually:
 - Store design data directly under repository `design/`:
   - `design/project.json`
   - `design/guardrails.json`
+  - `design/fonts.json`
+  - `design/fonts/`
   - `design/tokens.json` (in W3C DTCG format)
   - `design/components.json`
   - `design/screens/`
