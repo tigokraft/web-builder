@@ -18,6 +18,7 @@ import {
 } from "@design-agent/rules";
 import { tokensToCss } from "./css.js";
 import { buildFontFaceCss, servedFontUrl } from "./fonts/css.js";
+import { ingestUpload, MAX_UPLOAD_BYTES, readUploads } from "./fonts/upload.js";
 import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex } from "./render/render.js";
@@ -329,6 +330,7 @@ export async function startHttpServer(
         );
 
         const fontsStatus = computeFontsStatus(fonts, comments);
+        const fontUploads = (await readUploads(store)).uploads;
 
         const critiques = critiquesFile.critiques;
 
@@ -378,6 +380,7 @@ export async function startHttpServer(
           guardrailsStatus,
           fonts,
           fontsStatus,
+          fontUploads,
           critiques,
           renders,
           currentHashes,
@@ -501,6 +504,44 @@ export async function startHttpServer(
 
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Inspiration file not found" }));
+        return;
+      }
+
+      // POST /api/fonts/uploads?name=<file name>: a font file dropped on the
+      // specimen board, sent as the raw request body.
+      if (method === "POST" && pathname === "/api/fonts/uploads") {
+        const name = parsedUrl.searchParams.get("name")?.trim() || "font";
+        let size = 0;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.length;
+          if (size > MAX_UPLOAD_BYTES) {
+            res.writeHead(413, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Font file is larger than 20 MB" }));
+            return;
+          }
+          chunks.push(buf);
+        }
+        try {
+          const { record } = await ingestUpload(
+            store,
+            [{ name, bytes: Buffer.concat(chunks) }],
+            { via: "canvas" }
+          );
+          res.writeHead(201, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              id: record.id,
+              family: record.family,
+              license: record.license.id,
+              warnings: record.license.warnings,
+            })
+          );
+        } catch (err: unknown) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
         return;
       }
 

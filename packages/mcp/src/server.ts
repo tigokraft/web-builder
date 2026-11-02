@@ -42,8 +42,10 @@ import {
   validateFontsApproved,
   validateGuardrails,
   validateTokens,
+  uploadPairingFont,
+  uploadUseBlocker,
 } from "@design-agent/rules";
-import type { PairingBrief } from "@design-agent/rules";
+import type { PairingBrief, PairingFont, UploadRecord } from "@design-agent/rules";
 import { type ExportFormat, exportTokens } from "./export.js";
 import type { ReviewService } from "./reviews.js";
 import { type DesignStore, ScreenSchema } from "./storage.js";
@@ -57,7 +59,8 @@ import { readRenderIndex, renderTarget } from "./render/render.js";
 import { buildFontFaceCss, relativeFontUrl } from "./fonts/css.js";
 import { downloadFontFamily, type DownloadFonts } from "./fonts/download.js";
 import { fetchFontSources, type FetchFontSources } from "./fonts/source.js";
-import { customizeFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
+import { customizeFonts, uploadFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
+import { readUploads } from "./fonts/upload.js";
 import { fontsHash, guardrailsHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
 import { findUnansweredComments } from "./unanswered.js";
@@ -245,6 +248,23 @@ function resolveFont(
   const needle = idOrFamily.trim().toLowerCase();
   return families.find(
     (f) => f.id.toLowerCase() === needle || f.family.toLowerCase() === needle
+  );
+}
+
+/** A font chosen for a role: a catalog record or a described upload. */
+interface Candidate {
+  id: string;
+  family: string;
+  roles: FontRecord["roles"];
+  pairing: PairingFont;
+  record?: FontRecord;
+  upload?: UploadRecord;
+}
+
+function findUpload(uploads: UploadRecord[], idOrFamily: string): UploadRecord | undefined {
+  const needle = idOrFamily.trim().toLowerCase();
+  return uploads.find(
+    (u) => u.id.toLowerCase() === needle || u.family.toLowerCase() === needle
   );
 }
 
@@ -621,7 +641,7 @@ export function createServer({
     {
       title: "Search Fonts",
       description:
-        'Search the curated font catalog by class, role, voice, subsets, features, or a substring of id, family or notes. Returns a compact list; use fonts_pair to rank pairings. Call during the fonts stage.\nExample: {"class": "humanist-sans", "role": "text", "voice": ["friendly"], "limit": 10}',
+        'Search the curated font catalog and described uploads by class, role, voice, subsets, features, or a substring of id, family or notes. Returns a compact list (uploads have source "upload" and their license); uploads still missing class, roles and voice are listed under undescribed. Use fonts_pair to rank pairings. Call during the fonts stage.\nExample: {"class": "humanist-sans", "role": "text", "voice": ["friendly"], "limit": 10}',
       inputSchema: {
         class: FontClassSchema.optional().describe("Font class filter"),
         role: FontRoleSchema.optional().describe(
@@ -657,7 +677,16 @@ export function createServer({
     async (args) => {
       try {
         const query = args.query?.trim().toLowerCase();
-        const matches = catalogFamilies().filter((f) => {
+        const uploads = (await readUploads(store)).uploads;
+        const uploadLicense = new Map(uploads.map((u) => [u.id, u.license.id]));
+        const pool: Array<PairingFont & { notes: string }> = [
+          ...catalogFamilies(),
+          ...uploads.flatMap((u) => {
+            const p = uploadPairingFont(u);
+            return p ? [{ ...p, notes: u.meta?.notes ?? "" }] : [];
+          }),
+        ];
+        const matches = pool.filter((f) => {
           if (args.class && f.class !== args.class) return false;
           if (args.role && !f.roles.includes(args.role)) return false;
           if (
@@ -697,10 +726,14 @@ export function createServer({
           axes: f.axes.map((a) => a.tag),
           features: f.features,
           notes: f.notes,
+          ...(uploadLicense.has(f.id) ? { source: "upload", license: uploadLicense.get(f.id) } : {}),
         }));
+        const undescribed = uploads
+          .filter((u) => !u.meta)
+          .map((u) => ({ id: u.id, family: u.family, license: u.license.id }));
         return formatResult(
-          `Found ${matches.length} font${matches.length === 1 ? "" : "s"}${matches.length > fonts.length ? ` (showing ${fonts.length})` : ""}.`,
-          { total: matches.length, fonts }
+          `Found ${matches.length} font${matches.length === 1 ? "" : "s"}${matches.length > fonts.length ? ` (showing ${fonts.length})` : ""}.${undescribed.length > 0 ? ` ${undescribed.length} upload${undescribed.length === 1 ? " needs" : "s need"} class, roles and voice (fonts_upload with id).` : ""}`,
+          { total: matches.length, fonts, ...(undescribed.length > 0 ? { undescribed } : {}) }
         );
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -714,7 +747,7 @@ export function createServer({
     {
       title: "Rank Font Pairs",
       description:
-        'Rank heading and body font pairings from the catalog for a brief. Rejected pairs are omitted. A pair with sizeAdjust needs that size-adjust factor on the body face. Call during the fonts stage.\nExample: {"voice": ["editorial", "calm"], "dataHeavy": false, "limit": 5}',
+        'Rank heading and body font pairings from the catalog and described uploads for a brief. Rejected pairs are omitted. A pair with sizeAdjust needs that size-adjust factor on the body face. Call during the fonts stage.\nExample: {"voice": ["editorial", "calm"], "dataHeavy": false, "limit": 5}',
       inputSchema: {
         voice: z
           .preprocess(stringList, z.array(FontVoiceSchema))
@@ -752,7 +785,11 @@ export function createServer({
           ...(args.subsets ? { subsets: args.subsets } : {}),
           ...(args.dataHeavy !== undefined ? { dataHeavy: args.dataHeavy } : {}),
         };
-        const pairs = rankPairs(catalogFamilies(), brief, {
+        const uploadFonts = (await readUploads(store)).uploads.flatMap((u) => {
+          const p = uploadPairingFont(u);
+          return p ? [p] : [];
+        });
+        const pairs = rankPairs([...catalogFamilies(), ...uploadFonts], brief, {
           limit: args.limit,
           ...(args.headingIds ? { headingIds: args.headingIds } : {}),
           ...(args.bodyIds ? { bodyIds: args.bodyIds } : {}),
@@ -780,7 +817,7 @@ export function createServer({
     {
       title: "Set Fonts",
       description:
-        'Choose heading, body and optional mono fonts from the catalog (ids or family names), download the font files and licenses into design/fonts, and write fonts.json. Requires approved guardrails. Rejected pairs are refused; use fonts_pair first. Afterwards call await_review with gate "fonts". Tokens can only use the approved families.\nExample: {"heading": "fraunces", "body": "inter", "rationale": "Editorial heading with a neutral UI body."}',
+        'Choose heading, body and optional mono fonts from the catalog or from described uploads (ids such as upload:acme-sans, or family names), download catalog font files and licenses into design/fonts, and write fonts.json. Requires approved guardrails. Rejected pairs are refused; use fonts_pair first. An upload whose license is not OFL, Apache or UFL needs licenseConfirmed: true after the user confirms they hold a web-font license. Afterwards call await_review with gate "fonts". Tokens can only use the approved families.\nExample: {"heading": "fraunces", "body": "inter", "rationale": "Editorial heading with a neutral UI body."}',
       inputSchema: {
         heading: z.string().min(1).describe("Heading font id or family name"),
         body: z.string().min(1).describe("Body font id or family name"),
@@ -806,6 +843,10 @@ export function createServer({
           .boolean()
           .optional()
           .describe("Data-heavy brief; scoring prefers tabular figures"),
+        licenseConfirmed: z
+          .boolean()
+          .optional()
+          .describe("The user confirmed a web-font license for uploaded fonts that are not OFL, Apache or UFL"),
       },
     },
     async (args) => {
@@ -842,25 +883,50 @@ export function createServer({
         }
 
         const families = catalogFamilies();
+        const uploads = (await readUploads(store)).uploads;
         const resolved: Array<[string, string]> = [
           ["heading", args.heading],
           ["body", args.body],
           ...(args.mono ? [["mono", args.mono] as [string, string]] : []),
         ];
-        const records: Record<string, FontRecord> = {};
+        const records: Record<string, Candidate> = {};
         for (const [slot, query] of resolved) {
           const record = resolveFont(families, query);
-          if (!record) {
+          const upload = record ? undefined : findUpload(uploads, query);
+          if (!record && !upload) {
             return formatError(
-              `Cannot set fonts: ${slot} font "${query}" is not in the catalog.`,
+              `Cannot set fonts: ${slot} font "${query}" is not in the catalog or the uploads.`,
               [],
-              "Call fonts_search to find a catalog id or family name."
+              "Call fonts_search to find a catalog id, upload id or family name."
             );
           }
-          records[slot] = record;
+          if (record) {
+            records[slot] = { id: record.id, family: record.family, roles: record.roles, pairing: record, record };
+            continue;
+          }
+          const up = upload as UploadRecord;
+          const pairing = uploadPairingFont(up);
+          if (!pairing) {
+            return formatError(
+              `Cannot set fonts: upload "${up.id}" has no class, roles and voice yet.`,
+              [],
+              `Call fonts_upload with id "${up.id}", class, roles and voice, then call fonts_set again.`
+            );
+          }
+          const blocker = uploadUseBlocker(up, args.licenseConfirmed ?? false);
+          if (blocker) {
+            return formatError(
+              `Cannot set fonts: ${blocker}`,
+              [],
+              up.license.embeddable
+                ? "Ask the user whether they hold a web-font license for it; if yes, call fonts_set again with licenseConfirmed: true."
+                : "Choose another font; this one may not be embedded in web pages."
+            );
+          }
+          records[slot] = { id: up.id, family: up.family, roles: pairing.roles, pairing, upload: up };
         }
-        const heading = records["heading"] as FontRecord;
-        const body = records["body"] as FontRecord;
+        const heading = records["heading"] as Candidate;
+        const body = records["body"] as Candidate;
         const mono = records["mono"];
 
         if (mono && !mono.roles.includes("mono")) {
@@ -896,7 +962,7 @@ export function createServer({
           ...(args.subsets ? { subsets: args.subsets } : {}),
           ...(args.dataHeavy !== undefined ? { dataHeavy: args.dataHeavy } : {}),
         };
-        const pair = scorePair(heading, body, brief);
+        const pair = scorePair(heading.pairing, body.pairing, brief);
         if (pair.verdict === "reject") {
           return formatError(
             `Cannot set fonts: ${heading.id} + ${body.id} scored ${pair.score} (reject): ${pair.reasons.join("; ")}.`,
@@ -912,8 +978,9 @@ export function createServer({
 
         const subsets = args.subsets ?? DEFAULT_FONT_SUBSETS;
         const distinct: FontRecord[] = [];
-        for (const record of [heading, body, ...(mono ? [mono] : [])]) {
-          if (!distinct.some((d) => d.id === record.id)) distinct.push(record);
+        for (const chosen of [heading, body, ...(mono ? [mono] : [])]) {
+          const record = chosen.record;
+          if (record && !distinct.some((d) => d.id === record.id)) distinct.push(record);
         }
         const downloaded = new Map<
           string,
@@ -939,7 +1006,26 @@ export function createServer({
           }
         }
 
-        const toPick = (record: FontRecord): FontPick => {
+        const toPick = (chosen: Candidate): FontPick => {
+          if (chosen.upload) {
+            const up = chosen.upload;
+            const confirmed = !up.license.modifiable;
+            return {
+              id: up.id,
+              family: up.family,
+              fallback: fallbackStack(up.meta?.class ?? "neo-grotesque"),
+              files: up.files.map((f) => ({ path: f.path, style: f.style, weight: f.weight })),
+              license: { id: up.license.id, file: up.license.file },
+              source: "upload",
+              ...(confirmed
+                ? {
+                    licenseWarning: `License ${up.license.id}: the user confirmed a web-font license; the font must not be modified.`,
+                    licenseConfirmed: true,
+                  }
+                : {}),
+            };
+          }
+          const record = chosen.record as FontRecord;
           const dl = downloaded.get(record.id) as {
             files: FontPick["files"];
             licenseFile: string;
@@ -989,6 +1075,10 @@ export function createServer({
           (n, r) => n + (downloaded.get(r.id)?.files.length ?? 0),
           0
         );
+        const uploadWarnings = [heading, body, ...(mono ? [mono] : [])]
+          .map((c) => c.upload)
+          .filter((u): u is UploadRecord => u !== undefined && !u.license.modifiable)
+          .map((u) => `${u.family}: license ${u.license.id}, used as-is with the user's confirmation.`);
         const warning =
           pair.verdict === "warn"
             ? ` Warning: pairing scored ${pair.score} (warn); review the reasons.`
@@ -1006,6 +1096,7 @@ export function createServer({
             : {}),
           ...(pair.verdict === "warn" ? { warning: `Pairing scored ${pair.score} (warn).` } : {}),
           files: fileCount,
+          ...(uploadWarnings.length > 0 ? { licenseWarnings: [...new Set(uploadWarnings)] } : {}),
           instruction: 'Call await_review with gate "fonts".',
         });
       } catch (err: unknown) {
@@ -1065,6 +1156,52 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to customize font: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "fonts_upload",
+    {
+      title: "Upload Fonts",
+      description:
+        'Add the user\'s own font files (TTF, OTF or WOFF2) of one family from paths, or describe an upload (including one dropped on the canvas specimen board) with class, roles and voice so fonts_pair and fonts_set can use it. The license is read from the name table: OFL, Apache and UFL fonts can be used and customized; proprietary or unknown fonts are never modified and need licenseConfirmed on fonts_set; fonts whose fsType forbids embedding cannot be used. Files go to design/fonts/uploads/<slug>/.\nExample: {"paths": ["assets/fonts/AcmeSans-Regular.ttf", "assets/fonts/AcmeSans-Italic.ttf"], "class": "humanist-sans", "roles": ["text", "ui"], "voice": ["friendly", "calm"]}',
+      inputSchema: {
+        paths: z
+          .preprocess(stringList, z.array(z.string().min(1)))
+          .optional()
+          .describe("Font files of one family; relative paths start at the project root"),
+        id: z
+          .string()
+          .optional()
+          .describe("Existing upload id (upload:<slug>) or family to describe"),
+        class: FontClassSchema.optional().describe("Font class"),
+        roles: z
+          .preprocess(stringList, z.array(FontRoleSchema))
+          .optional()
+          .describe("Roles: text, ui, display, mono, data"),
+        voice: z
+          .preprocess(stringList, z.array(FontVoiceSchema))
+          .optional()
+          .describe("Voice tags"),
+        notes: z.string().optional().describe("Short notes on the face"),
+      },
+    },
+    async (args) => {
+      try {
+        return toolOutcome(
+          await uploadFonts(fontToolDeps, {
+            ...(args.paths ? { paths: args.paths } : {}),
+            ...(args.id !== undefined ? { id: args.id } : {}),
+            ...(args.class ? { class: args.class } : {}),
+            ...(args.roles ? { roles: args.roles } : {}),
+            ...(args.voice ? { voice: args.voice } : {}),
+            ...(args.notes !== undefined ? { notes: args.notes } : {}),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to upload fonts: ${message}`);
       }
     }
   );

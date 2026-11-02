@@ -8,6 +8,7 @@ import type { HttpServerInstance } from "./http.js";
 import { startHttpServer } from "./http.js";
 import { ReviewService } from "./reviews.js";
 import { DesignStore } from "./storage.js";
+import { interSubset } from "./fonts/testfont.js";
 
 describe("startHttpServer", () => {
   let tempDir: string;
@@ -500,6 +501,30 @@ describe("startHttpServer", () => {
         cssVars: string;
       };
       expect(json.cssVars).not.toContain("@font-face");
+    });
+  });
+
+  describe("font uploads", () => {
+    it("stores a dropped font and lists it in /api/state", async () => {
+      const res = await fetch(`${server.url}/api/fonts/uploads?name=${encodeURIComponent("Inter[opsz,wght].ttf")}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: interSubset(),
+      });
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ id: "upload:inter", family: "Inter" });
+      const state = (await (await fetch(`${server.url}/api/state`)).json()) as {
+        fontUploads: Array<{ id: string; via: string; meta: unknown }>;
+      };
+      expect(state.fontUploads).toEqual([expect.objectContaining({ id: "upload:inter", via: "canvas", meta: null })]);
+      const original = await fetch(`${server.url}/fonts/uploads/inter/original/${encodeURIComponent("Inter[opsz,wght].ttf")}`);
+      expect(original.status).toBe(200);
+    });
+
+    it("rejects files that are not fonts", async () => {
+      const res = await fetch(`${server.url}/api/fonts/uploads?name=notes.txt`, { method: "POST", body: "hello" });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toMatch(/not a TTF/);
     });
   });
 });

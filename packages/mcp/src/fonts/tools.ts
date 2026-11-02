@@ -6,6 +6,8 @@ import type {
   FontRecord,
   FontsFile,
   OpenFontLicense,
+  UploadMeta,
+  UploadRecord,
 } from "@design-agent/rules";
 import {
   checkCustomFamilyName,
@@ -18,7 +20,7 @@ import type { DesignStore } from "../storage.js";
 import { buildFontFaceCss, relativeFontUrl } from "./css.js";
 import { customizeFamily, type CustomizeOrigin, type CustomizeSourceFile } from "./customize.js";
 import type { FetchFontSources } from "./source.js";
-import { readUploads } from "./upload.js";
+import { describeUpload, ingestUpload, readUploads, type UploadInputFile } from "./upload.js";
 
 export type FontRole = "heading" | "body" | "mono";
 
@@ -267,4 +269,104 @@ export async function customizeFonts(deps: FontToolDeps, args: CustomizeArgs): P
       instruction: `Use "${args.family}" in font.family tokens, then call await_review with gate "fonts".`,
     },
   };
+}
+
+export interface UploadArgs {
+  paths?: string[];
+  id?: string;
+  class?: UploadMeta["class"];
+  roles?: UploadMeta["roles"];
+  voice?: UploadMeta["voice"];
+  notes?: string;
+}
+
+function uploadSummary(record: UploadRecord): { text: string; next: string } {
+  const lic = record.license;
+  const parts = [`${record.family} (${record.id}): ${record.files.length} face${record.files.length === 1 ? "" : "s"}, license ${lic.id}.`];
+  if (!lic.embeddable) parts.push("Its fsType forbids web embedding, so it cannot be used.");
+  else if (!lic.modifiable) parts.push("It cannot be customized; using it as-is needs the user's confirmation of a web-font license (fonts_set licenseConfirmed: true).");
+  const next = !lic.embeddable
+    ? "Tell the user this font cannot be embedded on the web and choose another."
+    : !record.meta
+      ? `Call fonts_upload with id "${record.id}", class, roles and voice, then fonts_pair or fonts_set.`
+      : lic.modifiable
+        ? `Use "${record.id}" in fonts_pair or fonts_set.`
+        : `Ask the user to confirm they hold a web-font license for ${record.family}, then call fonts_set with licenseConfirmed: true.`;
+  return { text: parts.join(" "), next };
+}
+
+function uploadData(record: UploadRecord, next: string, added?: string[]): Record<string, unknown> {
+  return {
+    id: record.id,
+    family: record.family,
+    license: {
+      id: record.license.id,
+      rfn: record.license.rfn,
+      modifiable: record.license.modifiable,
+      embeddable: record.license.embeddable,
+      evidence: record.license.evidence,
+      file: record.license.file,
+    },
+    ...(record.license.warnings.length > 0 ? { warnings: record.license.warnings } : {}),
+    files: record.files.map((f) => ({ path: f.path, style: f.style, weight: f.weight, outlines: f.outlines })),
+    ...(added ? { added } : {}),
+    axes: record.measured.axes.map((a) => `${a.tag} ${a.min}..${a.max}`),
+    features: record.measured.features,
+    subsets: record.measured.subsets,
+    described: record.meta !== null,
+    instruction: next,
+  };
+}
+
+/**
+ * fonts_upload: stores font files from paths (TTF, OTF, WOFF2) with their
+ * detected license, or describes an existing upload (class, roles, voice).
+ */
+export async function uploadFonts(deps: FontToolDeps, args: UploadArgs): Promise<ToolOutcome> {
+  const { store } = deps;
+  const hasPaths = (args.paths?.length ?? 0) > 0;
+  if (hasPaths === (args.id !== undefined)) {
+    return fail("Cannot upload fonts: pass either paths or id.", "Pass paths to add files, or id with class, roles and voice to describe an upload.");
+  }
+  const metaFields = [args.class, args.roles, args.voice];
+  const anyMeta = metaFields.some((v) => v !== undefined);
+  if (anyMeta && metaFields.some((v) => v === undefined || (Array.isArray(v) && v.length === 0))) {
+    return fail("Cannot upload fonts: class, roles and voice go together.", "Pass all three.");
+  }
+  const meta: UploadMeta | undefined = anyMeta
+    ? {
+        class: args.class as UploadMeta["class"],
+        roles: args.roles as UploadMeta["roles"],
+        voice: args.voice as UploadMeta["voice"],
+        notes: args.notes?.trim() ?? "",
+      }
+    : undefined;
+
+  if (args.id !== undefined) {
+    if (!meta) return fail("Cannot describe the upload: class, roles and voice are required with id.", "Pass class, roles and voice.");
+    try {
+      const record = await describeUpload(store, args.id, meta);
+      const { text, next } = uploadSummary(record);
+      return { ok: true, summary: `Described ${text} ${next}`, data: uploadData(record, next) };
+    } catch (err: unknown) {
+      return fail(`Cannot describe the upload: ${err instanceof Error ? err.message : String(err)}`, "Call fonts_search to list uploads.");
+    }
+  }
+
+  const files: UploadInputFile[] = [];
+  for (const p of args.paths ?? []) {
+    const abs = path.resolve(store.root, p);
+    try {
+      files.push({ name: path.basename(abs), bytes: await fsPromises.readFile(abs) });
+    } catch (err: unknown) {
+      return fail(`Cannot upload fonts: cannot read ${p}: ${err instanceof Error ? err.message : String(err)}`, "Check the path; relative paths start at the project root.");
+    }
+  }
+  try {
+    const { record, added } = await ingestUpload(store, files, { via: "tool", ...(meta ? { meta } : {}), ...(deps.now ? { now: deps.now() } : {}) });
+    const { text, next } = uploadSummary(record);
+    return { ok: true, summary: `Uploaded ${text} ${next}`, data: uploadData(record, next, added) };
+  } catch (err: unknown) {
+    return fail(`Cannot upload fonts: ${err instanceof Error ? err.message : String(err)}`, "Upload TTF, OTF or WOFF2 files of one family.");
+  }
 }
