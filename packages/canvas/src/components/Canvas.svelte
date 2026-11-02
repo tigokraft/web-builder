@@ -3,6 +3,8 @@
   import type { Snippet } from "svelte";
   import { store } from "../lib/canvas-state.svelte";
   import type { CanvasFrame } from "../lib/types";
+  import { boundsOf, fitTransform, FIT_PADDING } from "../lib/fit";
+  import type { Rect } from "../lib/fit";
   import Frame from "./Frame.svelte";
 
   interface CanvasProps {
@@ -28,48 +30,39 @@
   let initialX = 0;
   let initialY = 0;
 
-  export function fitToContent(padding = 48): void {
+  /** Frame rects using the rendered size, which can exceed the nominal size. */
+  function measuredRects(): Rect[] {
+    const slots = containerEl?.querySelectorAll<HTMLElement>(
+      ".canvas-frame-slot"
+    );
+    return frames.map((f, i) => {
+      const slot = slots?.[i];
+      return {
+        x: f.x,
+        y: f.y,
+        width: Math.max(f.width, slot?.offsetWidth ?? 0),
+        height: Math.max(f.height, slot?.offsetHeight ?? 0),
+      };
+    });
+  }
+
+  function applyFit(content: Rect | null, padding = FIT_PADDING): void {
+    if (!containerEl || !content) return;
+    const rect = containerEl.getBoundingClientRect();
+    const t = fitTransform(
+      content,
+      { width: rect.width, height: rect.height },
+      padding
+    );
+    if (t) store.canvasTransform = t;
+  }
+
+  export function fitToContent(padding = FIT_PADDING): void {
     if (!containerEl || frames.length === 0) {
       store.canvasTransform = { x: padding, y: padding, scale: 1 };
       return;
     }
-    const rect = containerEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    for (const f of frames) {
-      if (f.x < minX) minX = f.x;
-      if (f.y < minY) minY = f.y;
-      if (f.x + f.width > maxX) maxX = f.x + f.width;
-      if (f.y + f.height > maxY) maxY = f.y + f.height;
-    }
-
-    const contentW = maxX - minX;
-    const contentH = maxY - minY;
-
-    if (contentW <= 0 || contentH <= 0) {
-      store.canvasTransform = { x: padding, y: padding, scale: 1 };
-      return;
-    }
-
-    const availW = rect.width - padding * 2;
-    const availH = rect.height - padding * 2;
-
-    let scale = Math.min(availW / contentW, availH / contentH);
-    scale = Math.min(1, Math.max(0.1, scale));
-    scale = Math.round(scale * 100) / 100;
-
-    const centerX = minX + contentW / 2;
-    const centerY = minY + contentH / 2;
-
-    const x = Math.round(rect.width / 2 - centerX * scale);
-    const y = Math.round(rect.height / 2 - centerY * scale);
-
-    store.canvasTransform = { x, y, scale };
+    applyFit(boundsOf(measuredRects()), padding);
   }
 
   function panToFrame(target: CanvasFrame) {
@@ -91,6 +84,8 @@
     };
   }
 
+  let fittedSelection: unknown = null;
+
   $effect(() => {
     const sel = store.selection;
     if (!sel || !containerEl) return;
@@ -99,10 +94,18 @@
     const targetFrame = frames.find(
       (f) => f.id === sel.id && f.kind === sel.kind
     );
-    if (targetFrame) {
-      // panToFrame reads and writes canvasTransform; untrack to avoid a loop.
-      untrack(() => panToFrame(targetFrame));
+    if (!targetFrame) return;
+
+    if (targetFrame.kind === "screen") {
+      // Screens are wider than the viewport at 100%: fit once per selection so
+      // later frame updates do not undo the user's zoom or Fit.
+      if (sel === fittedSelection) return;
+      fittedSelection = sel;
+      untrack(() => applyFit(targetFrame));
+      return;
     }
+    // panToFrame reads and writes canvasTransform; untrack to avoid a loop.
+    untrack(() => panToFrame(targetFrame));
   });
 
   function zoomAround(viewportX: number, viewportY: number, newScale: number) {
