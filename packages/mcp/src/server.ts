@@ -53,6 +53,7 @@ import {
 } from "./capture/index.js";
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex, renderTarget } from "./render/render.js";
+import { buildFontFaceCss, relativeFontUrl } from "./fonts/css.js";
 import { downloadFontFamily, type DownloadFonts } from "./fonts/download.js";
 import { fontsHash, guardrailsHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
@@ -957,6 +958,13 @@ export function createServer({
           setAt: new Date().toISOString(),
         };
         await store.writeFonts(fontsFile);
+        const fontsDir = path.join(store.designDir, "fonts");
+        await fsPromises.mkdir(fontsDir, { recursive: true });
+        await fsPromises.writeFile(
+          path.join(fontsDir, "fonts.css"),
+          buildFontFaceCss(fontsFile, relativeFontUrl) + "\n",
+          "utf-8"
+        );
 
         const proj = await store.readProject();
         if (proj && (proj.stage === "brief" || proj.stage === "inspiration")) {

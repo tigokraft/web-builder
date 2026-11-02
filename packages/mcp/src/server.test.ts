@@ -2731,11 +2731,23 @@ describe("design-agent MCP server fonts", () => {
     );
     expect(fonts?.rationale).toBe("Warm heading, neutral body, mono for code.");
     expect(fonts?.pairing.score).toBeGreaterThan(0);
+
+    const css = await fsPromises.readFile(
+      path.join(store.designDir, "fonts", "fonts.css"),
+      "utf-8"
+    );
+    expect(css.match(/@font-face/g)).toHaveLength(3);
+    expect(css).toContain('font-family: "Fraunces";');
+    expect(css).toContain('src: url("./fraunces/fraunces.woff2") format("woff2");');
   });
 
-  it("fonts_set reports the download stub error cleanly and writes nothing", async () => {
+  it("fonts_set reports an unavailable downloader cleanly and writes nothing", async () => {
     await client.close();
-    await connect({ downloadFonts: undefined });
+    await connect({
+      downloadFonts: async () => {
+        throw new Error("FONT_DOWNLOAD_UNAVAILABLE: offline.");
+      },
+    });
     await setAndApproveGuardrails(client, reviews);
 
     const res = await client.callTool({
