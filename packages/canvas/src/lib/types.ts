@@ -1,3 +1,5 @@
+import type { FontsFile } from "@design-agent/rules";
+
 export type {
   Platform,
   Stage,
@@ -23,6 +25,9 @@ export type {
   IssueSeverity,
   Issue,
   ValidationResult,
+  FontPickFile,
+  FontPick,
+  FontsFile,
 } from "@design-agent/rules";
 
 export {
@@ -60,41 +65,6 @@ export type FontsStatus =
   | "approved"
   | "changed"
   | "changes-requested";
-
-export interface FontPickFile {
-  path: string;
-  style: string;
-  weight: number;
-  unicodeRange?: string;
-}
-
-export interface FontPick {
-  id: string;
-  family: string;
-  fallback: string;
-  class?: string;
-  files: FontPickFile[];
-  license: { id: string; file: string };
-}
-
-export interface FontPairing {
-  score: number;
-  verdict: "accept" | "warn" | "reject";
-  reasons: string[];
-  sizeAdjust?: number;
-}
-
-export interface FontsFile {
-  version: 1;
-  selection: {
-    heading: FontPick;
-    body: FontPick;
-    mono?: FontPick;
-  };
-  pairing: FontPairing;
-  rationale: string;
-  setAt: string;
-}
 
 export interface GuardrailsFonts {
   maxFamilies?: number;

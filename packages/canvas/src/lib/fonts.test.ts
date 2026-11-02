@@ -13,7 +13,7 @@ function pick(id: string, family: string, fallback: string): FontPick {
     id,
     family,
     fallback,
-    files: [{ path: `${id}/${id}.woff2`, style: "normal", weight: 400 }],
+    files: [{ path: `${id}/${id}.woff2`, style: "normal", weight: "400" }],
     license: { id: "OFL-1.1", file: `${id}/OFL.txt` },
   };
 }

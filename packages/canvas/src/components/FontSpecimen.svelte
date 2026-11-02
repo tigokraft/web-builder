@@ -145,12 +145,6 @@
           </header>
 
           <dl class="meta-list">
-            {#if target.pick.class}
-              <div class="meta-row">
-                <dt>Class</dt>
-                <dd>{target.pick.class}</dd>
-              </div>
-            {/if}
             <div class="meta-row">
               <dt>License</dt>
               <dd>{target.pick.license.id}</dd>
