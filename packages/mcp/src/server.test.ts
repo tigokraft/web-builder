@@ -13,6 +13,8 @@ import { ReviewService } from "./reviews.js";
 import { createServer } from "./server.js";
 import { DesignStore } from "./storage.js";
 import { fakeDownloadFonts, fixtureCatalog } from "./fonts/fixtures.js";
+import type { FetchFontSources } from "./fonts/source.js";
+import { interSubset } from "./fonts/testfont.js";
 
 async function waitForPendingReview(
   reviews: ReviewService,
@@ -2888,5 +2890,144 @@ describe("design-agent MCP server fonts", () => {
       path: "font.family.heading",
     });
     expect(validateRes["ok"]).toBe(false);
+  });
+});
+
+describe("design-agent MCP server font customization", () => {
+  let tempDir: string;
+  let store: DesignStore;
+  let reviews: ReviewService;
+  let client: Client;
+  const fetchSources: FetchFontSources = async (record) =>
+    record.files.map((f) => ({
+      filename: f.filename,
+      style: f.italic ? "italic" : "normal",
+      url: `https://raw.githubusercontent.com/google/fonts/${record.provenance.commit}/${record.dir}/${f.filename}`,
+      bytes: interSubset(),
+    }));
+
+  function textOf(res: Awaited<ReturnType<Client["callTool"]>>): string {
+    return (res.content as Array<{ text: string }>)[0]?.text ?? "";
+  }
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "design-agent-mcp-custom-"));
+    store = new DesignStore(tempDir);
+    reviews = new ReviewService(store);
+    const server = createServer({
+      store,
+      reviews,
+      getCanvasUrl: async () => "http://localhost:4777",
+      fontCatalog: fixtureCatalog,
+      downloadFonts: fakeDownloadFonts,
+      fetchFontSources: fetchSources,
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const operations = [
+    { op: "freeze", features: ["tnum"] },
+    { op: "instance", axes: { opsz: 14, wght: { min: 400, max: 700 } } },
+  ];
+
+  it("refuses before fonts are set", async () => {
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations },
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("no fonts file exists");
+  });
+
+  it("customizes a role, renames it, and re-opens the fonts gate", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations: JSON.stringify(operations) },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(textOf(res)).toContain('Customized Inter as "Ledger Text" for heading and body');
+
+    const fonts = await store.readFonts();
+    expect(fonts?.selection.body.id).toBe("custom:ledger-text");
+    expect(fonts?.selection.heading.family).toBe("Ledger Text");
+    expect(fonts?.selection.body.customized?.from).toMatchObject({ id: "inter", family: "Inter", source: "catalog" });
+    expect(fonts?.selection.body.customized?.operations.map((o) => o.op)).toEqual(["instance", "freeze"]);
+    expect(fonts?.selection.body.files).toEqual([
+      { path: "design/fonts/custom/ledger-text/ledger-text-normal.woff2", style: "normal", weight: "400 700" },
+    ]);
+    const dir = path.join(tempDir, "design", "fonts", "custom", "ledger-text");
+    expect((await fsPromises.readdir(dir)).sort()).toEqual([
+      "CHANGES.md",
+      "OFL.txt",
+      "ledger-text-normal.woff2",
+      "provenance.json",
+    ]);
+    const css = await fsPromises.readFile(path.join(tempDir, "design", "fonts", "fonts.css"), "utf-8");
+    expect(css).toContain('font-family: "Ledger Text"');
+    expect(css).toContain("./custom/ledger-text/ledger-text-normal.woff2");
+
+    const tokens = await client.callTool({ name: "tokens_set", arguments: { tokens: completeTokens } });
+    expect(tokens.isError).toBe(true);
+    expect(textOf(tokens)).toContain("fonts changed after approval");
+  });
+
+  it("starts again from the original and removes the previous custom folder", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    await client.callTool({ name: "fonts_customize", arguments: { role: "body", family: "Ledger Text", operations } });
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "heading", family: "Atlas Grotesk", operations: [{ op: "instance", axes: { wght: 700, opsz: 32 } }] },
+    });
+    expect(res.isError).toBeFalsy();
+    const fonts = await store.readFonts();
+    expect(fonts?.selection.heading.customized?.from.id).toBe("inter");
+    expect(fonts?.selection.body.family).toBe("Atlas Grotesk");
+    expect(fonts?.selection.heading.files[0]?.weight).toBe("700");
+    await expect(fsPromises.access(path.join(tempDir, "design", "fonts", "custom", "ledger-text"))).rejects.toThrow();
+  });
+
+  it("refuses names that reuse the original and failing operations, leaving fonts.json alone", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    const before = await store.readFonts();
+    const named = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Inter Tabular", operations },
+    });
+    expect(named.isError).toBe(true);
+    expect(textOf(named)).toContain('reuses "inter"');
+    const axis = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations: [{ op: "instance", axes: { wdth: 90 } }] },
+    });
+    expect(axis.isError).toBe(true);
+    expect(textOf(axis)).toContain("no wdth axis");
+    const duplicate = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations: [...operations, { op: "freeze", features: ["ss01"] }] },
+    });
+    expect(duplicate.isError).toBe(true);
+    expect(await store.readFonts()).toEqual(before);
+  });
+
+  it("refuses a name outside guardrails fonts.allowedFamilies", async () => {
+    await setAndApproveGuardrails(client, reviews, { version: 1, fonts: { allowedFamilies: ["Inter"] } });
+    await setAndApproveFonts(client, reviews);
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations },
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("fonts.allowedFamilies");
   });
 });

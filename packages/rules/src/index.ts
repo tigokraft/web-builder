@@ -14,3 +14,4 @@ export * from "./fonts/custom.js";
 export * from "./fonts/license.js";
 export * from "./fonts/naming.js";
 export * from "./fonts/upload.js";
+export * from "./fonts/unicode.js";

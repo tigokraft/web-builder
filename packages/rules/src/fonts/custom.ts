@@ -107,10 +107,12 @@ export const CustomizeOperationsSchema = z
   .min(1)
   .refine((ops) => new Set(ops.map((o) => o.op)).size === ops.length, {
     message: "each operation may appear once",
-  })
-  .transform((ops) =>
-    [...ops].sort((a, b) => OPERATION_ORDER.indexOf(a.op) - OPERATION_ORDER.indexOf(b.op))
-  );
+  });
+
+/** Operations sorted into pipeline order. */
+export function orderOperations(ops: CustomizeOperation[]): CustomizeOperation[] {
+  return [...ops].sort((a, b) => OPERATION_ORDER.indexOf(a.op) - OPERATION_ORDER.indexOf(b.op));
+}
 
 /** Licenses that allow modification and web embedding. */
 export const OPEN_FONT_LICENSES = ["OFL-1.1", "Apache-2.0", "UFL-1.0"] as const;

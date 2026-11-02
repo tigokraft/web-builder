@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import type { FontsFile, GuardrailsFile } from "@design-agent/rules";
+import type { FontPick, FontsFile, GuardrailsFile } from "@design-agent/rules";
 
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -27,11 +27,24 @@ export function guardrailsHash(guardrails: GuardrailsFile): string {
 
 export function fontsHash(fonts: FontsFile): string {
   const { heading, body, mono } = fonts.selection;
+  // Customizations and upload license confirmations change what is approved;
+  // the key is absent otherwise so earlier approvals keep their hash.
+  const extra = (pick: FontPick | undefined): unknown =>
+    pick && (pick.customized || pick.source === "upload")
+      ? {
+          family: pick.family,
+          operations: pick.customized?.operations,
+          customizedAt: pick.customized?.customizedAt,
+          licenseConfirmed: pick.licenseConfirmed,
+        }
+      : undefined;
+  const custom = { heading: extra(heading), body: extra(body), mono: extra(mono) };
   const json = stableStringify({
     heading: heading.id,
     body: body.id,
     mono: mono?.id,
     rationale: fonts.rationale,
+    custom: Object.values(custom).some((v) => v !== undefined) ? custom : undefined,
   });
   return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16);
 }

@@ -25,6 +25,7 @@ import type {
 import {
   ComponentSchema,
   CritiqueSchema,
+  CustomizeOperationsSchema,
   FontClassSchema,
   FontRoleSchema,
   FontVoiceSchema,
@@ -55,6 +56,8 @@ import { versionHash } from "./render/hash.js";
 import { readRenderIndex, renderTarget } from "./render/render.js";
 import { buildFontFaceCss, relativeFontUrl } from "./fonts/css.js";
 import { downloadFontFamily, type DownloadFonts } from "./fonts/download.js";
+import { fetchFontSources, type FetchFontSources } from "./fonts/source.js";
+import { customizeFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
 import { fontsHash, guardrailsHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
 import { findUnansweredComments } from "./unanswered.js";
@@ -70,6 +73,7 @@ export interface ServerContext {
   renderTarget?: typeof renderTarget;
   fontCatalog?: CatalogFile;
   downloadFonts?: DownloadFonts;
+  fetchFontSources?: FetchFontSources;
 }
 
 export function isRecord(val: unknown): val is Record<string, unknown> {
@@ -281,6 +285,7 @@ export function createServer({
   renderTarget: runRender = renderTarget,
   fontCatalog,
   downloadFonts = downloadFontFamily,
+  fetchFontSources: fetchSources = fetchFontSources,
 }: ServerContext): McpServer {
   const catalogFamilies = (): FontRecord[] =>
     (fontCatalog ?? getFontCatalog()).families;
@@ -1006,6 +1011,60 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to set fonts: ${message}`);
+      }
+    }
+  );
+
+  // Font customization and uploads (fonts wave 2).
+  const fontToolDeps: FontToolDeps = {
+    store,
+    catalog: catalogFamilies,
+    fetchSources,
+  };
+  const toolOutcome = (outcome: ToolOutcome) =>
+    outcome.ok
+      ? formatResult(outcome.summary, outcome.data)
+      : formatError(outcome.error, [], outcome.instruction);
+  const jsonList = (val: unknown): unknown => {
+    if (typeof val !== "string") return val;
+    try {
+      return JSON.parse(val);
+    } catch {
+      return val;
+    }
+  };
+
+  server.registerTool(
+    "fonts_customize",
+    {
+      title: "Customize Font",
+      description:
+        'Build a modified copy of the heading, body or mono font: instance pins or narrows variable axes, freeze bakes OpenType features (tnum, ss01, cv05) into the default glyphs, subset keeps named subsets, unicode ranges or text, spacing bakes tracking and per-character sidebearings (thousandths of an em). Operations run in that order whatever order they are given. The result gets the new family name (no word of the original name or its Reserved Font Names), lives in design/fonts/custom/<slug>/ with the license, CHANGES.md and provenance.json, and replaces the font in every role that used it. Only OFL, Apache and UFL fonts. Calling again starts from the original. Re-opens the fonts gate.\nExample: {"role": "body", "family": "Ledger Text", "operations": [{"op": "instance", "axes": {"wght": {"min": 400, "max": 700}, "opsz": 14}}, {"op": "freeze", "features": ["tnum", "ss01"]}, {"op": "subset", "subsets": ["latin", "latin-ext"]}, {"op": "spacing", "tracking": 10}]}',
+      inputSchema: {
+        role: z.enum(["heading", "body", "mono"]).describe("Which selected font to customize"),
+        family: z.string().min(1).describe("New family name for the modified font"),
+        operations: z
+          .preprocess(jsonList, CustomizeOperationsSchema)
+          .describe("instance, freeze, subset and spacing operations, each at most once"),
+        copyrightHolder: z
+          .string()
+          .optional()
+          .describe("Name added to the copyright notice for the modifications (default: the project authors)"),
+      },
+    },
+    async (args) => {
+      try {
+        return toolOutcome(
+          await customizeFonts(fontToolDeps, {
+            role: args.role,
+            family: args.family,
+            operations: args.operations,
+            ...(args.copyrightHolder ? { copyrightHolder: args.copyrightHolder } : {}),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to customize font: ${message}`);
       }
     }
   );

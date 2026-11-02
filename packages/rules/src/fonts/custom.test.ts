@@ -4,16 +4,17 @@ import {
   CustomizeOperationsSchema,
   describeOperation,
   isOpenLicense,
+  orderOperations,
 } from "./custom.js";
 
 describe("CustomizeOperationsSchema", () => {
   it("sorts operations into pipeline order", () => {
-    const ops = CustomizeOperationsSchema.parse([
+    const ops = orderOperations(CustomizeOperationsSchema.parse([
       { op: "spacing", tracking: 10 },
       { op: "subset", subsets: ["latin"] },
       { op: "freeze", features: ["tnum"] },
       { op: "instance", axes: { wght: { min: 400, max: 700 }, opsz: 14 } },
-    ]);
+    ]));
     expect(ops.map((o) => o.op)).toEqual(["instance", "freeze", "subset", "spacing"]);
   });
 
