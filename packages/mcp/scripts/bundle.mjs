@@ -41,6 +41,10 @@ await esbuild.build({
     "@modelcontextprotocol/sdk/*",
     "zod",
     "playwright-core",
+    "harfbuzzjs",
+    "harfbuzzjs/*",
+    "wawoff2",
+    "wawoff2/*",
   ],
 });
 
