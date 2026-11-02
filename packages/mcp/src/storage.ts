@@ -417,6 +417,26 @@ export class DesignStore {
     return validated;
   }
 
+  async removeInspiration(id: string): Promise<ProjectFile> {
+    const project = await this.readProject();
+    if (!project) {
+      const err = new Error("Project does not exist") as Error & { code: string };
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+    const index = project.inspiration.findIndex((item) => item.id === id);
+    if (index === -1) {
+      const err = new Error(`Inspiration item "${id}" not found`) as Error & {
+        code: string;
+      };
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+    project.inspiration.splice(index, 1);
+    await this.writeProject(project);
+    return project;
+  }
+
   async saveInspirationFile(fileName: string, data: Uint8Array): Promise<string> {
     const base = path.basename(fileName);
     const sanitized = base.replace(/[^a-zA-Z0-9._-]/g, "");

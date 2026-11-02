@@ -23,12 +23,25 @@ import { versionHash } from "./render/hash.js";
 import { readRenderIndex } from "./render/render.js";
 import type { ReviewService } from "./reviews.js";
 import type { DesignStore } from "./storage.js";
+import {
+  captureUrl,
+  type CaptureOptions,
+  type CaptureResult,
+} from "./capture/index.js";
+import {
+  addImageInspiration,
+  removeInspiration,
+  setInspirationRegions,
+  startUrlInspiration,
+  updateInspirationNotes,
+} from "./inspiration.js";
 
 export interface HttpServerOptions {
   store: DesignStore;
   reviews: ReviewService;
   port: number;
   staticDir: string;
+  captureFn?: (options: CaptureOptions) => Promise<CaptureResult>;
 }
 
 export interface HttpServerInstance {
@@ -51,6 +64,25 @@ const PatchCommentSchema = z.object({
 
 const SubmitReviewSchema = z.object({
   decision: ReviewDecisionSchema,
+});
+
+const PostInspirationImageSchema = z.object({
+  fileName: z.string(),
+  dataBase64: z.string(),
+  notes: z.string().optional(),
+});
+
+const PostInspirationUrlSchema = z.object({
+  url: z.string().regex(/^https?:\/\//, "URL must start with http:// or https://"),
+  notes: z.string().optional(),
+});
+
+const PutInspirationRegionsSchema = z.object({
+  regions: z.array(z.unknown()),
+});
+
+const PatchInspirationSchema = z.object({
+  notes: z.string(),
 });
 
 export type GuardrailsStatus =
@@ -258,7 +290,7 @@ async function listenWithRetry(
 export async function startHttpServer(
   options: HttpServerOptions
 ): Promise<HttpServerInstance> {
-  const { store, reviews, port, staticDir } = options;
+  const { store, reviews, port, staticDir, captureFn = captureUrl } = options;
   const sseClients = new Set<(kind: string) => void>();
   const sseResponses = new Set<http.ServerResponse>();
 
@@ -457,19 +489,88 @@ export async function startHttpServer(
         return;
       }
 
-      // 7. GET /api/inspiration/:id
+      // POST /api/inspiration/images
+      if (method === "POST" && pathname === "/api/inspiration/images") {
+        const body = await readJsonBody(req, 20 * 1024 * 1024);
+        const parsed = PostInspirationImageSchema.parse(body);
+        const buffer = Buffer.from(parsed.dataBase64, "base64");
+        const bytes = new Uint8Array(
+          buffer.buffer,
+          buffer.byteOffset,
+          buffer.byteLength
+        );
+        const result = await addImageInspiration(store, {
+          fileName: parsed.fileName,
+          bytes,
+          notes: parsed.notes,
+        });
+        res.writeHead(201, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+        return;
+      }
+
+      // POST /api/inspiration/urls
+      if (method === "POST" && pathname === "/api/inspiration/urls") {
+        const body = await readJsonBody(req);
+        const parsed = PostInspirationUrlSchema.parse(body);
+        const project = await store.readProject();
+        const platforms = project?.platforms ?? ["web"];
+        const { item } = await startUrlInspiration(store, {
+          url: parsed.url,
+          notes: parsed.notes,
+          platforms,
+          captureFn,
+        });
+        res.writeHead(202, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(item));
+        return;
+      }
+
+      // PUT /api/inspiration/:id/regions
+      const regionsMatch = pathname.match(
+        /^\/api\/inspiration\/([^/]+)\/regions$/
+      );
+      if (method === "PUT" && regionsMatch) {
+        const id = regionsMatch[1] ?? "";
+        const body = await readJsonBody(req);
+        const parsed = PutInspirationRegionsSchema.parse(body);
+        const item = await setInspirationRegions(store, id, parsed.regions);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(item));
+        return;
+      }
+
+      // GET, PATCH, DELETE /api/inspiration/:id
       const inspApiMatch = pathname.match(/^\/api\/inspiration\/([^/]+)$/);
-      if (method === "GET" && inspApiMatch) {
+      if (inspApiMatch) {
         const id = inspApiMatch[1] ?? "";
-        const capture = await store.readCapture(id);
-        if (!capture) {
-          res.writeHead(404, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "Capture not found" }));
+        if (method === "GET") {
+          const capture = await store.readCapture(id);
+          if (!capture) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Capture not found" }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(capture));
           return;
         }
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(capture));
-        return;
+
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          const parsed = PatchInspirationSchema.parse(body);
+          const item = await updateInspirationNotes(store, id, parsed.notes);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(item));
+          return;
+        }
+
+        if (method === "DELETE") {
+          await removeInspiration(store, id);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
       }
 
       // 7. GET /inspiration/:name

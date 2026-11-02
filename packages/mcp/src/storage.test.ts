@@ -277,6 +277,34 @@ describe("DesignStore", () => {
     expect(updated?.inspiration[0]?.id).toBe("insp-mood");
   });
 
+  it("removeInspiration drops item from project or throws when not found", async () => {
+    await expect(store.removeInspiration("insp-1")).rejects.toThrow("Project does not exist");
+
+    await store.writeProject({
+      name: "Demo",
+      platforms: ["web"],
+      stage: "inspiration",
+      inspiration: [
+        {
+          id: "insp-1",
+          kind: "image",
+          source: "mood.png",
+          traits: [],
+        },
+      ],
+    });
+
+    await expect(store.removeInspiration("insp-nonexistent")).rejects.toThrow(
+      'Inspiration item "insp-nonexistent" not found'
+    );
+
+    const projectAfterRemove = await store.removeInspiration("insp-1");
+    expect(projectAfterRemove.inspiration).toHaveLength(0);
+
+    const updated = await store.readProject();
+    expect(updated?.inspiration).toHaveLength(0);
+  });
+
   it("validate checks tokens and components, flagging empty tokens", async () => {
     await store.writeProject({
       name: "Demo",

@@ -1,8 +1,10 @@
 import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FontsFile, GuardrailsFile } from "@design-agent/rules";
+import type { CaptureOptions } from "./capture/index.js";
+import { encodePng } from "./image/index.js";
 import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 import type { HttpServerInstance } from "./http.js";
 import { startHttpServer } from "./http.js";
@@ -107,6 +109,210 @@ describe("startHttpServer", () => {
     const json = (await res.json()) as { error: string };
     expect(typeof json.error).toBe("string");
     expect(json.error).toContain("non-existent-id");
+  });
+
+  it("POST images returns 201 and the item shows up in GET /api/state, PUT regions returns 200, bad region returns 400, and DELETE returns 204", async () => {
+    await store.writeProject({
+      name: "Inspiration HTTP Project",
+      platforms: ["web"],
+      stage: "brief",
+      inspiration: [],
+    });
+
+    const pngBuf = encodePng({
+      width: 4,
+      height: 4,
+      data: new Uint8Array(4 * 4 * 4).fill(255),
+    });
+    const dataBase64 = pngBuf.toString("base64");
+
+    // 1. POST images returns 201 and suggested colors
+    const postRes = await fetch(`${server.url}/api/inspiration/images`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: "board.png",
+        dataBase64,
+        notes: "Board image inspiration",
+      }),
+    });
+    expect(postRes.status).toBe(201);
+    const postJson = (await postRes.json()) as {
+      item: { id: string; kind: string; source: string; notes?: string };
+      suggestedColors: { surface: string };
+    };
+    expect(postJson.item.id).toBeDefined();
+    expect(postJson.item.kind).toBe("image");
+    expect(postJson.suggestedColors.surface).toBeDefined();
+
+    // Verify it shows up in GET /api/state
+    const stateRes = await fetch(`${server.url}/api/state`);
+    expect(stateRes.status).toBe(200);
+    const stateJson = (await stateRes.json()) as {
+      project: { inspiration: Array<{ id: string }> };
+    };
+    expect(
+      stateJson.project.inspiration.some((i) => i.id === postJson.item.id)
+    ).toBe(true);
+
+    // 2. PUT regions returns 200
+    const putRes = await fetch(
+      `${server.url}/api/inspiration/${postJson.item.id}/regions`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          regions: [
+            {
+              id: "reg-1",
+              image: postJson.item.source,
+              tag: "hero",
+              note: "Hero banner",
+              x: 0,
+              y: 0,
+              width: 0.5,
+              height: 0.5,
+            },
+          ],
+        }),
+      }
+    );
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as {
+      regions: Array<{ id: string; tag: string }>;
+    };
+    expect(putJson.regions).toHaveLength(1);
+    expect(putJson.regions[0]?.id).toBe("reg-1");
+
+    // 3. bad region returns 400
+    const badRegionRes = await fetch(
+      `${server.url}/api/inspiration/${postJson.item.id}/regions`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          regions: [
+            {
+              id: "reg-bad",
+              image: "non-existent-source.png",
+              tag: "hero",
+              x: 0,
+              y: 0,
+              width: 0.5,
+              height: 0.5,
+            },
+          ],
+        }),
+      }
+    );
+    expect(badRegionRes.status).toBe(400);
+
+    // 4. PATCH notes returns 200
+    const patchRes = await fetch(
+      `${server.url}/api/inspiration/${postJson.item.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          notes: "Updated board notes",
+        }),
+      }
+    );
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as { notes: string };
+    expect(patchJson.notes).toBe("Updated board notes");
+
+    // 5. DELETE returns 204
+    const deleteRes = await fetch(
+      `${server.url}/api/inspiration/${postJson.item.id}`,
+      {
+        method: "DELETE",
+      }
+    );
+    expect(deleteRes.status).toBe(204);
+
+    const projectAfter = await store.readProject();
+    expect(
+      projectAfter?.inspiration.some((i) => i.id === postJson.item.id)
+    ).toBe(false);
+  });
+
+  it("POST urls with a fake captureFn that resolves returns 202 and the item later becomes captured", async () => {
+    await store.writeProject({
+      name: "URL Inspiration Project",
+      platforms: ["web"],
+      stage: "brief",
+      inspiration: [],
+    });
+
+    const fakeCaptureFn = vi
+      .fn()
+      .mockImplementation(async (opts: CaptureOptions) => {
+        return {
+          id: opts.id,
+          url: opts.url,
+          pages: [],
+          screenshots: [
+            {
+              path: `design/inspiration/${opts.id}-desktop.png`,
+              viewport: "desktop" as const,
+              url: opts.url,
+            },
+          ],
+          measured: {
+            color: {},
+            typography: {},
+            spacing: [],
+            radii: [],
+            shadows: [],
+          },
+          traits: ["clean", "minimal"],
+          suggested: {
+            tokens: {},
+            validation: { ok: true, issues: [] },
+          },
+          skipped: [],
+        };
+      });
+
+    const customServer = await startHttpServer({
+      store,
+      reviews,
+      port: 0,
+      staticDir,
+      captureFn: fakeCaptureFn,
+    });
+
+    try {
+      const postRes = await fetch(`${customServer.url}/api/inspiration/urls`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: "https://example.com/palette",
+          notes: "Sample site",
+        }),
+      });
+
+      expect(postRes.status).toBe(202);
+      const item = (await postRes.json()) as { id: string; status: string };
+      expect(item.id).toBeDefined();
+      expect(item.status).toBe("pending");
+
+      await vi.waitFor(
+        async () => {
+          const proj = await store.readProject();
+          const found = proj?.inspiration.find((i) => i.id === item.id);
+          if (!found || found.status !== "captured") {
+            throw new Error("Waiting for item to become captured");
+          }
+          expect(found.screenshots).toHaveLength(1);
+          expect(found.traits).toContain("clean");
+        },
+        { timeout: 5000, interval: 20 }
+      );
+    } finally {
+      await customServer.close();
+    }
   });
 
   it("traversal attempt on static returns index fallback not the file outside", async () => {
