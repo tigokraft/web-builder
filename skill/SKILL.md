@@ -13,7 +13,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Never write app UI before the UI kit passes `validate` and the user approves it at the kit gate.
 - Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
-- Fonts come only from the curated catalog via `fonts_set`; no other families, no CDN links.
+- Fonts come only from the curated catalog or the user's uploads via `fonts_set`; no other families, no CDN links.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
 - Every declared state must look different from default.
@@ -45,7 +45,11 @@ After approval:
 - `font.family` tokens use exactly the approved families, each with its fallback stack.
 - Apply `sizeAdjust` when `fonts_pair` returned one (on the heading's `@font-face` as the `size-adjust` descriptor, in percent: 1.03 becomes `103%`).
 - Use `font-variant-numeric: tabular-nums` for money and tables; when `dataHeavy`, prefer a body font whose features include `tnum`.
-- **Tools**: Call `fonts_pair`. Call `fonts_search` as needed. Call `fonts_set`. Call `await_review` for gate `fonts`.
+
+Customizing: call `fonts_customize` only when a baked file does something CSS cannot, or cuts the payload: features that must apply where no CSS reaches (`freeze`), a smaller variable range or a single weight (`instance`), only the shipped languages (`subset`), tracking a display face needs at every size (`spacing`). The result gets a new family name with no word of the original name or its Reserved Font Names, and the `fonts` gate must be approved again; then use the new name in `font.family` tokens. Only OFL, Apache and UFL fonts can be customized.
+
+Uploads: when the user supplies font files, call `fonts_upload` with their paths and the face's `class`, `roles` and `voice`. Files dropped on the canvas specimen board show in `fonts_search` under `undescribed`; describe them with `fonts_upload` and `id`. The license is read from the font. For a proprietary or unknown license, ask the user whether they hold a web-font license and pass `licenseConfirmed: true` to `fonts_set` only after they say yes; such fonts are never customized. A font whose fsType forbids embedding cannot be used. See [references/fonts.md](references/fonts.md).
+- **Tools**: Call `fonts_pair`. Call `fonts_search` as needed. Call `fonts_upload` for user fonts. Call `fonts_set`. Call `fonts_customize` as needed. Call `await_review` for gate `fonts`.
 - **Exit Condition**: User approves the `fonts` gate before tokens are set.
 
 ### 5. Tokens
@@ -104,7 +108,7 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 
@@ -136,7 +140,7 @@ If the design-agent MCP server is unavailable, manage files and gates manually:
   - `design/project.json`
   - `design/guardrails.json`
   - `design/fonts.json`
-  - `design/fonts/`
+  - `design/fonts/` (catalog downloads; `custom/` for customized fonts; `uploads/` and `uploads.json` for user fonts)
   - `design/tokens.json` (in W3C DTCG format)
   - `design/components.json`
   - `design/screens/`

@@ -1,6 +1,6 @@
 # Fonts
 
-The `fonts` gate picks the families before tokens exist. Fonts come only from the curated catalog (`fonts_search`, `fonts_pair`) and are saved with `fonts_set`.
+The `fonts` gate picks the families before tokens exist. Fonts come from the curated catalog (`fonts_search`, `fonts_pair`) or from the user's uploads (`fonts_upload`), are saved with `fonts_set`, and can be customized with `fonts_customize`.
 
 ## How a pair is scored
 
@@ -37,3 +37,50 @@ The canvas specimen board shows headings, body at the target measure, numerals i
 - Weights and contrast hold in dark mode.
 
 Reviewer comments on a font use target kind `font` with id `heading`, `body`, or `mono`.
+
+## Customizing a font
+
+`fonts_customize` builds a modified copy of the `heading`, `body` or `mono` font and replaces it in every role that used it. Operations, each at most once, always run in this order:
+
+1. `instance`: pin an axis (`"opsz": 14`) or narrow it (`"wght": {"min": 400, "max": 700}`). Pinning every axis gives a static font. The font's axes are listed by `fonts_search` (`axes`).
+2. `freeze`: make OpenType features the default glyphs, so they apply without `font-feature-settings`. Works for single and alternate substitutions (`tnum`, `onum`, `zero`, `ss01`, `cv05`); a feature built from ligature or contextual lookups is refused, so use CSS for it. `script` and `language` narrow it to one script.
+3. `subset`: keep named subsets (`latin`, `latin-ext`, `cyrillic`, `cyrillic-ext`, `greek`, `greek-ext`, `vietnamese`), CSS `unicodeRanges`, and `text`. Fonts are picked before screens exist, so `text` is for known strings; characters left out fall back to the next font.
+4. `spacing`: `tracking` in thousandths of an em, split over both sidebearings of every spacing glyph (marks keep theirs), plus per-character `sidebearings` deltas. TrueType outlines only.
+
+Prefer CSS when it is enough: `font-variation-settings`, `font-feature-settings` and `letter-spacing` leave the file untouched, so no rename applies.
+
+The new family name must not contain any word of the original family name or of its Reserved Font Names (the OFL forbids a modified font to use them). The files go to `design/fonts/custom/<slug>/` with the license, `CHANGES.md` (what changed, from which source) and `provenance.json`. Catalog fonts are rebuilt from the full TTF in the google/fonts repository at the catalog's pinned commit. Calling `fonts_customize` again starts from the original, not from the last result. The `fonts` gate opens again; update `font.family` tokens to the new name.
+
+```json
+{
+  "role": "body",
+  "family": "Ledger Text",
+  "operations": [
+    { "op": "instance", "axes": { "wght": { "min": 400, "max": 700 }, "opsz": 14 } },
+    { "op": "freeze", "features": ["tnum", "ss01"] },
+    { "op": "subset", "subsets": ["latin", "latin-ext"] },
+    { "op": "spacing", "tracking": 10 }
+  ]
+}
+```
+
+On the specimen board a customized role shows a "Customized" badge, its steps, and a toggle between the customized and the original font.
+
+## Uploaded fonts
+
+The user can give font files (TTF, OTF, WOFF2) by path or drop them on the specimen board. `fonts_upload` stores one family per call in `design/fonts/uploads/<slug>/` (originals, a WOFF2 per face, license text) and reads the license from the name table:
+
+- OFL, Apache or UFL: usable and customizable.
+- Proprietary or unknown: usable as-is only after the user confirms a web-font license (`fonts_set` with `licenseConfirmed: true`); never customized.
+- fsType "restricted" or "bitmap only" on a non-open font: cannot be used.
+
+Uploads need `class`, `roles` and `voice` (judge them from the specimen) before `fonts_pair` and `fonts_set` can use them; then refer to them by id (`upload:<slug>`) or family. For a dropped file, pass its `id` instead of `paths`.
+
+```json
+{
+  "paths": ["assets/fonts/AcmeSans-Regular.ttf", "assets/fonts/AcmeSans-Italic.ttf"],
+  "class": "humanist-sans",
+  "roles": ["text", "ui"],
+  "voice": ["friendly", "calm"]
+}
+```
