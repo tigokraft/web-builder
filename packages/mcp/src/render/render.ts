@@ -24,7 +24,12 @@ import {
   type FontLoadFailure,
 } from "../fonts/embed.js";
 import type { DesignStore } from "../storage.js";
-import { detectTextDefects, type TextDefectFindings } from "./defects.js";
+import {
+  MEASURE_ERROR_ABOVE,
+  MEASURE_WARN_ABOVE,
+  detectTextDefects,
+  type TextDefectFindings,
+} from "./defects.js";
 import { type RenderTargetKind, versionHash } from "./hash.js";
 import { measureDocument } from "./measure.js";
 
@@ -282,6 +287,17 @@ function defectIssues(
       path: evalPath,
       message: `Content is ${scrollWidth}px wide in a ${viewportWidth}px viewport ${where}, so the page scrolls sideways.`,
       fix: "Replace fixed widths with max-width: 100% or fluid units, add min-width: 0 to flex and grid children, and let rows wrap or stack at narrow widths.",
+    });
+  }
+  for (const m of findings.measures) {
+    if (m.chars <= MEASURE_WARN_ABOVE) continue;
+    const isError = m.chars > MEASURE_ERROR_ABOVE;
+    push({
+      rule: "measure",
+      severity: isError ? "error" : "warning",
+      path: evalPath,
+      message: `Text "${m.text}" runs about ${m.chars} characters per line over ${m.lines} lines ${where} (${isError ? `limit ${MEASURE_ERROR_ABOVE}` : `target ${MEASURE_WARN_ABOVE}`}).`,
+      fix: "Cap the text block with max-width: 66ch (a comfortable 45 to 75 characters per line), or raise its font size or split it into columns.",
     });
   }
   return issues;

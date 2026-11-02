@@ -2,7 +2,13 @@ export interface TextDefectFindings {
   overlaps: Array<{ a: string; b: string }>;
   clipped: Array<{ text: string; axis: "width" | "height" }>;
   overflow: { scrollWidth: number; viewportWidth: number } | null;
+  /** Multi-line prose blocks, longest measure first. */
+  measures: Array<{ chars: number; lines: number; text: string }>;
 }
+
+/** Characters per line above which prose is a warning, then an error. */
+export const MEASURE_WARN_ABOVE = 75;
+export const MEASURE_ERROR_ABOVE = 80;
 
 /**
  * In-page detector for text that collides, text that an overflow rule cuts off
@@ -20,6 +26,7 @@ export function detectTextDefects(): TextDefectFindings {
     overlaps: [],
     clipped: [],
     overflow: null,
+    measures: [],
   };
 
   // clientWidth, not innerWidth: with mobile emulation the layout viewport
@@ -243,6 +250,97 @@ export function detectTextDefects(): TextDefectFindings {
     seenClipped.add(key);
     findings.clipped.push({ text, axis });
   }
+
+  // Measure: characters per rendered line of prose. Paragraphs, and blocks
+  // whose own text wraps onto two or more lines. Navigation, controls, tables
+  // and code are not prose.
+  const MEASURE_SKIP = "nav, button, table, th, td, label, code, pre";
+  const MAX_MEASURED_CHARS = 3000;
+  const MAX_MEASURES = 10;
+
+  function proseTextNodes(el: HTMLElement): Text[] {
+    const nodes: Text[] = [];
+    if (el.tagName.toLowerCase() === "p") {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+        const owner = n.parentElement;
+        if (!owner || (n.nodeValue ?? "").trim().length === 0) continue;
+        if (flagsOf(owner).hidden || owner.closest(MEASURE_SKIP) !== null) continue;
+        nodes.push(n as Text);
+      }
+    } else {
+      for (let c = el.firstChild; c !== null; c = c.nextSibling) {
+        if (c.nodeType === 3 && (c.nodeValue ?? "").trim().length > 0) {
+          nodes.push(c as Text);
+        }
+      }
+    }
+    return nodes;
+  }
+
+  // Rendered characters per line. Collapsed and line-ending whitespace has no
+  // client rect, so it is not counted.
+  function charsPerLine(nodes: Text[]): number[] {
+    const lines: Array<{ top: number; bottom: number; count: number }> = [];
+    const range = document.createRange();
+    let seen = 0;
+    for (const node of nodes) {
+      const value = node.nodeValue ?? "";
+      for (let i = 0; i < value.length && seen < MAX_MEASURED_CHARS; i++) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const rect = range.getClientRects()[0];
+        if (!rect || rect.width <= 0) continue;
+        seen++;
+        const mid = (rect.top + rect.bottom) / 2;
+        let line = lines[lines.length - 1];
+        if (!line || mid < line.top || mid > line.bottom) {
+          line = lines.find((l) => mid >= l.top && mid <= l.bottom);
+        }
+        if (!line) {
+          line = { top: rect.top, bottom: rect.bottom, count: 0 };
+          lines.push(line);
+        }
+        line.top = Math.min(line.top, rect.top);
+        line.bottom = Math.max(line.bottom, rect.bottom);
+        line.count++;
+      }
+    }
+    return lines.map((l) => l.count);
+  }
+
+  const measureWalker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  for (
+    let node = measureWalker.nextNode();
+    node !== null;
+    node = measureWalker.nextNode()
+  ) {
+    const el = node as HTMLElement;
+    const isParagraph = el.tagName.toLowerCase() === "p";
+    if (flagsOf(el).hidden || el.closest(MEASURE_SKIP) !== null) continue;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility !== "visible") continue;
+    if (!isParagraph && style.display !== "block") continue;
+
+    const nodes = proseTextNodes(el);
+    if (nodes.length === 0) continue;
+    const counts = charsPerLine(nodes);
+    if (counts.length < 2) continue;
+    // The last line is ragged by nature; judge the lines above it.
+    const full = counts.slice(0, -1).sort((a, b) => a - b);
+    const mid = Math.floor(full.length / 2);
+    const median =
+      full.length % 2 === 1
+        ? (full[mid] ?? 0)
+        : ((full[mid - 1] ?? 0) + (full[mid] ?? 0)) / 2;
+    findings.measures.push({
+      chars: Math.round(median),
+      lines: counts.length,
+      text: sample(nodes.map((n) => n.nodeValue ?? "").join(" ")),
+    });
+  }
+  findings.measures.sort((a, b) => b.chars - a.chars);
+  findings.measures = findings.measures.slice(0, MAX_MEASURES);
 
   return findings;
 }

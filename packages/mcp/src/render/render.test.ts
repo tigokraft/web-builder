@@ -24,6 +24,7 @@ const noDefects: TextDefectFindings = {
   overlaps: [],
   clipped: [],
   overflow: null,
+  measures: [],
 };
 
 describe("renderTarget", () => {
@@ -959,6 +960,100 @@ describe("renderTarget text defects (real Chromium)", () => {
     );
     expect(rules(result, "horizontal-overflow")).toEqual([]);
     expect(rules(result, "text-clipped")).toEqual([]);
+  });
+
+  describe("measure", () => {
+    // Monospace at a fixed size makes the characters per line predictable.
+    const mono = "font:16px 'Courier New',Courier,monospace;margin:0";
+    const words = (n: number, word = "abcde"): string =>
+      Array.from({ length: n }, () => word).join(" ");
+
+    async function renderScreen(html: string) {
+      await store.upsertScreen({
+        id: "prose",
+        name: "Prose",
+        html: `<main>${html}</main>`,
+        components: [],
+      });
+      return renderTarget(store, {
+        target: { kind: "screen", id: "prose" },
+        viewports: ["desktop"],
+        theme: "light",
+      });
+    }
+
+    it("reports an error above 80 characters per line", async () => {
+      const result = await renderScreen(
+        `<p style="${mono};width:100ch">${words(60, "abcdefghi")}</p>`
+      );
+      const issues = rules(result, "measure");
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toMatchObject({
+        severity: "error",
+        path: "screens.prose.desktop.light",
+      });
+      expect(issues[0]!.message).toMatch(/about 99 characters per line over 6 lines/);
+      expect(issues[0]!.message).toContain("abcdefghi abcdefghi");
+      expect(issues[0]!.fix).toContain("max-width: 66ch");
+    });
+
+    it("reports a warning between 75 and 80", async () => {
+      const result = await renderScreen(
+        `<p style="${mono};width:78ch">${words(60)}</p>`
+      );
+      const issues = rules(result, "measure");
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toMatchObject({ severity: "warning" });
+      expect(issues[0]!.message).toMatch(/about 77 characters per line/);
+    });
+
+    it("accepts 60 characters per line and ignores single-line text", async () => {
+      const result = await renderScreen(
+        `<p style="${mono};width:60ch">${words(60)}</p>
+         <p style="${mono}">${words(20)}</p>`
+      );
+      expect(rules(result, "measure")).toEqual([]);
+    });
+
+    it("measures a block with its own wrapping text but not table cells, navigation or code", async () => {
+      const long = `${mono};width:100ch`;
+      const result = await renderScreen(
+        `<table><tr><td style="${long}">${words(60, "abcdefghi")}</td></tr></table>
+         <nav style="${long}">${words(60, "abcdefghi")}</nav>
+         <pre style="${long};white-space:normal">${words(60, "abcdefghi")}</pre>
+         <div aria-hidden="true" style="${long}">${words(60, "abcdefghi")}</div>`
+      );
+      expect(rules(result, "measure")).toEqual([]);
+
+      const block = await renderScreen(
+        `<div style="${long}">${words(60, "abcdefghi")}</div>`
+      );
+      expect(rules(block, "measure")).toHaveLength(1);
+    });
+
+    it("applies to components, collapses repeats across states and caps at 5", async () => {
+      await store.upsertComponent({
+        id: "probe",
+        name: "Probe",
+        description: "Probe",
+        variants: ["default"],
+        states: ["default", "hover"],
+        tokens: [],
+        html: Array.from(
+          { length: 7 },
+          (_, i) =>
+            `<p style="font:6px 'Courier New',Courier,monospace;margin:0;width:100ch">${i} ${words(60, "abcdefghi")}</p>`
+        ).join(""),
+      });
+      const result = await renderTarget(store, {
+        target: { kind: "component", id: "probe" },
+        viewports: ["desktop"],
+        theme: "light",
+      });
+      const issues = rules(result, "measure");
+      expect(issues).toHaveLength(5);
+      expect(issues.every((i) => i.severity === "error")).toBe(true);
+    });
   });
 
   it("puts component defects on the kit render entry so the kit gate blocks", async () => {
