@@ -7,6 +7,7 @@ import type {
   CanvasTransform,
   CritiqueTarget,
 } from "./types";
+import { shouldAutoNavigate, targetForGate } from "./review-nav";
 
 export class CanvasStore {
   state = $state<CanvasState | null>(null);
@@ -24,6 +25,9 @@ export class CanvasStore {
   activeCritiqueTarget = $state<CritiqueTarget | null>(null);
 
   #unsubscribe: (() => void) | null = null;
+  #lastUserNavAt = 0;
+  #handledReviewId: string | null = null;
+  #autoNavigating = false;
 
   constructor() {
     void this.load();
@@ -39,6 +43,7 @@ export class CanvasStore {
     this.error = null;
     try {
       this.state = await getState();
+      this.#followPendingReview();
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -46,9 +51,36 @@ export class CanvasStore {
     }
   }
 
+  /** Show the view for a newly opened review unless the user navigated since. */
+  #followPendingReview(): void {
+    const review = this.state?.pendingReview;
+    if (!review) return;
+    const go = shouldAutoNavigate({
+      reviewId: review.id,
+      requestedAt: review.requestedAt,
+      handledReviewId: this.#handledReviewId,
+      lastUserNavAt: this.#lastUserNavAt,
+    });
+    this.#handledReviewId = review.id;
+    if (!go) return;
+    const target = targetForGate(review.gate, this.state?.screens ?? []);
+    this.#autoNavigating = true;
+    try {
+      this.setView(target.view);
+      this.select(target.selection);
+    } finally {
+      this.#autoNavigating = false;
+    }
+  }
+
+  #markUserNavigation(): void {
+    if (!this.#autoNavigating) this.#lastUserNavAt = Date.now();
+  }
+
   select(selection: CanvasSelection | null): void;
   select(kind: string, id: string): void;
   select(arg1: CanvasSelection | string | null, arg2?: string): void {
+    this.#markUserNavigation();
     if (typeof arg1 === "string" && typeof arg2 === "string") {
       this.selection = { kind: arg1, id: arg2 };
     } else {
@@ -57,6 +89,7 @@ export class CanvasStore {
   }
 
   setView(view: CanvasView): void {
+    this.#markUserNavigation();
     if (this.view !== view) {
       this.activeCritiqueTarget = null;
     }
