@@ -29,8 +29,24 @@ Ask the user what the product is, who uses it, and which platforms to target (`w
 - **Exit Condition**: Project configuration is stored.
 
 ### 2. Inspiration
+Call `inspiration_get` without an id at the start of the inspiration stage and again before drafting guardrails, because the user adds images, links and marked regions on the canvas board. Open each item with regions by calling `inspiration_get` with its `id` to inspect region crops. Treat region tags and notes as the user's own direction (what to borrow and from where). Use palette suggestions as candidates to confirm with the user, not as final tokens.
 Ask for references: Pinterest boards (user connects their account; only their own boards are readable), live site URLs, screenshots, and Are.na channels. For URL references, the server opens the site in a headless browser (the URL plus up to 3 same-site pages, desktop and mobile), reads computed styles, and returns traits, measured values, and a draft token set; screenshots appear on the canvas Inspiration board. If `inspiration_add` returns pending, call `inspiration_get` with the id until it is captured. If it fails with a missing browser, tell the user the install command from the error. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Present the captured traits to the user and ask which to keep; the draft tokens are a starting point and still go through `validate` and the `tokens` gate.
-- **Tools**: Call `inspiration_add` with `kind` (`pinterest`, `url`, `image`, `arena`, or `dribbble`). Call `inspiration_get` with `id`.
+
+List mode:
+
+```json
+{}
+```
+
+ID mode:
+
+```json
+{
+  "id": "e3b0c442-98fc-1c14-9afb-4c8996fb9242"
+}
+```
+
+- **Tools**: Call `inspiration_add` with `kind` (`pinterest`, `url`, `image`, `arena`, or `dribbble`). Call `inspiration_get` without an id to list items, or with `id` to inspect region crops.
 - **Exit Condition**: User confirms which concrete traits to retain.
 
 ### 3. Guardrails

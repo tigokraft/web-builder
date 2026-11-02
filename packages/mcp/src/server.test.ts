@@ -13,6 +13,8 @@ import { ReviewService } from "./reviews.js";
 import { createServer } from "./server.js";
 import { DesignStore } from "./storage.js";
 import { fakeDownloadFonts, fixtureCatalog } from "./fonts/fixtures.js";
+import { decodePng, encodePng } from "./image/index.js";
+import { addImageInspiration, setInspirationRegions } from "./inspiration.js";
 
 async function waitForPendingReview(
   reviews: ReviewService,
@@ -815,6 +817,255 @@ describe("design-agent MCP server", () => {
     );
     expect(item?.status).toBe("failed");
     expect(item?.error).toContain("npx playwright install chromium");
+  });
+
+  function createTestPng(
+    width: number,
+    height: number,
+    color: { r: number; g: number; b: number; a: number } = {
+      r: 255,
+      g: 0,
+      b: 0,
+      a: 255,
+    }
+  ): Buffer {
+    const data = new Uint8Array(width * height * 4);
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = color.r;
+      data[i + 1] = color.g;
+      data[i + 2] = color.b;
+      data[i + 3] = color.a;
+    }
+    return encodePng({ width, height, data });
+  }
+
+  it("inspiration_get with id on an image item with two regions returns two image content items whose decoded sizes match crop rectangles", async () => {
+    const pngBytes = createTestPng(100, 80);
+    const addRes = await addImageInspiration(store, { bytes: pngBytes });
+    const item = addRes.item;
+
+    await setInspirationRegions(store, item.id, [
+      {
+        id: "region-1",
+        image: item.source,
+        tag: "hero",
+        note: "Hero banner",
+        x: 0,
+        y: 0,
+        width: 0.5,
+        height: 0.5,
+      },
+      {
+        id: "region-2",
+        image: item.source,
+        tag: "card",
+        note: "Feature card",
+        x: 0.5,
+        y: 0.25,
+        width: 0.5,
+        height: 0.75,
+      },
+    ]);
+
+    const res = await client.callTool({
+      name: "inspiration_get",
+      arguments: { id: item.id },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toHaveLength(3);
+
+    const textItem = res.content[0] as { type: "text"; text: string };
+    expect(textItem.type).toBe("text");
+    expect(textItem.text).toContain("hero");
+    expect(textItem.text).toContain("Hero banner");
+    expect(textItem.text).toContain("card");
+    expect(textItem.text).toContain("Feature card");
+
+    const img1 = res.content[1] as {
+      type: "image";
+      data: string;
+      mimeType: string;
+    };
+    expect(img1.type).toBe("image");
+    expect(img1.mimeType).toBe("image/png");
+    const decoded1 = decodePng(Buffer.from(img1.data, "base64"));
+    expect(decoded1.width).toBe(50);
+    expect(decoded1.height).toBe(40);
+
+    const img2 = res.content[2] as {
+      type: "image";
+      data: string;
+      mimeType: string;
+    };
+    expect(img2.type).toBe("image");
+    expect(img2.mimeType).toBe("image/png");
+    const decoded2 = decodePng(Buffer.from(img2.data, "base64"));
+    expect(decoded2.width).toBe(50);
+    expect(decoded2.height).toBe(60);
+  });
+
+  it("inspiration_get without id (list mode) returns both items and no images", async () => {
+    const png1 = createTestPng(64, 64);
+    const add1 = await addImageInspiration(store, {
+      bytes: png1,
+      notes: "First reference",
+    });
+    await setInspirationRegions(store, add1.item.id, [
+      {
+        id: "reg-1",
+        image: add1.item.source,
+        tag: "button",
+        note: "Primary button",
+        x: 0,
+        y: 0,
+        width: 0.5,
+        height: 0.5,
+      },
+    ]);
+
+    const png2 = createTestPng(64, 64);
+    await addImageInspiration(store, {
+      bytes: png2,
+      notes: "Second reference",
+    });
+
+    const res = await client.callTool({
+      name: "inspiration_get",
+      arguments: {},
+    });
+
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toHaveLength(1);
+    const textItem = res.content[0] as { type: "text"; text: string };
+    expect(textItem.type).toBe("text");
+    expect(textItem.text).toContain("2 items, 1 region");
+    expect(textItem.text).toContain(
+      "Call inspiration_get with an id to see region crops"
+    );
+
+    const parsed = JSON.parse(
+      textItem.text.slice(textItem.text.indexOf("\n\n") + 2)
+    );
+    expect(parsed.items).toHaveLength(2);
+    const first = parsed.items.find(
+      (i: { id: string }) => i.id === add1.item.id
+    );
+    expect(first).toBeDefined();
+    expect(first.regions).toHaveLength(1);
+    expect(first.regions[0]).toMatchObject({
+      id: "reg-1",
+      tag: "button",
+      note: "Primary button",
+      image: add1.item.source,
+    });
+    expect(first.palette).toBeDefined();
+    expect(first.suggestedColors).toBeDefined();
+  });
+
+  it("inspiration_get with maxImages 1 returns one image", async () => {
+    const pngBytes = createTestPng(80, 80);
+    const addRes = await addImageInspiration(store, { bytes: pngBytes });
+    const item = addRes.item;
+
+    await setInspirationRegions(store, item.id, [
+      {
+        id: "reg-a",
+        image: item.source,
+        tag: "hero",
+        note: "Hero area",
+        x: 0,
+        y: 0,
+        width: 0.5,
+        height: 0.5,
+      },
+      {
+        id: "reg-b",
+        image: item.source,
+        tag: "nav",
+        note: "Top nav",
+        x: 0.5,
+        y: 0,
+        width: 0.5,
+        height: 0.5,
+      },
+    ]);
+
+    const res = await client.callTool({
+      name: "inspiration_get",
+      arguments: { id: item.id, maxImages: 1 },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toHaveLength(2); // 1 text + 1 image
+
+    const img = res.content[1] as {
+      type: "image";
+      data: string;
+      mimeType: string;
+    };
+    expect(img.type).toBe("image");
+    expect(img.mimeType).toBe("image/png");
+    const decoded = decodePng(Buffer.from(img.data, "base64"));
+    expect(decoded.width).toBe(40);
+    expect(decoded.height).toBe(40);
+  });
+
+  it("inspiration_get reports a region pointing at a missing file without crashing", async () => {
+    const pngBytes = createTestPng(60, 60);
+    const addRes = await addImageInspiration(store, { bytes: pngBytes });
+    const item = addRes.item;
+
+    await setInspirationRegions(store, item.id, [
+      {
+        id: "reg-missing",
+        image: item.source,
+        tag: "footer",
+        note: "Footer notes",
+        x: 0,
+        y: 0,
+        width: 0.5,
+        height: 0.5,
+      },
+    ]);
+
+    // Unlink the image file so it is missing on disk
+    await fsPromises.unlink(path.join(tempDir, item.source));
+
+    const res = await client.callTool({
+      name: "inspiration_get",
+      arguments: { id: item.id },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toHaveLength(1); // Only text; crop skipped
+
+    const textItem = res.content[0] as { type: "text"; text: string };
+    expect(textItem.text).toContain("image missing");
+    expect(textItem.text).toContain("footer");
+    expect(textItem.text).toContain("Footer notes");
+
+    const parsed = JSON.parse(
+      textItem.text.slice(textItem.text.indexOf("\n\n") + 2)
+    );
+    expect(parsed.regions[0].status).toBe("image missing");
+  });
+
+  it("inspiration_get with id on item without regions behaves as before", async () => {
+    const pngBytes = createTestPng(50, 50);
+    const addRes = await addImageInspiration(store, { bytes: pngBytes });
+    const item = addRes.item;
+
+    const res = await client.callTool({
+      name: "inspiration_get",
+      arguments: { id: item.id },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toHaveLength(1);
+    const textItem = res.content[0] as { type: "text"; text: string };
+    expect(textItem.text).toContain(`Inspiration item "${item.id}" retrieved.`);
+    const parsed = JSON.parse(
+      textItem.text.slice(textItem.text.indexOf("\n\n") + 2)
+    );
+    expect(parsed.item.id).toBe(item.id);
+    expect(parsed.capture).toBeNull();
   });
 
   it("guardrails_set writes guardrails and returns validation and note", async () => {

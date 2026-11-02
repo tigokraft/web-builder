@@ -63,6 +63,7 @@ import {
   isPng,
   startUrlInspiration,
 } from "./inspiration.js";
+import { cropPng, suggestColors } from "./image/index.js";
 export { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 
 
@@ -506,14 +507,65 @@ export function createServer({
     {
       title: "Get Inspiration",
       description:
-        'Get inspiration item and capture details by ID.\nExample: {"id": "insp-1"}',
+        'Get inspiration items or an item with capture details and region crops by ID.\nExample: {} or {"id": "insp-1"}',
       inputSchema: {
-        id: z.string().describe("Inspiration item ID"),
+        id: z
+          .string()
+          .optional()
+          .describe("Inspiration item ID. Omit to list all items."),
+        maxImages: z
+          .number()
+          .int()
+          .min(0)
+          .max(20)
+          .default(8)
+          .describe(
+            "Maximum number of region images to return when querying by id (default 8, max 20)"
+          ),
       },
     },
     async (args) => {
       try {
         const project = await store.readProject();
+
+        if (!args.id) {
+          const items = project?.inspiration ?? [];
+          let totalRegions = 0;
+          const compactItems = items.map((item) => {
+            const regions = (item.regions ?? []).map((r) => {
+              totalRegions++;
+              return {
+                id: r.id,
+                tag: r.tag,
+                ...(r.note !== undefined ? { note: r.note } : {}),
+                image: r.image,
+              };
+            });
+            const suggested =
+              item.palette && item.palette.length > 0
+                ? suggestColors(item.palette)
+                : undefined;
+
+            return {
+              id: item.id,
+              kind: item.kind,
+              source: item.source,
+              ...(item.status !== undefined ? { status: item.status } : {}),
+              ...(item.notes !== undefined ? { notes: item.notes } : {}),
+              traits: item.traits,
+              ...(item.palette !== undefined ? { palette: item.palette } : {}),
+              ...(suggested !== undefined ? { suggestedColors: suggested } : {}),
+              regions,
+            };
+          });
+
+          const itemCount = compactItems.length;
+          const summary = `${itemCount} item${itemCount === 1 ? "" : "s"}, ${totalRegions} region${totalRegions === 1 ? "" : "s"}. Call inspiration_get with an id to see region crops.`;
+          return formatResult(summary, {
+            items: compactItems,
+          });
+        }
+
         const item = project?.inspiration.find((i) => i.id === args.id);
         if (!item) {
           return formatError(`Inspiration item "${args.id}" not found.`);
@@ -530,13 +582,101 @@ export function createServer({
         }
 
         const captureData = await store.readCapture(args.id);
-        return formatResult(
-          `Inspiration item "${args.id}" retrieved.`,
-          {
-            item,
-            capture: captureData,
+
+        if (!item.regions || item.regions.length === 0) {
+          return formatResult(
+            `Inspiration item "${args.id}" retrieved.`,
+            {
+              item,
+              capture: captureData,
+            }
+          );
+        }
+
+        const maxImages = Math.min(20, Math.max(0, args.maxImages ?? 8));
+        const inspDir = path.resolve(store.root, "design", "inspiration");
+        const imageItems: Array<{
+          type: "image";
+          data: string;
+          mimeType: "image/png";
+        }> = [];
+        const missingRegionIds = new Set<string>();
+
+        for (const region of item.regions) {
+          const resolvedPath = path.resolve(store.root, region.image);
+          const rel = path.relative(inspDir, resolvedPath);
+          const isOutside = !rel || rel.startsWith("..") || path.isAbsolute(rel);
+
+          if (isOutside) {
+            missingRegionIds.add(region.id);
+            continue;
           }
-        );
+
+          let fileBytes: Buffer;
+          try {
+            fileBytes = await fsPromises.readFile(resolvedPath);
+          } catch {
+            missingRegionIds.add(region.id);
+            continue;
+          }
+
+          if (imageItems.length < maxImages) {
+            try {
+              const cropped = cropPng(fileBytes, {
+                x: region.x,
+                y: region.y,
+                width: region.width,
+                height: region.height,
+              });
+              imageItems.push({
+                type: "image",
+                data: cropped.toString("base64"),
+                mimeType: "image/png",
+              });
+            } catch {
+              missingRegionIds.add(region.id);
+            }
+          }
+        }
+
+        const regionLines = item.regions.map((r, idx) => {
+          const isMissing = missingRegionIds.has(r.id);
+          const notePart = r.note ? `: ${r.note}` : "";
+          return isMissing
+            ? `Region ${idx + 1} (${r.tag}${notePart}) - image missing`
+            : `Region ${idx + 1} (${r.tag}${notePart})`;
+        });
+
+        const summary = `Inspiration item "${args.id}" retrieved (${item.regions.length} region${item.regions.length === 1 ? "" : "s"}).\n${regionLines.join("\n")}`;
+
+        const regionsPayload = item.regions.map((r) => {
+          const isMissing = missingRegionIds.has(r.id);
+          return {
+            id: r.id,
+            tag: r.tag,
+            ...(r.note !== undefined ? { note: r.note } : {}),
+            image: isMissing ? "image missing" : r.image,
+            status: isMissing ? "image missing" : "ok",
+          };
+        });
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `${summary}\n\n${JSON.stringify(
+                {
+                  item,
+                  capture: captureData,
+                  regions: regionsPayload,
+                },
+                null,
+                2
+              )}`,
+            },
+            ...imageItems,
+          ],
+        };
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to get inspiration: ${message}`);

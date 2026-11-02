@@ -27,7 +27,15 @@ Add an inspiration reference during stage 2 (Inspiration). Automated capture run
 
 ## inspiration_get
 
-Check status or read extracted computed styles and traits for an inspiration item by ID.
+List all items and marked regions on the canvas board (without an id), or check status, capture details, and region crops for an inspiration item by ID.
+
+List mode:
+
+```json
+{}
+```
+
+ID mode:
 
 ```json
 {
