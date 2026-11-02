@@ -26,7 +26,7 @@ A single family used for heading and body is a valid choice and scores up to abo
 - `accept` (70 or above): usable.
 - `warn` (50 to 69): usable if `reasons` is acceptable for the brief; say why in the rationale.
 - `reject` (below 50): `fonts_set` refuses it.
-- `sizeAdjust`: set when the x-heights differ a lot. Apply it to the heading as CSS `size-adjust` or `font-size-adjust` so both faces read at the same size.
+- `sizeAdjust`: set when the x-heights differ a lot. It is a scale factor: apply it to the heading's `@font-face` as the `size-adjust` descriptor in percent (1.03 becomes `103%`) so both faces read at the same size. Do not use `font-size-adjust`.
 
 ## Specimen review
 

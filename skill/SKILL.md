@@ -43,7 +43,7 @@ Requires approved guardrails. Derive from the brief: voice tags (for example `ca
 
 After approval:
 - `font.family` tokens use exactly the approved families, each with its fallback stack.
-- Apply `sizeAdjust` when `fonts_pair` returned one (CSS `size-adjust` or `font-size-adjust` on the heading).
+- Apply `sizeAdjust` when `fonts_pair` returned one (on the heading's `@font-face` as the `size-adjust` descriptor, in percent: 1.03 becomes `103%`).
 - Use `font-variant-numeric: tabular-nums` for money and tables; when `dataHeavy`, prefer a body font whose features include `tnum`.
 - **Tools**: Call `fonts_pair`. Call `fonts_search` as needed. Call `fonts_set`. Call `await_review` for gate `fonts`.
 - **Exit Condition**: User approves the `fonts` gate before tokens are set.
