@@ -414,4 +414,92 @@ describe("startHttpServer", () => {
     const jsonErr = (await resTraversal.json()) as { error: string };
     expect(jsonErr.error).toBe("Forbidden");
   });
+  describe("fonts", () => {
+    const woff2 = Buffer.concat([Buffer.from("wOF2"), Buffer.from("bytes")]);
+
+    async function seedFonts(): Promise<void> {
+      const dir = path.join(store.designDir, "fonts", "inter");
+      await fsPromises.mkdir(dir, { recursive: true });
+      await fsPromises.writeFile(path.join(dir, "inter-latin-normal.woff2"), woff2);
+      await fsPromises.writeFile(path.join(dir, "OFL.txt"), "license text");
+      await fsPromises.writeFile(
+        path.join(store.designDir, "fonts", "fonts.css"),
+        "@font-face {}\n"
+      );
+      const pick = {
+        id: "inter",
+        family: "Inter",
+        fallback: "sans-serif",
+        files: [
+          {
+            path: "design/fonts/inter/inter-latin-normal.woff2",
+            style: "normal" as const,
+            weight: "100 900",
+            unicodeRange: "U+0000-00FF",
+          },
+        ],
+        license: { id: "OFL-1.1", file: "design/fonts/inter/OFL.txt" },
+      };
+      await store.writeFonts({
+        version: 1,
+        selection: { heading: pick, body: pick },
+        pairing: { score: 80, verdict: "accept", reasons: [] },
+        rationale: "r",
+        setAt: "2026-11-02T00:00:00.000Z",
+      });
+    }
+
+    it("serves font files, licenses and fonts.css with their content types", async () => {
+      await seedFonts();
+      const font = await fetch(`${server.url}/fonts/inter/inter-latin-normal.woff2`);
+      expect(font.status).toBe(200);
+      expect(font.headers.get("content-type")).toBe("font/woff2");
+      expect(font.headers.get("access-control-allow-origin")).toBe("*");
+      expect(Buffer.from(await font.arrayBuffer())).toEqual(woff2);
+
+      const license = await fetch(`${server.url}/fonts/inter/OFL.txt`);
+      expect(license.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(await license.text()).toBe("license text");
+
+      const css = await fetch(`${server.url}/fonts/fonts.css`);
+      expect(css.status).toBe(200);
+      expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
+
+      expect((await fetch(`${server.url}/fonts/inter/missing.woff2`)).status).toBe(404);
+    });
+
+    it("rejects traversal out of design/fonts", async () => {
+      await seedFonts();
+      await fsPromises.writeFile(path.join(store.designDir, "fonts.json.bak"), "secret");
+      const up = await fetch(`${server.url}/fonts/..%2ffonts.json`);
+      expect(up.status).toBe(403);
+      const sibling = await fetch(`${server.url}/fonts/..%2ffonts.json.bak`);
+      expect(sibling.status).toBe(403);
+      const root = await fetch(`${server.url}/fonts/%2e%2e%2f%2e%2e%2fpackage.json`);
+      expect(root.status).toBe(403);
+    });
+
+    it("prepends @font-face rules with served urls to state cssVars", async () => {
+      await store.writeTokens({
+        color: { text: { primary: { $value: "#111111" } } },
+      });
+      await seedFonts();
+      const res = await fetch(`${server.url}/api/state`);
+      const json = (await res.json()) as { cssVars: string };
+      expect(json.cssVars.startsWith("@font-face {")).toBe(true);
+      expect(json.cssVars).toContain('font-family: "Inter";');
+      expect(json.cssVars).toContain('url("/fonts/inter/inter-latin-normal.woff2")');
+      expect(json.cssVars).toContain("--color-text-primary: #111111;");
+    });
+
+    it("leaves cssVars unchanged without fonts.json", async () => {
+      await store.writeTokens({
+        color: { text: { primary: { $value: "#111111" } } },
+      });
+      const json = (await (await fetch(`${server.url}/api/state`)).json()) as {
+        cssVars: string;
+      };
+      expect(json.cssVars).not.toContain("@font-face");
+    });
+  });
 });

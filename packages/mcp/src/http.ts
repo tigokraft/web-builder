@@ -17,6 +17,7 @@ import {
   validateGuardrails,
 } from "@design-agent/rules";
 import { tokensToCss } from "./css.js";
+import { buildFontFaceCss, servedFontUrl } from "./fonts/css.js";
 import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex } from "./render/render.js";
@@ -146,6 +147,8 @@ function getMimeType(filePath: string): string {
       return "application/json; charset=utf-8";
     case ".woff2":
       return "font/woff2";
+    case ".txt":
+      return "text/plain; charset=utf-8";
     default:
       return "application/octet-stream";
   }
@@ -308,7 +311,12 @@ export async function startHttpServer(
           readRenderIndex(store),
         ]);
 
-        const cssVars = tokens ? tokensToCss(tokens) : "";
+        const cssVars = [
+          fonts ? buildFontFaceCss(fonts, servedFontUrl) : "",
+          tokens ? tokensToCss(tokens) : "",
+        ]
+          .filter((part) => part !== "")
+          .join("\n");
 
         const guardrailsIssues: Issue[] = guardrails
           ? validateGuardrails(guardrails, tokens ?? {}, componentsFile, screens)
@@ -493,6 +501,43 @@ export async function startHttpServer(
 
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Inspiration file not found" }));
+        return;
+      }
+
+      // GET /fonts/*: downloaded font files, licenses and fonts.css
+      if (method === "GET" && pathname.startsWith("/fonts/")) {
+        const fontsDir = path.resolve(store.designDir, "fonts");
+        let rel = pathname.slice("/fonts/".length);
+        try {
+          rel = decodeURIComponent(rel);
+        } catch {
+          // ignore malformed URI
+        }
+        const target = path.resolve(fontsDir, rel);
+        if (!target.startsWith(fontsDir + path.sep)) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Forbidden" }));
+          return;
+        }
+
+        try {
+          const stat = await fsPromises.stat(target);
+          if (stat.isFile()) {
+            // Sandboxed preview iframes have an opaque origin, so the font
+            // request is cross-origin and needs CORS.
+            res.writeHead(200, {
+              "Content-Type": getMimeType(target),
+              "Access-Control-Allow-Origin": "*",
+            });
+            fs.createReadStream(target).pipe(res);
+            return;
+          }
+        } catch {
+          // File not found
+        }
+
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Font file not found" }));
         return;
       }
 
