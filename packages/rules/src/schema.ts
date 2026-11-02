@@ -235,6 +235,7 @@ export const CommentTargetKindSchema = z.enum([
   "inspiration",
   "guardrails",
   "kit",
+  "font",
 ]);
 export type CommentTargetKind = z.infer<typeof CommentTargetKindSchema>;
 export const CommentTargetKind = CommentTargetKindSchema;
