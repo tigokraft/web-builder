@@ -14,6 +14,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
 - Fonts come only from the curated catalog or the user's uploads via `fonts_set`; no other families, no CDN links.
+- Icons come only from the library chosen with `icons_set`, added with `icons_add`; inline the returned SVG and never draw or copy icons from elsewhere.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
 - Every declared state must look different from default.
@@ -68,17 +69,22 @@ Uploads: when the user supplies font files, call `fonts_upload` with their paths
 - **Tools**: Call `fonts_pair`. Call `fonts_search` as needed. Call `fonts_upload` for user fonts. Call `fonts_set`. Call `fonts_customize` as needed. Call `await_review` for gate `fonts`.
 - **Exit Condition**: User approves the `fonts` gate before tokens are set.
 
-### 5. Tokens
+### 5. Icons
+Requires the approved `fonts` gate. List the icon concepts the product needs (navigation, primary actions, statuses, empty states). Call `icons_libraries` with the brief's voice, `activeState` when selected states need filled icons, and `framework`; corners default from guardrails `radius.maxPx`. Call `icons_search` with the concept list as `queries` across the top libraries and reject a library that misses concepts. Call `icons_set` with a rationale naming what was compared and rejected, then `icons_add` with exact names. See [references/icons.md](references/icons.md) for the libraries, scoring and usage.
+- **Tools**: Call `icons_libraries`. Call `icons_search`. Call `icons_set`. Call `icons_add` as components need icons.
+- **Exit Condition**: `design/icons.json` names the library and style; icons are reviewed at the `kit` gate.
+
+### 6. Tokens
 Build primitives first, then semantic tokens in light and dark modes:
 - `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.divider.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
-- `space.*`, `radius.*`, `font.*`, `size.control.*`, `shadow.*`, `motion.*`
+- `space.*`, `radius.*`, `font.*`, `size.control.*`, `size.icon.*` (the `icons_set` sizes), `shadow.*`, `motion.*`
 `tokens_set` merges by default; `replace: true` replaces the whole file; the result lists groups added, changed, removed.
 `tokens_set` is refused until the `fonts` gate is approved; `validate` reports `font-not-approved` for a `font.family` token that uses a family that was not approved.
 `validate` rule `tokens-incomplete` requires tokens under `color.text`, `color.surface` or `color.bg`, `font.family`, `font.size`, `space` or `spacing`, and `radius`.
 - **Tools**: Call `tokens_set`. Fix every `validate` error. Call `canvas_open`, then call `await_review` for gate `tokens`.
 - **Exit Condition**: `validate` passes with zero errors and user approves the `tokens` gate.
 
-### 6. Kit
+### 7. Kit
 Build components in this exact order:
 1. button
 2. icon button
@@ -94,6 +100,7 @@ Build components in this exact order:
 12. toast
 13. empty state
 14. skeleton
+Icons in components are the SVG markup `icons_add` returned; `validate` reports icons that were not added or come from another library.
 Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default.
 
 The renderer repeats component `html` once per state inside a wrapper `div` with class `state-NAME` and attribute `data-state="NAME"`. Style states with selectors such as `[data-state="hover"] .btn` or `.state-hover .btn` inside a `<style>` element in the component HTML; loading, empty, and error states include their own visible elements hidden by default and displayed under their state wrapper (for example a spinner element hidden by default and displayed under `[data-state="loading"]`). The `render_check` rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block the kit and screens gates; intentional overlap is exempted by putting the `data-allow-overlap` attribute on a container.
@@ -102,13 +109,13 @@ End with: call `render_check` with viewports desktop and mobile so components ar
 - **Tools**: Call `component_upsert` for each component. Call `validate`. Call `render_check`. Call `critique_submit` with target `{ kind: "kit", id: "kit" }` and the latest render hash. Call `await_review` for gate `kit`.
 - **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
-### 7. Screens
+### 8. Screens
 Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
 - **Tools**: Call `screen_upsert` for each screen. Call `render_check`. Call `critique_submit` for each screen with its latest render hash. Call `await_review` for gate `screens`.
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
-### 8. Build
-Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation.
+### 9. Build
+Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Use the added icons from `design/icons/` (files or `sprite.svg`) or the library's framework package at the version in `design/icons.json`, and ship `design/icons/LICENSE.txt`. Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation.
 - **Tools**: Call `export` with target format (`css`, `tailwind`, `swift`, `compose`). Call `validate`.
 - **Exit Condition**: UI implementation matches screens, preview routes load in canvas iframes, and `validate` passes.
 
@@ -124,7 +131,7 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_search`, `icons_set`, `icons_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 
@@ -140,6 +147,7 @@ Do not load references for unselected platforms.
 - Load [references/process.md](references/process.md) at the brief stage, before proposing directions.
 - Load [references/guardrails.md](references/guardrails.md) when drafting or editing guardrails.
 - Load [references/typography.md](references/typography.md) at the fonts and tokens stages.
+- Load [references/icons.md](references/icons.md) at the icons stage.
 - Load [references/layout-color-shape.md](references/layout-color-shape.md) at the tokens, kit and screens stages.
 - Load [references/critique.md](references/critique.md) when running the self-critique loop.
 
@@ -160,6 +168,7 @@ If the design-agent MCP server is unavailable, manage files and gates manually:
   - `design/guardrails.json`
   - `design/fonts.json`
   - `design/fonts/` (catalog downloads; `custom/` for customized fonts; `uploads/` and `uploads.json` for user fonts)
+  - `design/icons.json` and `design/icons/` (one SVG per added icon, `sprite.svg`, the library license)
   - `design/tokens.json` (in W3C DTCG format)
   - `design/components.json`
   - `design/screens/`

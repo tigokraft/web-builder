@@ -156,9 +156,58 @@ Add the user's font files of one family by `paths`, or describe an upload by `id
 }
 ```
 
+## icons_libraries
+
+Rank the seven icon libraries (`neat`, `lucide`, `phosphor`, `hugeicons`, `iconoir`, `tabler`, `lineicons`) during stage 5 (Icons). All parameters are optional. `corners` (`rounded` or `sharp`) defaults from guardrails `radius.maxPx`; voice also comes from the approved font classes. `framework` is one of `react`, `vue`, `svelte`, `react-native`, `static`. Each result has `style`, `activeStyle`, `strokeWidth`, `score`, `verdict`, `reasons`, `styles`, `license`, `packages`. See [icons.md](icons.md#how-a-library-is-scored).
+
+```json
+{
+  "voice": ["calm", "technical"],
+  "activeState": true,
+  "strokeWidth": 1.5,
+  "framework": "react"
+}
+```
+
+## icons_search
+
+Search the chosen library, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result.
+
+```json
+{
+  "queries": ["home", "search", "settings", "notification", "invoice"],
+  "libraries": ["phosphor", "tabler"]
+}
+```
+
+## icons_set
+
+Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate. `style` defaults to the best style for the brief; `activeStyle` is a filled style for selected states; `strokeWidth` applies only to real strokes; `sizes` default to 16, 20, 24. Takes the same brief parameters as `icons_libraries`. A `reject` score is refused.
+
+```json
+{
+  "library": "phosphor",
+  "style": "regular",
+  "activeStyle": "fill",
+  "sizes": [16, 20, 24],
+  "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the 400-weight body text.",
+  "activeState": true
+}
+```
+
+## icons_add
+
+Add icons by exact name from `icons_search`. Plain names use the chosen style; objects take `style` (the chosen style or `activeStyle`) and `usage`. Returns each icon's `svg` markup to inline, and `missing` names with `suggestions`. Writes `design/icons/<style>/<name>.svg` and `design/icons/sprite.svg`.
+
+```json
+{
+  "names": ["house", "magnifying-glass", { "name": "house", "style": "fill", "usage": "active tab" }]
+}
+```
+
 ## tokens_set
 
-Write design tokens during stage 5 (Tokens). Refused until the `fonts` gate is approved. Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
+Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is approved. Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
 
 ```json
 {
@@ -209,7 +258,7 @@ Write design tokens during stage 5 (Tokens). Refused until the `fonts` gate is a
 
 ## component_upsert
 
-Create or update a kit component during stage 6 (Kit). Every declared state must look different from default. The component html is rendered once per state inside a wrapper div with class `state-NAME` and attribute `data-state="NAME"`.
+Create or update a kit component during stage 7 (Kit). Every declared state must look different from default. The component html is rendered once per state inside a wrapper div with class `state-NAME` and attribute `data-state="NAME"`.
 
 ```json
 {
@@ -243,7 +292,7 @@ Remove a component from the kit by ID.
 
 ## screen_upsert
 
-Create or update a screen during stage 7 (Screens). Set `profile` to `marketing`, `dashboard`, or `mobile`.
+Create or update a screen during stage 8 (Screens). Set `profile` to `marketing`, `dashboard`, or `mobile`.
 
 ```json
 {
