@@ -11,6 +11,7 @@ import type {
   CritiquesFile,
   FontsFile,
   GuardrailsFile,
+  IconsFile,
   Inspiration,
   Platform,
   ProjectFile,
@@ -26,12 +27,17 @@ import {
   flattenTokens,
   FontsFileSchema,
   GuardrailsFileSchema,
+  IconsFileSchema,
   InspirationSchema,
   ProjectFileSchema,
   TokensFileSchema,
   validateComponents,
   validateFontsApproved,
+  validateIcons,
   validateTokens,
+  checkCustomIcon,
+  customIconSource,
+  customSpecFor,
 } from "@design-agent/rules";
 
 export const ScreenSchema = z.object({
@@ -55,6 +61,7 @@ export type DesignKind =
   | "critiques"
   | "guardrails"
   | "fonts"
+  | "icons"
   | "renders";
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
@@ -106,6 +113,7 @@ export function deriveKind(
   if (first === "critiques.json") return "critiques";
   if (first === "guardrails.json") return "guardrails";
   if (first === "fonts.json" || first === "fonts") return "fonts";
+  if (first === "icons.json" || first === "icons") return "icons";
   if (first === "screens") return "screens";
   if (first === "inspiration") return "inspiration";
   if (first === "renders") return "renders";
@@ -117,6 +125,7 @@ export function deriveKind(
   if (normalized.endsWith("critiques.json")) return "critiques";
   if (normalized.endsWith("guardrails.json")) return "guardrails";
   if (normalized.endsWith("fonts.json")) return "fonts";
+  if (normalized.endsWith("icons.json")) return "icons";
   if (normalized.includes("screens/")) return "screens";
   if (normalized.includes("inspiration/")) return "inspiration";
   if (normalized.includes("renders/")) return "renders";
@@ -131,6 +140,7 @@ export function deriveKind(
       "critiques.json",
       "guardrails.json",
       "fonts.json",
+      "icons.json",
     ].includes(first)
   ) {
     return "screens";
@@ -331,6 +341,26 @@ export class DesignStore {
     await writeAtomicJson(filePath, validated);
   }
 
+  async readIcons(): Promise<IconsFile | null> {
+    const filePath = path.join(this.designDir, "icons.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(IconsFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeIcons(icons: IconsFile): Promise<void> {
+    const validated = validateWithSchema(IconsFileSchema, icons);
+    const filePath = path.join(this.designDir, "icons.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
   async readCritiques(): Promise<CritiquesFile> {
     const filePath = path.join(this.designDir, "critiques.json");
     try {
@@ -519,7 +549,42 @@ export class DesignStore {
       }
     }
 
-    const componentsResult = validateComponents(components, tokens ?? {});
+    let componentsResult = validateComponents(components, tokens ?? {});
+    const icons = await this.readIcons();
+    const iconIssues = validateIcons(
+      [
+        ...components.components.map((c) => ({ path: `components.${c.id}`, html: c.html })),
+        ...(await this.readScreens()).map((sc) => ({ path: `screens.${sc.id}`, html: sc.html })),
+      ],
+      icons
+    );
+    for (const entry of icons?.icons ?? []) {
+      if (!entry.custom || !icons) continue;
+      const spec = customSpecFor(icons, entry.style);
+      let source: string | null = null;
+      try {
+        source = await fsPromises.readFile(path.join(this.root, entry.file), "utf-8");
+      } catch {
+        source = null;
+      }
+      if (!spec || source === null) {
+        iconIssues.push({
+          rule: "custom-icon-missing",
+          severity: "error",
+          path: `icons.custom.${entry.name}`,
+          message: source === null ? `${entry.file} is missing.` : `Custom icon "${entry.name}" uses style "${entry.style}", which is not chosen.`,
+          fix: `Draw it again with icons_create.`,
+        });
+        continue;
+      }
+      iconIssues.push(...checkCustomIcon(customIconSource(source), spec, entry.name).issues.filter((i) => i.severity === "error"));
+    }
+    if (iconIssues.length > 0) {
+      componentsResult = {
+        ok: componentsResult.ok && !iconIssues.some((i) => i.severity === "error"),
+        issues: [...componentsResult.issues, ...iconIssues],
+      };
+    }
 
     return {
       tokens: tokensResult,

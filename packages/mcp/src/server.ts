@@ -11,6 +11,7 @@ import type {
   FontClass,
   FontPick,
   FontRecord,
+  FontVoice,
   FontsFile,
   GuardrailsFile,
   Inspiration,
@@ -61,6 +62,8 @@ import { downloadFontFamily, type DownloadFonts } from "./fonts/download.js";
 import { fetchFontSources, type FetchFontSources } from "./fonts/source.js";
 import { customizeFonts, uploadFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
 import { readUploads } from "./fonts/upload.js";
+import { createIconSource, type LoadIconSet } from "./icons/source.js";
+import { addIcons, createIcon, listIconLibraries, searchIcons, setIcons, type IconToolDeps } from "./icons/tools.js";
 import { fontsHash, guardrailsHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
 import { findUnansweredComments } from "./unanswered.js";
@@ -83,6 +86,7 @@ export interface ServerContext {
   fontCatalog?: CatalogFile;
   downloadFonts?: DownloadFonts;
   fetchFontSources?: FetchFontSources;
+  loadIconSet?: LoadIconSet;
 }
 
 export function isRecord(val: unknown): val is Record<string, unknown> {
@@ -323,6 +327,7 @@ export function createServer({
   fontCatalog,
   downloadFonts = downloadFontFamily,
   fetchFontSources: fetchSources = fetchFontSources,
+  loadIconSet = createIconSource(),
 }: ServerContext): McpServer {
   const catalogFamilies = (): FontRecord[] =>
     (fontCatalog ?? getFontCatalog()).families;
@@ -1324,6 +1329,266 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to upload fonts: ${message}`);
+      }
+    }
+  );
+
+  // Icons: choose a library, search it, add icons.
+  const iconToolDeps: IconToolDeps = {
+    store,
+    loadSet: loadIconSet,
+    fontClasses: async () => {
+      const fonts = await store.readFonts();
+      if (!fonts) return [];
+      const uploads = (await readUploads(store)).uploads;
+      const picks = [fonts.selection.heading, fonts.selection.body];
+      const classes: FontClass[] = [];
+      for (const pick of picks) {
+        const id = pick.customized?.from.id ?? pick.id;
+        const cls = catalogFamilies().find((f) => f.id === id)?.class ?? uploads.find((u) => u.id === id)?.meta?.class;
+        if (cls && !classes.includes(cls)) classes.push(cls);
+      }
+      return classes;
+    },
+  };
+  const iconBriefSchema = {
+    voice: z
+      .preprocess(stringList, z.array(FontVoiceSchema))
+      .optional()
+      .describe("Voice tags from the brief (same tags as fonts)"),
+    corners: z.enum(["rounded", "sharp"]).optional().describe("Corner style; defaults from guardrails radius.maxPx (2px or less is sharp)"),
+    radiusPx: z.number().nonnegative().optional().describe("Largest radius in px, when corners is not given"),
+    strokeWidth: z.number().positive().max(4).optional().describe("Target line weight in px at 24px"),
+    activeState: z.boolean().optional().describe("The product needs filled icons for selected or active states (tab bars, toggles)"),
+    duotone: z.boolean().optional().describe("The product wants two-tone icons"),
+    framework: z
+      .enum(["react", "vue", "svelte", "react-native", "static"])
+      .optional()
+      .describe("App framework, to prefer libraries with a package for it"),
+  };
+  type IconBriefArgs = {
+    voice?: FontVoice[] | undefined;
+    corners?: "rounded" | "sharp" | undefined;
+    radiusPx?: number | undefined;
+    strokeWidth?: number | undefined;
+    activeState?: boolean | undefined;
+    duotone?: boolean | undefined;
+    framework?: "react" | "vue" | "svelte" | "react-native" | "static" | undefined;
+  };
+  const iconBrief = (args: IconBriefArgs) => ({
+    ...(args.voice ? { voice: args.voice } : {}),
+    ...(args.corners ? { corners: args.corners } : {}),
+    ...(args.radiusPx !== undefined ? { radiusPx: args.radiusPx } : {}),
+    ...(args.strokeWidth !== undefined ? { strokeWidth: args.strokeWidth } : {}),
+    ...(args.activeState !== undefined ? { activeState: args.activeState } : {}),
+    ...(args.duotone !== undefined ? { duotone: args.duotone } : {}),
+    ...(args.framework ? { framework: args.framework } : {}),
+  });
+
+  server.registerTool(
+    "icons_libraries",
+    {
+      title: "Rank Icon Libraries",
+      description:
+        'Rank the icon libraries (Neat Icons, Lucide, Phosphor, Hugeicons, Iconoir, Tabler Icons, Lineicons) for the brief. Each result has the best style, score (0 to 100), verdict (accept at 70 or above, warn at 50 to 69, reject below 50), reasons, styles, license and framework packages. Corners default from guardrails radius.maxPx and voice is also read from the approved font classes. Call at the icons stage, after the fonts gate.\nExample: {"voice": ["calm", "technical"], "activeState": true, "framework": "react"}',
+      inputSchema: {
+        ...iconBriefSchema,
+        limit: z.number().int().positive().max(7).optional().describe("Number of libraries to return (default 7)"),
+      },
+    },
+    async (args) => {
+      try {
+        return toolOutcome(await listIconLibraries(iconToolDeps, iconBrief(args), args.limit ?? 7));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to rank icon libraries: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "icons_search",
+    {
+      title: "Search Icons",
+      description:
+        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Results carry name, styles, tags and category.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
+      inputSchema: {
+        query: z.string().min(1).optional().describe("One search query"),
+        queries: z
+          .preprocess(stringList, z.array(z.string().min(1)))
+          .optional()
+          .describe("Several queries, for a coverage check"),
+        libraries: z
+          .preprocess(stringList, z.array(z.string().min(1)))
+          .optional()
+          .describe("Library ids to search; default is the chosen library"),
+        style: z.string().optional().describe("Only icons that have this style"),
+        limit: z.number().int().positive().max(50).optional().describe("Results per query"),
+        includeSvg: z
+          .boolean()
+          .optional()
+          .describe("Return each result's normalized SVG (at most 5 per query): reference geometry before drawing a custom icon"),
+      },
+    },
+    async (args) => {
+      try {
+        const queries = [...(args.query ? [args.query] : []), ...(args.queries ?? [])];
+        if (queries.length === 0) {
+          return formatError("Failed to search icons: pass query or queries.", [], 'Pass {"query": "home"}.');
+        }
+        return toolOutcome(
+          await searchIcons(iconToolDeps, {
+            queries,
+            ...(args.libraries ? { libraries: args.libraries } : {}),
+            ...(args.style ? { style: args.style } : {}),
+            ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            ...(args.includeSvg ? { includeSvg: true } : {}),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to search icons: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "icons_set",
+    {
+      title: "Set Icon Library",
+      description:
+        'Save the icon choice to design/icons.json: library, style, optional activeStyle (a filled style for selected states), strokeWidth (applied only to styles drawn with real strokes), sizes, and a rationale naming the libraries compared and rejected. Requires the approved fonts gate. A reject score is refused. Changing library or style re-renders added icons that exist in the new style and drops the rest. Writes the library license to design/icons/LICENSE.txt.\nExample: {"library": "phosphor", "style": "regular", "activeStyle": "fill", "sizes": [16, 20, 24], "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the body text.", "voice": ["friendly"], "activeState": true}',
+      inputSchema: {
+        library: z.string().min(1).describe("Library id: neat, lucide, phosphor, hugeicons, iconoir, tabler, lineicons"),
+        style: z.string().optional().describe("Default style id; omitted picks the best for the brief"),
+        activeStyle: z.string().optional().describe("Style for selected or active states"),
+        sizes: z
+          .preprocess(stringList, z.array(z.coerce.number().int().positive()))
+          .optional()
+          .describe("Icon sizes in px used by the product (default 16, 20, 24)"),
+        rationale: z.string().min(1).describe("What was compared and rejected, and why"),
+        ...iconBriefSchema,
+      },
+    },
+    async (args) => {
+      try {
+        const commentsFile = await store.readComments();
+        const fontsFile = await store.readFonts();
+        const latestFontsReview = findLatestSubmittedReview(commentsFile.reviews, "fonts");
+        if (!fontsFile || !latestFontsReview || latestFontsReview.decision !== "approved") {
+          return formatError(
+            'Cannot set icons: fonts have not been approved. Call fonts_set, then await_review with gate "fonts".',
+            [],
+            'Call fonts_set, then await_review with gate "fonts".'
+          );
+        }
+        if (latestFontsReview.subjectHash !== fontsHash(fontsFile)) {
+          return formatError(
+            'Cannot set icons: fonts changed after approval; call await_review with gate "fonts".',
+            [],
+            'Call await_review with gate "fonts".'
+          );
+        }
+        return toolOutcome(
+          await setIcons(iconToolDeps, {
+            library: args.library,
+            ...(args.style ? { style: args.style } : {}),
+            ...(args.activeStyle ? { activeStyle: args.activeStyle } : {}),
+            ...(args.strokeWidth !== undefined ? { strokeWidth: args.strokeWidth } : {}),
+            ...(args.sizes ? { sizes: args.sizes } : {}),
+            rationale: args.rationale,
+            brief: iconBrief(args),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to set icons: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "icons_add",
+    {
+      title: "Add Icons",
+      description:
+        'Add icons from the chosen library by exact name (find names with icons_search). Each icon is written to design/icons/<style>/<name>.svg with currentColor, the chosen stroke width and data-icon="library:name", and added to design/icons/sprite.svg (symbol id icon-<name>, or icon-<name>-<style> for the active style). The result returns the svg markup to inline in component html. Unknown names come back with suggestions. validate reports inline icons that were not added or come from another library.\nExample: {"names": ["house", "magnifying-glass", {"name": "house", "style": "fill", "usage": "active tab"}]}',
+      inputSchema: {
+        names: z
+          .preprocess(
+            (v) => {
+              if (typeof v !== "string") return v;
+              const parsed = jsonList(v);
+              return typeof parsed === "string" ? stringList(parsed) : parsed;
+            },
+            z.array(
+              z.union([
+                z.string().min(1),
+                z.object({
+                  name: z.string().min(1),
+                  style: z.string().optional(),
+                  usage: z.string().optional(),
+                }),
+              ])
+            )
+          )
+          .describe("Icon names, or {name, style, usage} objects"),
+        style: z.string().optional().describe("Style for plain names (default: the chosen style)"),
+      },
+    },
+    async (args) => {
+      try {
+        const requests = args.names.map((n) =>
+          typeof n === "string"
+            ? { name: n, ...(args.style ? { style: args.style } : {}) }
+            : {
+                name: n.name,
+                ...(n.style ?? args.style ? { style: n.style ?? args.style } : {}),
+                ...(n.usage ? { usage: n.usage } : {}),
+              }
+        );
+        return toolOutcome(await addIcons(iconToolDeps, requests));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to add icons: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "icons_create",
+    {
+      title: "Create Custom Icon",
+      description:
+        'Draw an icon the chosen library does not have. Only after icons_search found no fit for the concept and at least one synonym or metaphor (pass those terms as queries; a query that names a library icon exactly is refused). The SVG must follow the chosen style: viewBox 0 0 24 24; path, circle, ellipse, rect, line, polyline, polygon and g only; currentColor; stroke styles use fill none with the set\'s stroke-width, caps and joins (round for rounded sets; butt or square caps and miter joins for sharp sets); fill styles use solid currentColor shapes; ink (stroke included) inside 1 to 23, its box centered within 1 and its center of gravity within 2 of (12, 12); largest side within 3 under to 2 over the library median; ink coverage inside the library\'s 5th to 95th percentile; separate shapes at least 0.75 stroke widths (and 1 unit) apart edge to edge; no more segments than 95% of library icons; rect rx 2 to 4 (short side 8 or more) or 0.5 to 1.5 (smaller) in rounded sets and 0 in sharp sets; at most 12 shapes, 3 decimals; no transforms, text, styles or ids. Breaking any rule refuses the icon with every issue and its fix. Controls showing a custom icon need visible text (validate rule custom-icon-unlabeled). Saved to design/icons/custom/<style>/<name>.svg with data-icon="custom:<name>" and flagged on the canvas Icons board for review at the kit gate.\nExample: {"name": "invoice-overdue", "description": "Document with folded corner and a clock at the lower right: invoice past due", "queries": ["invoice overdue", "late payment", "bill clock"], "basedOn": "file", "svg": "<svg viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\" stroke-linecap=\\"round\\" stroke-linejoin=\\"round\\"><path d=\\"M7.5 21H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l3 3v1.5\\"/><circle cx=\\"16\\" cy=\\"16\\" r=\\"6\\"/><path d=\\"M16 13.5V16l1.5 1.5\\"/></svg>"}',
+      inputSchema: {
+        name: z.string().min(1).describe("Kebab-case name, not used by the library"),
+        svg: z.string().min(1).describe("The SVG drawing on the 24 unit grid"),
+        description: z.string().min(1).describe("What the icon depicts and the metaphor"),
+        queries: z
+          .preprocess(stringList, z.array(z.string().min(1)))
+          .describe("Terms searched with icons_search that found no fitting icon (at least 2)"),
+        style: z.string().optional().describe("The chosen style (default) or the active style"),
+        basedOn: z.string().optional().describe("Library icon the drawing extends, if any"),
+        usage: z.string().optional().describe("Where the icon is used"),
+      },
+    },
+    async (args) => {
+      try {
+        return toolOutcome(
+          await createIcon(iconToolDeps, {
+            name: args.name,
+            svg: args.svg,
+            description: args.description,
+            queries: args.queries,
+            ...(args.style ? { style: args.style } : {}),
+            ...(args.basedOn ? { basedOn: args.basedOn } : {}),
+            ...(args.usage ? { usage: args.usage } : {}),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to create icon: ${message}`);
       }
     }
   );

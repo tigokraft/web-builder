@@ -17,6 +17,7 @@ import { decodePng, encodePng } from "./image/index.js";
 import { addImageInspiration, setInspirationRegions } from "./inspiration.js";
 import type { FetchFontSources } from "./fonts/source.js";
 import { interSubset, interVariant } from "./fonts/testfont.js";
+import { fakeLoadIconSet } from "./icons/fixtures.js";
 
 async function waitForPendingReview(
   reviews: ReviewService,
@@ -214,6 +215,11 @@ describe("design-agent MCP server", () => {
       "get_feedback",
       "reply_comment",
       "export",
+      "icons_libraries",
+      "icons_search",
+      "icons_set",
+      "icons_add",
+      "icons_create",
     ];
     for (const name of expected) {
       expect(toolNames).toContain(name);
@@ -2028,7 +2034,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(21);
+      expect(listResult.tools.length).toBe(26);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];
@@ -3594,5 +3600,89 @@ describe("design-agent MCP server font customization", () => {
     });
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain("fonts.allowedFamilies");
+  });
+});
+
+describe("design-agent MCP server icons", () => {
+  let tempDir: string;
+  let store: DesignStore;
+  let reviews: ReviewService;
+  let client: Client;
+
+  function jsonOf(res: Awaited<ReturnType<Client["callTool"]>>): { [key: string]: any } {
+    const text = (res.content as Array<{ text: string }>)[0]?.text ?? "";
+    return JSON.parse(text.slice(text.indexOf("\n\n") + 2));
+  }
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "design-agent-mcp-icons-"));
+    store = new DesignStore(tempDir);
+    reviews = new ReviewService(store);
+    const server = createServer({
+      store,
+      reviews,
+      getCanvasUrl: async () => "http://localhost:4777",
+      fontCatalog: fixtureCatalog,
+      downloadFonts: fakeDownloadFonts,
+      loadIconSet: fakeLoadIconSet(),
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it("icons_set requires the approved fonts gate", async () => {
+    const res = await client.callTool({
+      name: "icons_set",
+      arguments: { library: "lucide", rationale: "Lucide fits." },
+    });
+    expect(res.isError).toBe(true);
+    expect(jsonOf(res)["message"]).toContain("fonts have not been approved");
+  });
+
+  it("ranks, sets and adds icons after the fonts gate", async () => {
+    await client.callTool({ name: "project_set", arguments: { name: "Icons", platforms: ["web"] } });
+    await setAndApproveGuardrails(client, reviews, { version: 1, radius: { maxPx: 8 } });
+    await setAndApproveFonts(client, reviews);
+
+    const ranked = jsonOf(await client.callTool({ name: "icons_libraries", arguments: { activeState: true } }));
+    expect(ranked["brief"]).toMatchObject({ radiusPx: 8, activeState: true });
+    expect(ranked["libraries"]).toHaveLength(7);
+
+    const coverage = await client.callTool({
+      name: "icons_search",
+      arguments: { queries: "home, search", libraries: "phosphor" },
+    });
+    expect(coverage.isError).toBeFalsy();
+    expect(jsonOf(coverage)["results"]["phosphor"]["home"][0]["name"]).toBe("house");
+
+    const set = await client.callTool({
+      name: "icons_set",
+      arguments: {
+        library: "phosphor",
+        style: "regular",
+        activeStyle: "fill",
+        sizes: "16, 24",
+        rationale: "Compared Phosphor and Lucide. Lucide rejected: no filled pair.",
+        activeState: true,
+      },
+    });
+    expect(set.isError).toBeFalsy();
+    expect(jsonOf(set)).toMatchObject({ library: "phosphor", activeStyle: "fill", sizes: [16, 24] });
+
+    const add = await client.callTool({
+      name: "icons_add",
+      arguments: { names: '["house", {"name": "house", "style": "fill"}]' },
+    });
+    expect(add.isError).toBeFalsy();
+    expect(jsonOf(add)["added"]).toHaveLength(2);
+
+    const plain = await client.callTool({ name: "icons_add", arguments: { names: "magnifying-glass" } });
+    expect(jsonOf(plain)["total"]).toBe(3);
   });
 });

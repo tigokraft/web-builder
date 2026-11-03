@@ -1,0 +1,362 @@
+import type { Issue } from "../schema.js";
+import { DRAWABLE, analyzeInk, inkParts, measureIcon, measurePath, parseSvg, type IconMeasure, type InkAnalysis, type Pt } from "./geometry.js";
+import { getIconLibrary, getIconStyle } from "./catalog.js";
+import type { IconCorners, IconLibraryId } from "./schema.js";
+
+/** The style a custom icon must match: the chosen library style at the chosen line weight. */
+export interface CustomIconSpec {
+  library: IconLibraryId;
+  style: string;
+  kind: "stroke" | "fill";
+  corners: IconCorners;
+  strokeWidth: number;
+  /** Measured from the library style's own icons; rules that compare with the set apply only when present. */
+  reference?: {
+    /** Median ink extent on the 24 unit grid. */
+    extent: number;
+    /** 5th to 95th percentile coverage (ink area over extent squared). */
+    coverage?: { min: number; max: number };
+    /** 95th percentile path segment count. */
+    segments?: number;
+  };
+}
+
+export const CUSTOM_ICON_RULES = {
+  grid: 24,
+  /** Ink (geometry plus half the stroke) stays this far inside the 24 unit box. */
+  padding: 1,
+  /** Largest allowed distance between the ink box center and the grid center. */
+  centerTolerance: 1,
+  /** Largest allowed distance between the center of gravity of the ink and the grid center. */
+  balanceTolerance: 2,
+  /** Separate shapes keep at least this many stroke widths between their edges... */
+  gapStrokes: 0.75,
+  /** ...and never less than this many units. */
+  minGap: 1,
+  /** Library detail limit never goes below this many segments. */
+  minSegmentLimit: 12,
+  /** Curves are measured as polylines; distances within this of a limit pass. */
+  measureTolerance: 0.05,
+  /** The icon's largest side may be this much under the library median... */
+  extentBelow: 3,
+  /** ...and this much over it. */
+  extentAbove: 2,
+  /** Smallest extent when no library median is known. */
+  minExtent: 14,
+  maxDrawables: 12,
+  maxSegments: 48,
+  maxBytes: 4096,
+  maxDecimals: 3,
+  /** Straight geometry (lines, rects, circles, points) sits on this grid. */
+  snap: 0.25,
+  minRectSide: 2,
+  minRadius: 0.5,
+  /** Rounded sets: rects at least `large` units on their short side take the large radius, smaller ones the small radius. */
+  rectRadius: { large: 8, largeMin: 2, largeMax: 4, smallMin: 0.5, smallMax: 1.5 },
+} as const;
+
+const ELEMENTS = new Set(["g", ...DRAWABLE]);
+const PRESENTATION = ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "fill-rule", "clip-rule"];
+const GEOMETRY: Record<string, string[]> = {
+  g: [],
+  path: ["d"],
+  circle: ["cx", "cy", "r"],
+  ellipse: ["cx", "cy", "rx", "ry"],
+  rect: ["x", "y", "width", "height", "rx", "ry"],
+  line: ["x1", "y1", "x2", "y2"],
+  polyline: ["points"],
+  polygon: ["points"],
+};
+const ROOT_ATTRS = new Set(["xmlns", "viewBox", "width", "height", ...PRESENTATION]);
+const COLORS = new Set(["none", "currentColor"]);
+
+export interface CustomIconCheck {
+  ok: boolean;
+  issues: Issue[];
+  measure: IconMeasure;
+  ink?: InkAnalysis;
+}
+
+function decimals(value: string): number {
+  const m = value.match(/\.(\d+)/);
+  return m ? (m[1] ?? "").length : 0;
+}
+
+function onGrid(n: number, step: number): boolean {
+  return Math.abs(n / step - Math.round(n / step)) < 1e-6;
+}
+
+function fmt(n: number): string {
+  return String(Math.round(n * 100) / 100);
+}
+
+export function expectedCaps(corners: IconCorners): { cap: string[]; join: string[] } {
+  return corners === "rounded" ? { cap: ["round"], join: ["round"] } : { cap: ["butt", "square"], join: ["miter"] };
+}
+
+/**
+ * Checks hand-drawn icon SVG against the chosen library style. Every rule is
+ * measurable; errors block icons_create and validate.
+ */
+export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"): CustomIconCheck {
+  const R = CUSTOM_ICON_RULES;
+  const path = `icons.custom.${name}`;
+  const issues: Issue[] = [];
+  const error = (rule: string, message: string, fix: string) => issues.push({ rule: `custom-icon-${rule}`, severity: "error", path, message, fix });
+  const warn = (rule: string, message: string, fix: string) => issues.push({ rule: `custom-icon-${rule}`, severity: "warning", path, message, fix });
+
+  const parsed = parseSvg(svg);
+  const measure = measureIcon(svg);
+  if (Object.keys(parsed.root).length === 0 && !/<svg\b/.test(svg)) {
+    error("structure", "No <svg> root element.", "Send one <svg> element with the drawing inside.");
+    return { ok: false, issues, measure };
+  }
+  if (parsed.unbalanced) error("structure", "Tags are not balanced.", "Close every element.");
+  if (parsed.strayText.length > 0) error("structure", "Text content found; icons hold no text.", "Draw letters as paths or drop them.");
+  const bytes = new TextEncoder().encode(svg).length;
+  if (bytes > R.maxBytes) error("complexity", `SVG is ${bytes} bytes; limit ${R.maxBytes}.`, "Simplify the drawing.");
+
+  if ((parsed.root["viewBox"] ?? "").trim().replace(/\s+/g, " ") !== "0 0 24 24") {
+    error("viewbox", `viewBox is "${parsed.root["viewBox"] ?? ""}"; custom icons use "0 0 24 24".`, 'Set viewBox="0 0 24 24" and draw on the 24 unit grid.');
+  }
+  for (const [k, v] of Object.entries(parsed.root)) {
+    if (!ROOT_ATTRS.has(k)) error("attribute", `<svg> attribute "${k}" is not allowed.`, `Remove ${k}; the server adds class, data-icon and aria attributes.`);
+    if ((k === "fill" || k === "stroke") && !COLORS.has(v)) {
+      error("color", `<svg> ${k}="${v}"; only none and currentColor are allowed.`, "Use currentColor so the icon follows the text color.");
+    }
+  }
+
+  const { cap, join } = expectedCaps(spec.corners);
+  let segments = 0;
+  let drawables = 0;
+  for (const el of parsed.elements) {
+    if (!ELEMENTS.has(el.tag)) {
+      error("element", `<${el.tag}> is not allowed.`, "Use only path, circle, ellipse, rect, line, polyline, polygon and g.");
+      continue;
+    }
+    const allowed = new Set([...PRESENTATION, ...(GEOMETRY[el.tag] ?? [])]);
+    for (const [k, v] of Object.entries(el.attrs)) {
+      if (!allowed.has(k)) {
+        error("attribute", `<${el.tag}> attribute "${k}" is not allowed.`, k === "transform" ? "Write final coordinates instead of transforms." : `Remove ${k}.`);
+        continue;
+      }
+      if ((k === "fill" || k === "stroke") && !COLORS.has(v)) {
+        error("color", `<${el.tag}> ${k}="${v}"; only none and currentColor are allowed.`, "Use currentColor so the icon follows the text color.");
+      }
+      if ((GEOMETRY[el.tag] ?? []).includes(k)) {
+        const values = k === "d" ? measurePath(v).numbers : v.split(/[\s,]+/).filter(Boolean);
+        if (values.some((n) => decimals(n) > R.maxDecimals)) {
+          error("decimals", `<${el.tag}> ${k} has more than ${R.maxDecimals} decimals.`, `Round coordinates to ${R.maxDecimals} decimals.`);
+        }
+      }
+    }
+    if (el.tag === "g" || el.hidden) continue;
+    drawables++;
+
+    const fill = el.inherited["fill"] ?? "black";
+    const stroke = el.inherited["stroke"] ?? "none";
+    if (spec.kind === "stroke") {
+      if (fill !== "none") error("fill", `<${el.tag}> is filled; the ${spec.style} style draws open strokes.`, 'Set fill="none" on the <svg> and draw every shape as a stroke.');
+      if (stroke !== "currentColor") error("stroke", `<${el.tag}> has no currentColor stroke.`, 'Set stroke="currentColor" on the <svg>.');
+      const width = Number(el.inherited["stroke-width"] ?? "1");
+      if (Math.abs(width - spec.strokeWidth) > 1e-3) {
+        error("stroke-width", `<${el.tag}> stroke-width is ${fmt(width)}; the set uses ${fmt(spec.strokeWidth)}.`, `Set stroke-width="${fmt(spec.strokeWidth)}" once on the <svg> and nowhere else.`);
+      }
+      const lc = el.inherited["stroke-linecap"] ?? "butt";
+      const lj = el.inherited["stroke-linejoin"] ?? "miter";
+      if (!cap.includes(lc)) error("linecap", `<${el.tag}> stroke-linecap is ${lc}; ${spec.corners} sets use ${cap.join(" or ")}.`, `Set stroke-linecap="${cap[cap.length - 1]}" on the <svg>.`);
+      if (!join.includes(lj)) error("linejoin", `<${el.tag}> stroke-linejoin is ${lj}; ${spec.corners} sets use ${join.join(" or ")}.`, `Set stroke-linejoin="${join[0]}" on the <svg>.`);
+    } else {
+      if (fill !== "currentColor") error("fill", `<${el.tag}> is not filled with currentColor; the ${spec.style} style is solid.`, 'Set fill="currentColor" on the <svg>; cut holes with fill-rule="evenodd".');
+      if (stroke !== "none") error("stroke", `<${el.tag}> has a stroke; the ${spec.style} style is solid shapes only.`, "Outline strokes as filled shapes.");
+    }
+
+    const a = el.attrs;
+    if (el.tag === "path") segments += measurePath(a["d"] ?? "").segments;
+    else segments += 1;
+    if (el.tag === "rect") {
+      const w = Number(a["width"] ?? 0);
+      const h = Number(a["height"] ?? 0);
+      if (w < R.minRectSide || h < R.minRectSide) error("min-size", `<rect> is ${fmt(w)}x${fmt(h)}; sides must be at least ${R.minRectSide}.`, "Enlarge the shape or drop the detail.");
+      const rx = Number(a["rx"] ?? a["ry"] ?? 0);
+      if (spec.corners === "sharp" && rx > 0) error("corners", `<rect> has rx ${fmt(rx)}; the set has sharp corners.`, "Remove rx and ry.");
+      if (spec.corners === "rounded") {
+        const big = Math.min(w, h) >= R.rectRadius.large;
+        const lo = big ? R.rectRadius.largeMin : R.rectRadius.smallMin;
+        const hi = big ? R.rectRadius.largeMax : R.rectRadius.smallMax;
+        if (rx < lo || rx > hi) {
+          error(
+            "corners",
+            `<rect> ${fmt(w)}x${fmt(h)} has rx ${fmt(rx)}; rounded sets use ${fmt(lo)} to ${fmt(hi)} for shapes ${big ? "at least" : "under"} ${R.rectRadius.large} units.`,
+            `Set rx="${big ? 2 : 1}".`
+          );
+        }
+      }
+    }
+    if ((el.tag === "circle" && Number(a["r"] ?? 0) < R.minRadius) || (el.tag === "ellipse" && Math.min(Number(a["rx"] ?? 0), Number(a["ry"] ?? 0)) < R.minRadius)) {
+      error("min-size", `<${el.tag}> radius is under ${R.minRadius}.`, "Enlarge the shape or drop the detail.");
+    }
+    if (el.tag !== "path") {
+      const coords = (GEOMETRY[el.tag] ?? [])
+        .filter((k) => k !== "rx" && k !== "ry" && k !== "r")
+        .flatMap((k) => (a[k] ?? "").split(/[\s,]+/).filter(Boolean))
+        .map(Number);
+      if (coords.some((n) => !onGrid(n, R.snap))) {
+        warn("grid", `<${el.tag}> coordinates are off the ${R.snap} grid.`, `Snap straight geometry to multiples of ${R.snap}.`);
+      }
+    }
+  }
+
+  if (drawables === 0) error("structure", "Nothing is drawn.", "Add the icon's shapes.");
+  if (drawables > R.maxDrawables) error("complexity", `${drawables} shapes; limit ${R.maxDrawables}.`, "Merge shapes into fewer paths or drop detail that will not read at 16px.");
+  const segmentLimit = Math.min(R.maxSegments, Math.max(R.minSegmentLimit, spec.reference?.segments ?? R.maxSegments));
+  if (segments > segmentLimit) {
+    error(
+      "complexity",
+      `${segments} path segments; limit ${segmentLimit}${spec.reference?.segments !== undefined ? ` (more detail than 95% of ${spec.library} icons)` : ""}.`,
+      "Drop detail that is not needed to recognize the icon at 16px."
+    );
+  }
+
+  const ink = measure.ink;
+  if (ink) {
+    const lo = R.padding;
+    const hi = R.grid - R.padding;
+    if (ink.minX < lo - 1e-6 || ink.minY < lo - 1e-6 || ink.maxX > hi + 1e-6 || ink.maxY > hi + 1e-6) {
+      error(
+        "bounds",
+        `Ink spans x ${fmt(ink.minX)} to ${fmt(ink.maxX)}, y ${fmt(ink.minY)} to ${fmt(ink.maxY)} (stroke included); it must stay within ${lo} to ${hi}.`,
+        `Keep geometry plus half the stroke width inside ${lo} to ${hi}.`
+      );
+    }
+    const cx = (ink.minX + ink.maxX) / 2;
+    const cy = (ink.minY + ink.maxY) / 2;
+    if (Math.abs(cx - 12) > R.centerTolerance || Math.abs(cy - 12) > R.centerTolerance) {
+      error("centered", `Ink center is (${fmt(cx)}, ${fmt(cy)}); it must be within ${R.centerTolerance} of (12, 12).`, `Shift the drawing by (${fmt(12 - cx)}, ${fmt(12 - cy)}).`);
+    }
+    if (spec.reference !== undefined) {
+      const ref = spec.reference.extent;
+      const min = ref - R.extentBelow;
+      const max = ref + R.extentAbove;
+      if (measure.extent < min - 1e-6 || measure.extent > max + 1e-6) {
+        error(
+          "optical-size",
+          `Largest side is ${fmt(measure.extent)}; ${spec.library} icons measure ${fmt(ref)} (median), so it must be ${fmt(min)} to ${fmt(max)}.`,
+          `Scale the drawing so its largest side is ${fmt(min)} to ${fmt(max)}.`
+        );
+      }
+    } else if (measure.extent < R.minExtent) {
+      error("optical-size", `Largest side is ${fmt(measure.extent)}; minimum ${R.minExtent}.`, "Scale the drawing up to fill the live area.");
+    }
+  }
+
+  if (drawables > 0 && !parsed.unbalanced) {
+    const ink = analyzeInk(svg);
+    checkInk(ink, spec, error);
+    checkPixels(svg, spec, warn);
+    return { ok: !issues.some((i) => i.severity === "error"), issues, measure, ink };
+  }
+  return { ok: !issues.some((i) => i.severity === "error"), issues, measure };
+}
+
+type Report = (rule: string, message: string, fix: string) => void;
+
+function partLabel(id: string): string {
+  const [el, sub] = id.split(".");
+  return sub === undefined ? `shape ${Number(el) + 1}` : `shape ${Number(el) + 1} part ${Number(sub) + 1}`;
+}
+
+/** Spacing, balance and weight: the measurements behind "matches the set" in published icon guidelines. */
+function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report): void {
+  const R = CUSTOM_ICON_RULES;
+  const required = Math.max(R.minGap, R.gapStrokes * spec.strokeWidth);
+  if (ink.minGap !== null && ink.minGap < required - R.measureTolerance) {
+    const [a, b] = ink.closest ?? ["?", "?"];
+    error(
+      "spacing",
+      `${partLabel(a)} and ${partLabel(b)} are ${fmt(ink.minGap)} apart edge to edge; separate shapes need ${fmt(required)}.`,
+      `Join them so their lines meet, or move them apart to a gap of at least ${fmt(required)}.`
+    );
+  }
+  if (ink.centroid) {
+    const [gx, gy] = ink.centroid;
+    if (Math.abs(gx - 12) > R.balanceTolerance || Math.abs(gy - 12) > R.balanceTolerance) {
+      error(
+        "balance",
+        `The visual weight centers at (${fmt(gx)}, ${fmt(gy)}); it must be within ${R.balanceTolerance} of (12, 12).`,
+        "Move or rebalance shapes toward the light side so the icon does not look off center."
+      );
+    }
+  }
+  const band = spec.reference?.coverage;
+  if (band && ink.extent > 0) {
+    const pct = (n: number) => `${Math.round(n * 100)}%`;
+    if (ink.coverage < band.min - 1e-6 || ink.coverage > band.max + 1e-6) {
+      const light = ink.coverage < band.min;
+      error(
+        "density",
+        `Ink covers ${pct(ink.coverage)} of its box; ${spec.library} icons cover ${pct(band.min)} to ${pct(band.max)}, so it reads ${light ? "lighter" : "heavier"} than the set.`,
+        light ? "Fill the live area with the main shape or add a defining detail." : "Remove inner detail, merge parallel lines, or enlarge counters."
+      );
+    }
+  }
+}
+
+/** Straight horizontal and vertical strokes render crisp at 24px when an edge lands on a whole pixel. */
+function checkPixels(svg: string, spec: CustomIconSpec, warn: Report): void {
+  if (spec.kind !== "stroke") return;
+  const half = spec.strokeWidth / 2;
+  const off: Array<{ axis: string; at: number }> = [];
+  for (const part of inkParts(svg)) {
+    for (const sp of part.subpaths) {
+      const pts = sp.points;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [x1, y1] = pts[i] as Pt;
+        const [x2, y2] = pts[i + 1] as Pt;
+        const vertical = Math.abs(x1 - x2) < 1e-6 && Math.abs(y1 - y2) >= 1;
+        const horizontal = Math.abs(y1 - y2) < 1e-6 && Math.abs(x1 - x2) >= 1;
+        if (!vertical && !horizontal) continue;
+        const at = vertical ? x1 : y1;
+        const edge = at - half;
+        if (Math.abs(edge - Math.round(edge)) > 0.01) off.push({ axis: vertical ? "x" : "y", at });
+      }
+    }
+  }
+  const first = off[0];
+  if (first) {
+    const list = [...new Set(off.map((o) => `${o.axis}=${fmt(o.at)}`))].slice(0, 4).join(", ");
+    const snapped = Math.round(first.at - half) + half;
+    warn(
+      "pixel",
+      `Straight strokes at ${list} have no edge on a whole pixel at 24px, so they render blurred.`,
+      `Offset straight ${fmt(spec.strokeWidth)} strokes by ${fmt(half)} from a whole unit, for example ${first.axis}=${fmt(snapped)}.`
+    );
+  }
+}
+
+/** The style rules for a custom icon in one of the chosen styles; null for styles custom icons cannot use. */
+export function customSpecFor(
+  choice: { library: IconLibraryId; style: string; activeStyle?: string | undefined; strokeWidth: number },
+  styleId: string,
+  reference?: CustomIconSpec["reference"]
+): CustomIconSpec | null {
+  const library = getIconLibrary(choice.library);
+  const style = library ? getIconStyle(library, styleId) : undefined;
+  if (!library || !style || (style.kind !== "stroke" && style.kind !== "fill")) return null;
+  if (styleId !== choice.style && styleId !== choice.activeStyle) return null;
+  return {
+    library: library.id,
+    style: style.id,
+    kind: style.kind,
+    corners: style.corners,
+    strokeWidth: styleId === choice.style && style.strokeAdjustable ? choice.strokeWidth : style.strokeWidth,
+    ...(reference !== undefined ? { reference } : {}),
+  };
+}
+
+/** Removes the attributes the server adds when it saves a custom icon, so the file can be checked again. */
+export function customIconSource(svg: string): string {
+  return svg.replace(/\s(class|data-icon|aria-hidden|focusable)="[^"]*"/g, "");
+}
+
+export const CUSTOM_ICON_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

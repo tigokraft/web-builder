@@ -236,6 +236,7 @@ export interface CanvasState {
   fonts?: FontsFile | null;
   fontsStatus?: FontsStatus;
   fontUploads?: import("@design-agent/rules").UploadRecord[];
+  icons?: CanvasIcons | null;
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;
@@ -246,9 +247,16 @@ export interface ChangeEventData {
   [key: string]: unknown;
 }
 
+export interface CanvasIcons {
+  file: import("@design-agent/rules").IconsFile;
+  /** SVG markup keyed by "name|style". */
+  svgs: Record<string, string>;
+}
+
 export type CanvasView =
   | "guardrails"
   | "fonts"
+  | "icons"
   | "inspiration"
   | "tokens"
   | "kit"
