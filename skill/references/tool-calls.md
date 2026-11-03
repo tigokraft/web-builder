@@ -113,7 +113,7 @@ Rank heading/body pairs. Each result has `score` (0 to 100), `verdict` (`accept`
 
 ## fonts_set
 
-Save the font choice. `heading`, `body`, and optional `mono` take catalog ids or family names. Requires approved guardrails. Families must be in `guardrails.fonts.allowedFamilies` when that list is set. Pairs with a `reject` verdict are refused. Downloads WOFF2 files and the license into `design/fonts` and writes `design/fonts.json`. Call `await_review` with gate `fonts` afterwards.
+Save the font choice. `heading`, `body`, and optional `mono` take catalog ids, upload ids (`upload:<slug>`) or family names. Pass `licenseConfirmed: true` only after the user confirms a web-font license for a proprietary or unknown upload. Requires approved guardrails. Families must be in `guardrails.fonts.allowedFamilies` when that list is set. Pairs with a `reject` verdict are refused. Downloads WOFF2 files and the license into `design/fonts` and writes `design/fonts.json`. Call `await_review` with gate `fonts` afterwards.
 
 ```json
 {
@@ -123,6 +123,36 @@ Save the font choice. `heading`, `body`, and optional `mono` take catalog ids or
   "voice": ["calm", "editorial"],
   "subsets": ["latin"],
   "dataHeavy": false
+}
+```
+
+## fonts_customize
+
+Build a renamed, modified copy of the `heading`, `body` or `mono` font. Operations (`instance`, `freeze`, `subset`, `spacing`, each at most once) run in that order. Only OFL, Apache and UFL fonts. See [fonts.md](fonts.md#customizing-a-font).
+
+```json
+{
+  "role": "body",
+  "family": "Ledger Text",
+  "operations": [
+    { "op": "instance", "axes": { "wght": { "min": 400, "max": 700 }, "opsz": 14 } },
+    { "op": "freeze", "features": ["tnum", "ss01"] },
+    { "op": "subset", "subsets": ["latin", "latin-ext"] },
+    { "op": "spacing", "tracking": 10 }
+  ]
+}
+```
+
+## fonts_upload
+
+Add the user's font files of one family by `paths`, or describe an upload by `id` (`upload:<slug>`). `class`, `roles` and `voice` go together. See [fonts.md](fonts.md#uploaded-fonts).
+
+```json
+{
+  "paths": ["assets/fonts/AcmeSans-Regular.ttf", "assets/fonts/AcmeSans-Italic.ttf"],
+  "class": "humanist-sans",
+  "roles": ["text", "ui"],
+  "voice": ["friendly", "calm"]
 }
 ```
 

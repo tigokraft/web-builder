@@ -15,6 +15,8 @@ import { DesignStore } from "./storage.js";
 import { fakeDownloadFonts, fixtureCatalog } from "./fonts/fixtures.js";
 import { decodePng, encodePng } from "./image/index.js";
 import { addImageInspiration, setInspirationRegions } from "./inspiration.js";
+import type { FetchFontSources } from "./fonts/source.js";
+import { interSubset, interVariant } from "./fonts/testfont.js";
 
 async function waitForPendingReview(
   reviews: ReviewService,
@@ -2026,7 +2028,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(19);
+      expect(listResult.tools.length).toBe(21);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];
@@ -3338,5 +3340,259 @@ describe("design-agent MCP server fonts", () => {
     await reviews.submitReview(pending.id, "approved");
     const openRes = await waitPromise;
     expect(openRes.isError).toBeFalsy();
+  });
+});
+
+describe("design-agent MCP server font customization", () => {
+  let tempDir: string;
+  let store: DesignStore;
+  let reviews: ReviewService;
+  let client: Client;
+  const fetchSources: FetchFontSources = async (record) =>
+    record.files.map((f) => ({
+      filename: f.filename,
+      style: f.italic ? "italic" : "normal",
+      url: `https://raw.githubusercontent.com/google/fonts/${record.provenance.commit}/${record.dir}/${f.filename}`,
+      bytes: interSubset(),
+    }));
+
+  function textOf(res: Awaited<ReturnType<Client["callTool"]>>): string {
+    return (res.content as Array<{ text: string }>)[0]?.text ?? "";
+  }
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "design-agent-mcp-custom-"));
+    store = new DesignStore(tempDir);
+    reviews = new ReviewService(store);
+    const server = createServer({
+      store,
+      reviews,
+      getCanvasUrl: async () => "http://localhost:4777",
+      fontCatalog: fixtureCatalog,
+      downloadFonts: fakeDownloadFonts,
+      fetchFontSources: fetchSources,
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const operations = [
+    { op: "freeze", features: ["tnum"] },
+    { op: "instance", axes: { opsz: 14, wght: { min: 400, max: 700 } } },
+  ];
+
+  it("refuses before fonts are set", async () => {
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations },
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("no fonts file exists");
+  });
+
+  it("customizes a role, renames it, and re-opens the fonts gate", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations: JSON.stringify(operations) },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(textOf(res)).toContain('Customized Inter as "Ledger Text" for heading and body');
+
+    const fonts = await store.readFonts();
+    expect(fonts?.selection.body.id).toBe("custom:ledger-text");
+    expect(fonts?.selection.heading.family).toBe("Ledger Text");
+    expect(fonts?.selection.body.customized?.from).toMatchObject({ id: "inter", family: "Inter", source: "catalog" });
+    expect(fonts?.selection.body.customized?.operations.map((o) => o.op)).toEqual(["instance", "freeze"]);
+    expect(fonts?.selection.body.files).toEqual([
+      { path: "design/fonts/custom/ledger-text/ledger-text-normal.woff2", style: "normal", weight: "400 700" },
+    ]);
+    const dir = path.join(tempDir, "design", "fonts", "custom", "ledger-text");
+    expect((await fsPromises.readdir(dir)).sort()).toEqual([
+      "CHANGES.md",
+      "OFL.txt",
+      "ledger-text-normal.woff2",
+      "provenance.json",
+    ]);
+    const css = await fsPromises.readFile(path.join(tempDir, "design", "fonts", "fonts.css"), "utf-8");
+    expect(css).toContain('font-family: "Ledger Text"');
+    expect(css).toContain("./custom/ledger-text/ledger-text-normal.woff2");
+
+    const tokens = await client.callTool({ name: "tokens_set", arguments: { tokens: completeTokens } });
+    expect(tokens.isError).toBe(true);
+    expect(textOf(tokens)).toContain("fonts changed after approval");
+  });
+
+  it("starts again from the original and removes the previous custom folder", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    await client.callTool({ name: "fonts_customize", arguments: { role: "body", family: "Ledger Text", operations } });
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "heading", family: "Atlas Grotesk", operations: [{ op: "instance", axes: { wght: 700, opsz: 32 } }] },
+    });
+    expect(res.isError).toBeFalsy();
+    const fonts = await store.readFonts();
+    expect(fonts?.selection.heading.customized?.from.id).toBe("inter");
+    expect(fonts?.selection.body.family).toBe("Atlas Grotesk");
+    expect(fonts?.selection.heading.files[0]?.weight).toBe("700");
+    await expect(fsPromises.access(path.join(tempDir, "design", "fonts", "custom", "ledger-text"))).rejects.toThrow();
+  });
+
+  it("refuses names that reuse the original and failing operations, leaving fonts.json alone", async () => {
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    const before = await store.readFonts();
+    const named = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Inter Tabular", operations },
+    });
+    expect(named.isError).toBe(true);
+    expect(textOf(named)).toContain('reuses "inter"');
+    const axis = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations: [{ op: "instance", axes: { wdth: 90 } }] },
+    });
+    expect(axis.isError).toBe(true);
+    expect(textOf(axis)).toContain("no wdth axis");
+    const duplicate = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations: [...operations, { op: "freeze", features: ["ss01"] }] },
+    });
+    expect(duplicate.isError).toBe(true);
+    expect(await store.readFonts()).toEqual(before);
+  });
+
+  async function writeFontFile(name: string, bytes: Buffer): Promise<string> {
+    const rel = path.posix.join("assets", name);
+    await fsPromises.mkdir(path.join(tempDir, "assets"), { recursive: true });
+    await fsPromises.writeFile(path.join(tempDir, rel), bytes);
+    return rel;
+  }
+
+  it("uploads an OFL family, pairs it, sets it and customizes it", async () => {
+    const rel = await writeFontFile("Grove.ttf", interVariant({ 1: "Grove Sans", 16: "Grove Sans" }));
+    const up = await client.callTool({ name: "fonts_upload", arguments: { paths: [rel] } });
+    expect(up.isError).toBeFalsy();
+    expect(textOf(up)).toContain("Grove Sans (upload:grove-sans): 1 face, license OFL-1.1.");
+    expect(textOf(up)).toContain('Call fonts_upload with id "upload:grove-sans"');
+
+    const search = await client.callTool({ name: "fonts_search", arguments: {} });
+    expect(textOf(search)).toContain("1 upload needs class, roles and voice");
+
+    const described = await client.callTool({
+      name: "fonts_upload",
+      arguments: { id: "upload:grove-sans", class: "neo-grotesque", roles: ["text", "ui", "display"], voice: ["neutral"] },
+    });
+    expect(described.isError).toBeFalsy();
+    const found = await client.callTool({ name: "fonts_search", arguments: { query: "grove" } });
+    expect(textOf(found)).toContain('"source": "upload"');
+
+    await setAndApproveGuardrails(client, reviews);
+    const set = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "upload:grove-sans", body: "lora", rationale: "Uploaded brand face for headings." },
+    });
+    expect(set.isError).toBeFalsy();
+    const fonts = await store.readFonts();
+    expect(fonts?.selection.heading).toMatchObject({
+      id: "upload:grove-sans",
+      family: "Grove Sans",
+      source: "upload",
+      license: { id: "OFL-1.1", file: "design/fonts/uploads/grove-sans/OFL.txt" },
+    });
+    expect(fonts?.selection.heading.licenseConfirmed).toBeUndefined();
+
+    const custom = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "heading", family: "Copse Text", operations: [{ op: "freeze", features: ["tnum"] }] },
+    });
+    expect(custom.isError).toBeFalsy();
+    const after = await store.readFonts();
+    expect(after?.selection.heading.customized?.from).toMatchObject({ id: "upload:grove-sans", source: "upload" });
+    const changes = await fsPromises.readFile(path.join(tempDir, "design", "fonts", "custom", "copse-text", "CHANGES.md"), "utf-8");
+    expect(changes).toContain("design/fonts/uploads/grove-sans/original/Grove.ttf (uploaded)");
+  });
+
+  it("needs licenseConfirmed for proprietary uploads and never customizes them", async () => {
+    const eula = { 1: "Brand Sans", 16: "Brand Sans", 13: "Acme End User License Agreement", 14: "https://acme.example/eula" };
+    const rel = await writeFontFile("Brand.ttf", interVariant(eula));
+    const up = await client.callTool({
+      name: "fonts_upload",
+      arguments: { paths: rel, class: "neo-grotesque", roles: "text, ui, display", voice: "neutral" },
+    });
+    expect(up.isError).toBeFalsy();
+    expect(textOf(up)).toContain("license proprietary");
+    expect(textOf(up)).toContain("It cannot be customized");
+
+    await setAndApproveGuardrails(client, reviews);
+    const refused = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "Brand Sans", body: "lora", rationale: "Brand face." },
+    });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("licenseConfirmed");
+
+    const set = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "Brand Sans", body: "lora", rationale: "Brand face.", licenseConfirmed: true },
+    });
+    expect(set.isError).toBeFalsy();
+    expect(textOf(set)).toContain("used as-is with the user's confirmation");
+    const fonts = await store.readFonts();
+    expect(fonts?.selection.heading.licenseConfirmed).toBe(true);
+    expect(fonts?.selection.heading.licenseWarning).toMatch(/must not be modified/);
+
+    const custom = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "heading", family: "Other Text", operations: [{ op: "freeze", features: ["tnum"] }] },
+    });
+    expect(custom.isError).toBe(true);
+    expect(textOf(custom)).toContain("only OFL, Apache and UFL fonts may be modified");
+  });
+
+  it("refuses fonts that forbid embedding even with licenseConfirmed", async () => {
+    const rel = await writeFontFile(
+      "Locked.ttf",
+      interVariant({ 1: "Locked Sans", 16: "Locked Sans", 13: "Acme EULA", 14: "https://acme.example/eula" }, 0x0002)
+    );
+    await client.callTool({
+      name: "fonts_upload",
+      arguments: { paths: [rel], class: "neo-grotesque", roles: ["text", "ui"], voice: ["neutral"] },
+    });
+    await setAndApproveGuardrails(client, reviews);
+    const res = await client.callTool({
+      name: "fonts_set",
+      arguments: { heading: "upload:locked-sans", body: "lora", rationale: "x", licenseConfirmed: true },
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("forbids web embedding");
+  });
+
+  it("fonts_upload validates its arguments", async () => {
+    const neither = await client.callTool({ name: "fonts_upload", arguments: {} });
+    expect(textOf(neither)).toContain("pass either paths or id");
+    const partial = await client.callTool({ name: "fonts_upload", arguments: { paths: ["x.ttf"], class: "mono" } });
+    expect(textOf(partial)).toContain("class, roles and voice go together");
+    const missing = await client.callTool({ name: "fonts_upload", arguments: { paths: ["nope.ttf"] } });
+    expect(textOf(missing)).toContain("cannot read nope.ttf");
+  });
+
+  it("refuses a name outside guardrails fonts.allowedFamilies", async () => {
+    await setAndApproveGuardrails(client, reviews, { version: 1, fonts: { allowedFamilies: ["Inter"] } });
+    await setAndApproveFonts(client, reviews);
+    const res = await client.callTool({
+      name: "fonts_customize",
+      arguments: { role: "body", family: "Ledger Text", operations },
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("fonts.allowedFamilies");
   });
 });

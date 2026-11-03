@@ -43,6 +43,10 @@ await esbuild.build({
     "playwright-core",
     "pngjs",
     "jpeg-js",
+    "harfbuzzjs",
+    "harfbuzzjs/*",
+    "wawoff2",
+    "wawoff2/*",
   ],
 });
 

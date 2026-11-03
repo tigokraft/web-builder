@@ -26,6 +26,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return JSON.parse(text) as T;
 }
 
+export interface FontUploadResult {
+  id: string;
+  family: string;
+  license: string;
+  warnings: string[];
+}
+
+/** Sends one dropped font file to the design server. */
+export async function uploadFont(file: File): Promise<FontUploadResult> {
+  const res = await fetch(`/api/fonts/uploads?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  const json = (await res.json().catch(() => ({}))) as Partial<FontUploadResult> & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? `Upload failed (${res.status})`);
+  return json as FontUploadResult;
+}
+
 export async function getState(): Promise<CanvasState> {
   return request<CanvasState>("/api/state");
 }

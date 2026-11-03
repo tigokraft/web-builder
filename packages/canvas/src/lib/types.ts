@@ -31,6 +31,7 @@ export type {
   FontPickFile,
   FontPick,
   FontsFile,
+  UploadRecord,
 } from "@design-agent/rules";
 
 export {
@@ -234,6 +235,7 @@ export interface CanvasState {
   guardrailsStatus?: GuardrailsStatus;
   fonts?: FontsFile | null;
   fontsStatus?: FontsStatus;
+  fontUploads?: import("@design-agent/rules").UploadRecord[];
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;

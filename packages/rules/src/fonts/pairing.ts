@@ -1,4 +1,5 @@
-import type { FontClass, FontRecord, FontVoice } from "./schema.js";
+import type { FontClass, FontVoice } from "./schema.js";
+import type { PairingFont } from "./upload.js";
 
 export interface PairingBrief {
   voice?: FontVoice[];
@@ -54,22 +55,22 @@ function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function hasAxis(font: FontRecord, tag: string): boolean {
+function hasAxis(font: PairingFont, tag: string): boolean {
   return font.axes.some((a) => a.tag === tag);
 }
 
-function coversWeight(font: FontRecord, weight: number): boolean {
+function coversWeight(font: PairingFont, weight: number): boolean {
   if (font.styles.some((s) => s.weight === weight)) return true;
   return font.axes.some(
     (a) => a.tag === "wght" && a.min <= weight && weight <= a.max
   );
 }
 
-function hasItalic(font: FontRecord): boolean {
+function hasItalic(font: PairingFont): boolean {
   return font.hasItalic || hasAxis(font, "ital") || hasAxis(font, "slnt");
 }
 
-function bodyGateFailures(body: FontRecord, subsets: string[]): string[] {
+function bodyGateFailures(body: PairingFont, subsets: string[]): string[] {
   const failures: string[] = [];
   if (!body.roles.includes("text") && !body.roles.includes("ui")) {
     failures.push(`${body.id} has no text or ui role`);
@@ -91,8 +92,8 @@ function bodyGateFailures(body: FontRecord, subsets: string[]): string[] {
 }
 
 export function scorePair(
-  heading: FontRecord,
-  body: FontRecord,
+  heading: PairingFont,
+  body: PairingFont,
   brief: PairingBrief = {}
 ): PairScore {
   const subsets = brief.subsets ?? ["latin"];
@@ -218,7 +219,7 @@ export function scorePair(
 }
 
 export function rankPairs(
-  catalog: FontRecord[],
+  catalog: PairingFont[],
   brief: PairingBrief = {},
   options: RankPairsOptions = {}
 ): RankedPair[] {
