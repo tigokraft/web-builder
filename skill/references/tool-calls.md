@@ -171,7 +171,7 @@ Rank the seven icon libraries (`neat`, `lucide`, `phosphor`, `hugeicons`, `icono
 
 ## icons_search
 
-Search the chosen library, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result.
+Search the chosen library, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result. `includeSvg: true` adds each result's `svg` (at most 5 per query) as reference geometry for `icons_create`.
 
 ```json
 {
@@ -202,6 +202,21 @@ Add icons by exact name from `icons_search`. Plain names use the chosen style; o
 ```json
 {
   "names": ["house", "magnifying-glass", { "name": "house", "style": "fill", "usage": "active tab" }]
+}
+```
+
+## icons_create
+
+Draw an icon the library lacks, after `icons_search` found no fit. `queries` lists at least 2 terms searched; `style` defaults to the chosen style (or pass the active style); `basedOn` names the library icon the drawing extends. The SVG must pass every custom icon rule ([icons.md](icons.md#drawing-custom-icons)); a refusal lists each issue with its fix. Returns `svg` to inline, `measure` (ink box, extent, library median) and `searched` (top library results per query).
+
+```json
+{
+  "name": "invoice-overdue",
+  "description": "Document with folded corner and a clock at the lower right: invoice past due",
+  "queries": ["invoice overdue", "late payment", "bill clock"],
+  "basedOn": "file",
+  "usage": "overdue filter",
+  "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M10 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v1\"/><circle cx=\"17\" cy=\"17\" r=\"4\"/><path d=\"M17 15.5V17l1 1\"/></svg>"
 }
 ```
 
@@ -411,7 +426,7 @@ Request human review at a gate (`guardrails`, `fonts`, `tokens`, `kit`, or `scre
 
 ## get_feedback
 
-Check for open and unsent canvas review comments between gates. Takes no parameters. Comment targets include kind `"kit"` with id `"kit"` for kit-wide notes and kind `"font"` with id `heading`, `body`, or `mono` for font notes.
+Check for open and unsent canvas review comments between gates. Takes no parameters. Comment targets include kind `"kit"` with id `"kit"` for kit-wide notes, kind `"font"` with id `heading`, `body`, or `mono` for font notes, and kind `"icon"` with the icon name for icon notes.
 
 ```json
 {}

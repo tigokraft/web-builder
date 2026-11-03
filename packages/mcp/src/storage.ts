@@ -35,6 +35,9 @@ import {
   validateFontsApproved,
   validateIcons,
   validateTokens,
+  checkCustomIcon,
+  customIconSource,
+  customSpecFor,
 } from "@design-agent/rules";
 
 export const ScreenSchema = z.object({
@@ -547,13 +550,35 @@ export class DesignStore {
     }
 
     let componentsResult = validateComponents(components, tokens ?? {});
+    const icons = await this.readIcons();
     const iconIssues = validateIcons(
       [
         ...components.components.map((c) => ({ path: `components.${c.id}`, html: c.html })),
         ...(await this.readScreens()).map((sc) => ({ path: `screens.${sc.id}`, html: sc.html })),
       ],
-      await this.readIcons()
+      icons
     );
+    for (const entry of icons?.icons ?? []) {
+      if (!entry.custom || !icons) continue;
+      const spec = customSpecFor(icons, entry.style);
+      let source: string | null = null;
+      try {
+        source = await fsPromises.readFile(path.join(this.root, entry.file), "utf-8");
+      } catch {
+        source = null;
+      }
+      if (!spec || source === null) {
+        iconIssues.push({
+          rule: "custom-icon-missing",
+          severity: "error",
+          path: `icons.custom.${entry.name}`,
+          message: source === null ? `${entry.file} is missing.` : `Custom icon "${entry.name}" uses style "${entry.style}", which is not chosen.`,
+          fix: `Draw it again with icons_create.`,
+        });
+        continue;
+      }
+      iconIssues.push(...checkCustomIcon(customIconSource(source), spec, entry.name).issues.filter((i) => i.severity === "error"));
+    }
     if (iconIssues.length > 0) {
       componentsResult = {
         ok: componentsResult.ok && !iconIssues.some((i) => i.severity === "error"),

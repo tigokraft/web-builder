@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { checkCustomIcon, type CustomIconSpec } from "./custom.js";
+import { measureIcon, measurePath, referenceExtent } from "./geometry.js";
+
+const LUCIDE: CustomIconSpec = { library: "lucide", style: "outline", kind: "stroke", corners: "rounded", strokeWidth: 2, referenceExtent: 20 };
+const ROOT = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+/** A receipt: rounded rect body and three lines; ink spans 3 to 21. */
+const GOOD = `<svg ${ROOT}><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>`;
+
+function rules(svg: string, spec: CustomIconSpec = LUCIDE): string[] {
+  return checkCustomIcon(svg, spec).issues.filter((i) => i.severity === "error").map((i) => i.rule);
+}
+
+describe("measurePath", () => {
+  it("bounds cubic curves at their extrema, not their control points", () => {
+    const { box } = measurePath("M4 12C4 2 20 2 20 12");
+    expect(box?.minY).toBeCloseTo(4.5, 5);
+    expect(box?.maxX).toBe(20);
+  });
+
+  it("bounds arcs and relative commands", () => {
+    const { box, segments } = measurePath("M2 12a10 10 0 0 1 20 0");
+    expect(box?.minY).toBeCloseTo(2, 1);
+    expect(segments).toBe(1);
+    expect(measurePath("M5 5h4v4H5z").box).toEqual({ minX: 5, minY: 5, maxX: 9, maxY: 9 });
+  });
+});
+
+describe("measureIcon", () => {
+  it("adds half the stroke and scales other grids to 24", () => {
+    expect(measureIcon(GOOD).ink).toEqual({ minX: 4, minY: 3, maxX: 20, maxY: 21 });
+    const big = measureIcon('<svg viewBox="0 0 256 256" fill="currentColor"><rect x="32" y="32" width="192" height="192"/></svg>');
+    expect(big.extent).toBe(18);
+  });
+
+  it("skips invisible helper paths", () => {
+    expect(measureIcon(`<svg ${ROOT}><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M8 12h8"/></svg>`).extent).toBe(10);
+  });
+
+  it("takes the median for the reference extent", () => {
+    expect(referenceExtent([GOOD, GOOD, `<svg ${ROOT}><path d="M6 12h12"/></svg>`])).toBe(18);
+  });
+});
+
+describe("checkCustomIcon", () => {
+  it("passes a drawing that matches the style", () => {
+    const res = checkCustomIcon(GOOD, LUCIDE);
+    expect(res.issues).toEqual([]);
+    expect(res.ok).toBe(true);
+  });
+
+  it("requires the 24 grid", () => {
+    expect(rules(GOOD.replace('viewBox="0 0 24 24"', 'viewBox="0 0 48 48"'))).toContain("custom-icon-viewbox");
+  });
+
+  it("enforces the set's stroke width, caps and joins", () => {
+    expect(rules(GOOD.replace('stroke-width="2"', 'stroke-width="1.5"'))).toContain("custom-icon-stroke-width");
+    expect(rules(GOOD.replace('stroke-linecap="round"', 'stroke-linecap="square"'))).toContain("custom-icon-linecap");
+    const sharp: CustomIconSpec = { ...LUCIDE, corners: "sharp" };
+    expect(rules(GOOD, sharp)).toEqual(expect.arrayContaining(["custom-icon-linecap", "custom-icon-linejoin", "custom-icon-corners"]));
+  });
+
+  it("forbids fills in stroke styles and strokes in fill styles", () => {
+    expect(rules(GOOD.replace('fill="none"', 'fill="currentColor"'))).toContain("custom-icon-fill");
+    const solid: CustomIconSpec = { ...LUCIDE, kind: "fill" };
+    expect(rules(GOOD, solid)).toEqual(expect.arrayContaining(["custom-icon-fill", "custom-icon-stroke"]));
+    expect(rules('<svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="3" width="16" height="18" rx="2"/></svg>', solid)).toEqual([]);
+  });
+
+  it("allows only currentColor and a short list of elements and attributes", () => {
+    expect(rules(GOOD.replace('stroke="currentColor"', 'stroke="#ff0000"'))).toContain("custom-icon-color");
+    expect(rules(GOOD.replace("</svg>", '<text x="4" y="4">A</text></svg>'))).toEqual(
+      expect.arrayContaining(["custom-icon-element", "custom-icon-structure"])
+    );
+    expect(rules(GOOD.replace("<rect", '<rect transform="translate(1 0)"'))).toContain("custom-icon-attribute");
+    expect(rules(GOOD.replace("<rect", '<rect onclick="x()"'))).toContain("custom-icon-attribute");
+    expect(rules(GOOD.replace("<svg ", '<svg style="color:red" '))).toContain("custom-icon-attribute");
+  });
+
+  it("keeps ink inside the padding and centered", () => {
+    expect(rules(`<svg ${ROOT}><rect x="0.5" y="4" width="14" height="16" rx="2"/></svg>`)).toEqual(
+      expect.arrayContaining(["custom-icon-bounds", "custom-icon-centered"])
+    );
+  });
+
+  it("matches the library's optical size", () => {
+    const small = `<svg ${ROOT}><rect x="8" y="8" width="8" height="8" rx="2"/></svg>`;
+    const res = checkCustomIcon(small, LUCIDE);
+    expect(res.issues.find((i) => i.rule === "custom-icon-optical-size")?.fix).toContain("17 to 22");
+    expect(rules(small, { ...LUCIDE, referenceExtent: undefined } as CustomIconSpec)).toContain("custom-icon-optical-size");
+  });
+
+  it("limits complexity and decimals", () => {
+    const many = `<svg ${ROOT}>${Array.from({ length: 13 }, (_, i) => `<path d="M${4 + i} 4v16"/>`).join("")}</svg>`;
+    expect(rules(many)).toContain("custom-icon-complexity");
+    expect(rules(GOOD.replace("M9 9h6", "M9.12345 9h6"))).toContain("custom-icon-decimals");
+  });
+
+  it("warns on straight geometry off the quarter grid", () => {
+    const res = checkCustomIcon(GOOD.replace('x="5"', 'x="5.1"').replace('width="14"', 'width="13.8"'), LUCIDE);
+    expect(res.issues.map((i) => `${i.rule}:${i.severity}`)).toContain("custom-icon-grid:warning");
+  });
+
+  it("rejects input without an svg root", () => {
+    expect(checkCustomIcon("<path d='M1 1'/>", LUCIDE).ok).toBe(false);
+  });
+});

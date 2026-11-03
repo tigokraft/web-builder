@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DesignStore } from "../storage.js";
 import { fakeLoadIconSet, lucideFixture } from "./fixtures.js";
-import { addIcons, listIconLibraries, matchIcons, searchIcons, setIcons, type IconToolDeps } from "./tools.js";
+import { addIcons, createIcon, listIconLibraries, matchIcons, searchIcons, setIcons, type IconToolDeps } from "./tools.js";
 
 describe("icon tools", () => {
   let root: string;
@@ -150,5 +150,101 @@ describe("matchIcons synonyms", () => {
     ];
     expect(matchIcons(icons, "bell", 2).map((m) => m.name)).toEqual(["notification", "dumbbell"]);
     expect(matchIcons(icons, "settings", 1).map((m) => m.name)).toEqual(["gear"]);
+  });
+});
+
+describe("icons_create", () => {
+  let root: string;
+  let store: DesignStore;
+  let deps: IconToolDeps;
+  const ROOT = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+  const RECEIPT = `<svg xmlns="http://www.w3.org/2000/svg" ${ROOT}><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>`;
+  const base = { name: "receipt-lines", svg: RECEIPT, description: "Paper receipt with three printed lines", queries: ["receipt", "bill"] };
+
+  beforeEach(async () => {
+    root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "design-agent-icon-create-"));
+    store = new DesignStore(root);
+    deps = { store, loadSet: fakeLoadIconSet(), now: () => new Date("2026-11-03T00:00:00Z") };
+    await setIcons(deps, { library: "lucide", rationale: "Lucide fits.", brief: {} });
+  });
+  afterEach(async () => {
+    await fsPromises.rm(root, { recursive: true, force: true });
+  });
+
+  it("saves a drawing that follows the style and records the search", async () => {
+    const out = await createIcon(deps, { ...base, usage: "billing nav", basedOn: "house" });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.data["svg"]).toContain('data-icon="custom:receipt-lines"');
+    expect(out.data["file"]).toBe("design/icons/custom/outline/receipt-lines.svg");
+    const entry = (await store.readIcons())?.icons.find((e) => e.name === "receipt-lines");
+    expect(entry?.custom).toEqual({
+      description: "Paper receipt with three printed lines",
+      queries: ["receipt", "bill"],
+      basedOn: "house",
+      createdAt: "2026-11-03T00:00:00.000Z",
+    });
+    expect(await fsPromises.readFile(path.join(root, "design/icons/sprite.svg"), "utf-8")).toContain('id="icon-receipt-lines"');
+    expect((await store.validate()).components.issues.filter((i) => i.rule.startsWith("custom-icon"))).toEqual([]);
+  });
+
+  it("refuses a drawing that breaks the style with every issue", async () => {
+    const bad = RECEIPT.replace('stroke-width="2"', 'stroke-width="1"').replace('stroke="currentColor"', 'stroke="#333"');
+    const out = await createIcon(deps, { ...base, svg: bad });
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.error).toContain("custom-icon-stroke-width");
+    expect(out.error).toContain("custom-icon-color");
+    await expect(fsPromises.access(path.join(root, "design/icons/custom"))).rejects.toThrow();
+  });
+
+  it("requires two searches and refuses concepts the library has", async () => {
+    expect((await createIcon(deps, { ...base, queries: ["receipt"] })).ok).toBe(false);
+    const exists = await createIcon(deps, { ...base, queries: ["receipt", "house"] });
+    expect(exists.ok).toBe(false);
+    if (!exists.ok) expect(exists.instruction).toContain('icons_add with "house"');
+    const named = await createIcon(deps, { ...base, name: "bell" });
+    expect(named.ok).toBe(false);
+  });
+
+  it("refuses bad names, short descriptions, unknown bases and styles outside the choice", async () => {
+    expect((await createIcon(deps, { ...base, name: "Receipt!" })).ok).toBe(false);
+    expect((await createIcon(deps, { ...base, description: "receipt" })).ok).toBe(false);
+    expect((await createIcon(deps, { ...base, basedOn: "rocket" })).ok).toBe(false);
+    expect((await createIcon(deps, { ...base, style: "fill" })).ok).toBe(false);
+  });
+
+  it("validate catches a custom file edited by hand", async () => {
+    await createIcon(deps, base);
+    const file = path.join(root, "design/icons/custom/outline/receipt-lines.svg");
+    await fsPromises.writeFile(file, (await fsPromises.readFile(file, "utf-8")).replace('stroke-width="2"', 'stroke-width="3"'));
+    const rules = (await store.validate()).components.issues.map((i) => i.rule);
+    expect(rules).toContain("custom-icon-stroke-width");
+  });
+
+  it("follows a new stroke width and drops icons the new style rejects", async () => {
+    await createIcon(deps, base);
+    const lighter = await setIcons(deps, { library: "lucide", strokeWidth: 1.5, rationale: "Lighter line.", brief: {} });
+    expect(lighter.ok && lighter.data["customDropped"]).toBeUndefined();
+    expect(lighter.ok && lighter.data["kept"]).toEqual(["receipt-lines"]);
+    expect(await fsPromises.readFile(path.join(root, "design/icons/custom/outline/receipt-lines.svg"), "utf-8")).toContain('stroke-width="1.5"');
+
+    // The phosphor fixture's shapes are small, so the receipt is now oversized for the set.
+    const phosphor = await setIcons(deps, { library: "phosphor", style: "regular", rationale: "Switched.", brief: {} });
+    expect(phosphor.ok).toBe(true);
+    if (!phosphor.ok) return;
+    expect(phosphor.data["kept"]).toEqual([]);
+    const dropped = phosphor.data["customDropped"] as Array<{ name: string; reason: string }>;
+    expect(dropped[0]?.name).toBe("receipt-lines");
+    expect(dropped[0]?.reason).toContain("custom-icon-optical-size");
+    expect(phosphor.summary).toContain("redraw them with icons_create");
+  });
+
+  it("returns reference SVGs from search", async () => {
+    const out = await searchIcons(deps, { queries: ["house"], includeSvg: true });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const results = out.data["results"] as Record<string, Record<string, Array<{ svg?: string }>>>;
+    expect(results["lucide"]?.["house"]?.[0]?.svg).toContain('data-icon="lucide:house"');
   });
 });

@@ -20,3 +20,5 @@ export * from "./icons/catalog.js";
 export * from "./icons/choose.js";
 export * from "./icons/svg.js";
 export * from "./icons/validate.js";
+export * from "./icons/geometry.js";
+export * from "./icons/custom.js";

@@ -5,6 +5,7 @@
   import TokenSheet from "./components/TokenSheet.svelte";
   import GuardrailsPanel from "./components/GuardrailsPanel.svelte";
   import FontSpecimen from "./components/FontSpecimen.svelte";
+  import IconSheet from "./components/IconSheet.svelte";
   import CritiquePanel from "./components/CritiquePanel.svelte";
   import Canvas from "./components/Canvas.svelte";
   import ComponentPreview from "./components/ComponentPreview.svelte";
@@ -268,6 +269,8 @@
         <GuardrailsPanel />
       {:else if store.view === "fonts"}
         <FontSpecimen />
+      {:else if store.view === "icons"}
+        <IconSheet />
       {:else if store.view === "tokens"}
         <TokenSheet />
       {:else if store.view === "kit"}

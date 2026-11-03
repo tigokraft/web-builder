@@ -14,7 +14,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
 - Fonts come only from the curated catalog or the user's uploads via `fonts_set`; no other families, no CDN links.
-- Icons come only from the library chosen with `icons_set`, added with `icons_add`; inline the returned SVG and never draw or copy icons from elsewhere.
+- Icons come from the library chosen with `icons_set`, added with `icons_add`. Draw an icon only with `icons_create`, only after `icons_search` found no fit for the concept and a synonym, and only to the custom icon rules in [references/icons.md](references/icons.md#drawing-custom-icons). Inline the SVG the tool returns; never copy icons from elsewhere.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
 - Every declared state must look different from default.
@@ -70,9 +70,9 @@ Uploads: when the user supplies font files, call `fonts_upload` with their paths
 - **Exit Condition**: User approves the `fonts` gate before tokens are set.
 
 ### 5. Icons
-Requires the approved `fonts` gate. List the icon concepts the product needs (navigation, primary actions, statuses, empty states). Call `icons_libraries` with the brief's voice, `activeState` when selected states need filled icons, and `framework`; corners default from guardrails `radius.maxPx`. Call `icons_search` with the concept list as `queries` across the top libraries and reject a library that misses concepts. Call `icons_set` with a rationale naming what was compared and rejected, then `icons_add` with exact names. See [references/icons.md](references/icons.md) for the libraries, scoring and usage.
-- **Tools**: Call `icons_libraries`. Call `icons_search`. Call `icons_set`. Call `icons_add` as components need icons.
-- **Exit Condition**: `design/icons.json` names the library and style; icons are reviewed at the `kit` gate.
+Requires the approved `fonts` gate. List the icon concepts the product needs (navigation, primary actions, statuses, empty states). Call `icons_libraries` with the brief's voice, `activeState` when selected states need filled icons, and `framework`; corners default from guardrails `radius.maxPx`. Call `icons_search` with the concept list as `queries` across the top libraries and reject a library that misses concepts. Call `icons_set` with a rationale naming what was compared and rejected, then `icons_add` with exact names. For a concept the library lacks, fetch the closest library icons with `icons_search` and `includeSvg: true`, then draw it with `icons_create` following the custom icon rules; fix every issue a refusal lists and call again. See [references/icons.md](references/icons.md) for the libraries, scoring, drawing rules and usage.
+- **Tools**: Call `icons_libraries`. Call `icons_search`. Call `icons_set`. Call `icons_add` as components need icons. Call `icons_create` only for concepts the library lacks.
+- **Exit Condition**: `design/icons.json` names the library and style; icons, custom ones flagged, are reviewed on the canvas Icons board at the `kit` gate.
 
 ### 6. Tokens
 Build primitives first, then semantic tokens in light and dark modes:
@@ -100,7 +100,7 @@ Build components in this exact order:
 12. toast
 13. empty state
 14. skeleton
-Icons in components are the SVG markup `icons_add` returned; `validate` reports icons that were not added or come from another library.
+Icons in components are the SVG markup `icons_add` or `icons_create` returned; `validate` reports icons that were not added, come from another library, or break the custom icon rules.
 Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default.
 
 The renderer repeats component `html` once per state inside a wrapper `div` with class `state-NAME` and attribute `data-state="NAME"`. Style states with selectors such as `[data-state="hover"] .btn` or `.state-hover .btn` inside a `<style>` element in the component HTML; loading, empty, and error states include their own visible elements hidden by default and displayed under their state wrapper (for example a spinner element hidden by default and displayed under `[data-state="loading"]`). The `render_check` rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block the kit and screens gates; intentional overlap is exempted by putting the `data-allow-overlap` attribute on a container.
@@ -127,11 +127,12 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 - `await_review` refuses to open a gate while user comments are unanswered and lists them.
 - Gates open in order: `guardrails`, `fonts`, `tokens`, `kit`, `screens`.
 - The canvas shows a font specimen board for the `fonts` gate; the reviewer can comment on a font (comment target kind `font`, id `heading`, `body`, or `mono`).
+- The canvas Icons board shows every added icon and flags custom ones; the reviewer can comment on an icon (comment target kind `icon`, id the icon name).
 - Call `get_feedback` between gates to inspect unblocked user notes or comments.
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_search`, `icons_set`, `icons_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 
@@ -168,7 +169,7 @@ If the design-agent MCP server is unavailable, manage files and gates manually:
   - `design/guardrails.json`
   - `design/fonts.json`
   - `design/fonts/` (catalog downloads; `custom/` for customized fonts; `uploads/` and `uploads.json` for user fonts)
-  - `design/icons.json` and `design/icons/` (one SVG per added icon, `sprite.svg`, the library license)
+  - `design/icons.json` and `design/icons/` (one SVG per added icon, `custom/` for drawn icons, `sprite.svg`, the library license)
   - `design/tokens.json` (in W3C DTCG format)
   - `design/components.json`
   - `design/screens/`

@@ -219,6 +219,7 @@ describe("design-agent MCP server", () => {
       "icons_search",
       "icons_set",
       "icons_add",
+      "icons_create",
     ];
     for (const name of expected) {
       expect(toolNames).toContain(name);
@@ -2033,7 +2034,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(25);
+      expect(listResult.tools.length).toBe(26);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];

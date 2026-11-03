@@ -2,6 +2,7 @@
   import { store } from "../lib/canvas-state.svelte";
   import { flattenTokens } from "../lib/types";
   import { inspirationLabel } from "../lib/regions";
+  import { customCount, iconCards } from "../lib/icons";
 
   let tokenCount = $derived(
     store.state?.tokens ? flattenTokens(store.state.tokens).length : 0
@@ -24,6 +25,14 @@
 
   function openInspiration() {
     store.setView("inspiration");
+    store.select(null);
+  }
+
+  let iconCount = $derived(iconCards(store.state?.icons).length);
+  let customIconCount = $derived(customCount(store.state?.icons));
+
+  function openIcons() {
+    store.setView("icons");
     store.select(null);
   }
 
@@ -156,6 +165,23 @@
             {formatFontsStatus(fontsStatus)}
           </span>
         {/if}
+      </button>
+    </div>
+
+    <!-- Icons -->
+    <div class="section">
+      <button
+        class="section-header"
+        class:active={store.view === "icons" && !store.selection}
+        onclick={openIcons}
+      >
+        <span class="section-title">Icons</span>
+        {#if customIconCount > 0}
+          <span class="status-tag is-pending" title="Custom icons to review">
+            {customIconCount} custom
+          </span>
+        {/if}
+        <span class="count-badge">{iconCount}</span>
       </button>
     </div>
 

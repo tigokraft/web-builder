@@ -70,6 +70,16 @@ export const IconEntrySchema = z.object({
   /** Path from the project root, e.g. design/icons/outline/house.svg. */
   file: z.string().min(1),
   usage: z.string().optional(),
+  /** Set for icons drawn with icons_create instead of taken from the library. */
+  custom: z
+    .object({
+      description: z.string().min(1),
+      /** Searches run in the library that found no fitting icon. */
+      queries: z.array(z.string().min(1)).min(1),
+      basedOn: z.string().optional(),
+      createdAt: z.string(),
+    })
+    .optional(),
 });
 export type IconEntry = z.infer<typeof IconEntrySchema>;
 

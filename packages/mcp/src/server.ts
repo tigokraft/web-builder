@@ -63,7 +63,7 @@ import { fetchFontSources, type FetchFontSources } from "./fonts/source.js";
 import { customizeFonts, uploadFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
 import { readUploads } from "./fonts/upload.js";
 import { createIconSource, type LoadIconSet } from "./icons/source.js";
-import { addIcons, listIconLibraries, searchIcons, setIcons, type IconToolDeps } from "./icons/tools.js";
+import { addIcons, createIcon, listIconLibraries, searchIcons, setIcons, type IconToolDeps } from "./icons/tools.js";
 import { fontsHash, guardrailsHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
 import { findUnansweredComments } from "./unanswered.js";
@@ -1411,7 +1411,7 @@ export function createServer({
     {
       title: "Search Icons",
       description:
-        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Results carry name, styles, tags and category.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
+        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Results carry name, styles, tags and category.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
       inputSchema: {
         query: z.string().min(1).optional().describe("One search query"),
         queries: z
@@ -1424,6 +1424,10 @@ export function createServer({
           .describe("Library ids to search; default is the chosen library"),
         style: z.string().optional().describe("Only icons that have this style"),
         limit: z.number().int().positive().max(50).optional().describe("Results per query"),
+        includeSvg: z
+          .boolean()
+          .optional()
+          .describe("Return each result's normalized SVG (at most 5 per query): reference geometry before drawing a custom icon"),
       },
     },
     async (args) => {
@@ -1438,6 +1442,7 @@ export function createServer({
             ...(args.libraries ? { libraries: args.libraries } : {}),
             ...(args.style ? { style: args.style } : {}),
             ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            ...(args.includeSvg ? { includeSvg: true } : {}),
           })
         );
       } catch (err: unknown) {
@@ -1546,6 +1551,44 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to add icons: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "icons_create",
+    {
+      title: "Create Custom Icon",
+      description:
+        'Draw an icon the chosen library does not have. Only after icons_search found no fit for the concept and at least one synonym or metaphor (pass those terms as queries; a query that names a library icon exactly is refused). The SVG must follow the chosen style: viewBox 0 0 24 24; path, circle, ellipse, rect, line, polyline, polygon and g only; currentColor; stroke styles use fill none with the set\'s stroke-width, caps and joins (round for rounded sets; butt or square caps and miter joins for sharp sets); fill styles use solid currentColor shapes; ink (stroke included) inside 1 to 23 and centered within 1 of (12, 12); largest side within 3 under to 2 over the library median; rect rx 1 to 4 in rounded sets and 0 in sharp sets; at most 12 shapes, 48 segments, 3 decimals; no transforms, text, styles or ids. Breaking any rule refuses the icon with every issue and its fix. Saved to design/icons/custom/<style>/<name>.svg with data-icon="custom:<name>" and flagged on the canvas Icons board for review at the kit gate.\nExample: {"name": "invoice-overdue", "description": "Document with folded corner and a clock at the lower right: invoice past due", "queries": ["invoice overdue", "late payment", "bill clock"], "basedOn": "file", "svg": "<svg viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\" stroke-linecap=\\"round\\" stroke-linejoin=\\"round\\"><path d=\\"M10 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v1\\"/><circle cx=\\"17\\" cy=\\"17\\" r=\\"4\\"/><path d=\\"M17 15.5V17l1 1\\"/></svg>"}',
+      inputSchema: {
+        name: z.string().min(1).describe("Kebab-case name, not used by the library"),
+        svg: z.string().min(1).describe("The SVG drawing on the 24 unit grid"),
+        description: z.string().min(1).describe("What the icon depicts and the metaphor"),
+        queries: z
+          .preprocess(stringList, z.array(z.string().min(1)))
+          .describe("Terms searched with icons_search that found no fitting icon (at least 2)"),
+        style: z.string().optional().describe("The chosen style (default) or the active style"),
+        basedOn: z.string().optional().describe("Library icon the drawing extends, if any"),
+        usage: z.string().optional().describe("Where the icon is used"),
+      },
+    },
+    async (args) => {
+      try {
+        return toolOutcome(
+          await createIcon(iconToolDeps, {
+            name: args.name,
+            svg: args.svg,
+            description: args.description,
+            queries: args.queries,
+            ...(args.style ? { style: args.style } : {}),
+            ...(args.basedOn ? { basedOn: args.basedOn } : {}),
+            ...(args.usage ? { usage: args.usage } : {}),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to create icon: ${message}`);
       }
     }
   );

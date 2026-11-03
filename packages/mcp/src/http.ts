@@ -366,6 +366,17 @@ export async function startHttpServer(
 
         const critiques = critiquesFile.critiques;
 
+        const iconsFile = await store.readIcons();
+        const iconSvgs: Record<string, string> = {};
+        for (const entry of iconsFile?.icons ?? []) {
+          try {
+            iconSvgs[`${entry.name}|${entry.style}`] = await fsPromises.readFile(path.join(store.root, entry.file), "utf-8");
+          } catch {
+            // a missing file shows as missing on the board
+          }
+        }
+        const icons = iconsFile ? { file: iconsFile, svgs: iconSvgs } : null;
+
         const renders = renderIndex.entries.map((entry) => {
           if (entry.file) {
             const fileName = path.basename(entry.file.replace(/\\/g, "/"));
@@ -413,6 +424,7 @@ export async function startHttpServer(
           fonts,
           fontsStatus,
           fontUploads,
+          icons,
           critiques,
           renders,
           currentHashes,

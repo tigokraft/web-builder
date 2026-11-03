@@ -14,7 +14,8 @@ export interface IconMarkup {
  */
 export function validateIcons(items: IconMarkup[], icons: IconsFile | null): Issue[] {
   const issues: Issue[] = [];
-  const added = new Set((icons?.icons ?? []).map((i) => i.name));
+  const added = new Set((icons?.icons ?? []).filter((i) => !i.custom).map((i) => i.name));
+  const custom = new Set((icons?.icons ?? []).filter((i) => i.custom).map((i) => i.name));
   let reportedUnset = false;
 
   for (const item of items) {
@@ -44,7 +45,17 @@ export function validateIcons(items: IconMarkup[], icons: IconsFile | null): Iss
         }
         continue;
       }
-      if (ref.library !== undefined && ref.library !== icons.library) {
+      if (ref.library === "custom") {
+        if (!custom.has(ref.name)) {
+          issues.push({
+            rule: "icon-unknown",
+            severity: "error",
+            path: item.path,
+            message: `Custom icon "${ref.name}" is not in design/icons.json.`,
+            fix: `Draw it with icons_create as "${ref.name}", or use a library icon.`,
+          });
+        }
+      } else if (ref.library !== undefined && ref.library !== icons.library) {
         issues.push({
           rule: "icon-mixed-library",
           severity: "error",

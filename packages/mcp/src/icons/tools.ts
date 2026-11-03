@@ -2,7 +2,12 @@ import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import type { FontClass, IconBrief, IconEntry, IconLibrary, IconsFile } from "@design-agent/rules";
 import {
+  CUSTOM_ICON_NAME,
   buildSprite,
+  checkCustomIcon,
+  customIconSource,
+  customSpecFor,
+  referenceExtent,
   getIconLibraries,
   getIconLibrary,
   getIconStyle,
@@ -10,6 +15,7 @@ import {
   rankIconLibraries,
   scoreIconLibrary,
 } from "@design-agent/rules";
+import type { Issue } from "@design-agent/rules";
 import type { DesignStore } from "../storage.js";
 import type { IconRecord, IconSet } from "./adapters.js";
 import type { LoadIconSet } from "./source.js";
@@ -82,6 +88,8 @@ export interface IconMatch {
   styles: string[];
   tags: string[];
   category?: string;
+  /** Normalized markup, when includeSvg is set: reference geometry for drawing custom icons. */
+  svg?: string;
 }
 
 function tokens(query: string): string[] {
@@ -180,6 +188,7 @@ export interface SearchIconsArgs {
   libraries?: string[];
   style?: string;
   limit?: number;
+  includeSvg?: boolean;
 }
 
 export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Promise<ToolOutcome> {
@@ -201,7 +210,7 @@ export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Pr
     }
     libraries.push(lib);
   }
-  const limit = args.limit ?? (args.queries.length > 1 ? 3 : 10);
+  const limit = Math.min(args.limit ?? (args.queries.length > 1 ? 3 : 10), args.includeSvg ? 5 : 50);
   const results: Record<string, Record<string, IconMatch[]>> = {};
   const misses: string[] = [];
   for (const lib of libraries) {
@@ -209,8 +218,16 @@ export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Pr
     const style = args.style ?? (chosen?.library === lib.id ? chosen.style : undefined);
     const pool = style ? set.icons.filter((i) => i.svg[style] !== undefined) : set.icons;
     const perQuery: Record<string, IconMatch[]> = {};
+    const svgStyle = style ?? lib.styles[0]?.id ?? "";
+    const strokeWidth = chosen?.library === lib.id ? chosen.strokeWidth : (getIconStyle(lib, svgStyle)?.strokeWidth ?? 1.5);
     for (const q of args.queries) {
       const found = matchIcons(pool, q, limit);
+      if (args.includeSvg) {
+        for (const m of found) {
+          const rec = pool.find((i) => i.name === m.name);
+          if (rec?.svg[svgStyle] !== undefined) m.svg = renderIcon(lib, rec, svgStyle, strokeWidth);
+        }
+      }
       perQuery[q] = found;
       if (found.length === 0) misses.push(`${lib.id}: "${q}"`);
     }
@@ -242,6 +259,30 @@ function iconFile(store: DesignStore, style: string, name: string): string {
 
 function relative(store: DesignStore, abs: string): string {
   return path.relative(store.root, abs).split(path.sep).join("/");
+}
+
+function customFile(store: DesignStore, style: string, name: string): string {
+  return path.join(store.designDir, "icons", "custom", style, `${name}.svg`);
+}
+
+function finalizeCustom(svg: string, name: string): string {
+  return normalizeSvg(svg, { library: "custom", name, adjustable: false });
+}
+
+const extentCache = new Map<string, number | undefined>();
+
+/** Median optical size of the library style, which custom icons must match. */
+export function libraryExtent(lib: IconLibrary, set: IconSet, style: string): number | undefined {
+  const key = `${lib.id}@${set.version}:${style}`;
+  if (!extentCache.has(key)) {
+    const svgs = set.icons.map((i) => i.svg[style]).filter((v): v is string => v !== undefined);
+    extentCache.set(key, referenceExtent(svgs) ?? undefined);
+  }
+  return extentCache.get(key);
+}
+
+function describeIssues(issues: Issue[]): string {
+  return issues.map((i) => `\n- ${i.rule}: ${i.message}${i.fix ? ` Fix: ${i.fix}` : ""}`).join("");
 }
 
 function renderIcon(lib: IconLibrary, rec: IconRecord, style: string, strokeWidth: number): string {
@@ -305,9 +346,19 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   const previous = await deps.store.readIcons();
   const kept: IconEntry[] = [];
   const dropped: string[] = [];
+  const customPrev = previous?.icons.filter((e) => e.custom) ?? [];
+  const customSources = new Map<IconEntry, string>();
+  for (const entry of customPrev) {
+    try {
+      customSources.set(entry, await fsPromises.readFile(path.join(deps.store.root, entry.file), "utf-8"));
+    } catch {
+      // a missing file is dropped below
+    }
+  }
   if (previous) {
     const byName = new Map(set.icons.map((i) => [i.name, i]));
     for (const entry of previous.icons) {
+      if (entry.custom) continue;
       const wanted = entry.style === previous.style ? style.id : entry.style === previous.activeStyle ? result.activeStyle : undefined;
       const rec = byName.get(entry.name);
       if (previous.library !== lib.id || !wanted || !rec || rec.svg[wanted] === undefined) {
@@ -330,6 +381,30 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     await fsPromises.writeFile(abs, renderIcon(lib, rec, entry.style, strokeWidth) + "\n", "utf-8");
   }
 
+  // Custom icons follow the new choice only if they still pass its style rules.
+  const choice = { library: lib.id, style: style.id, activeStyle: result.activeStyle, strokeWidth };
+  const customDropped: Array<{ name: string; reason: string }> = [];
+  for (const entry of customPrev) {
+    const wanted = entry.style === previous?.style ? style.id : entry.style === previous?.activeStyle ? result.activeStyle : undefined;
+    const source = customSources.get(entry);
+    const spec = wanted ? customSpecFor(choice, wanted, libraryExtent(lib, set, wanted)) : null;
+    if (!wanted || !spec || source === undefined) {
+      customDropped.push({ name: entry.name, reason: `no ${entry.style === previous?.activeStyle ? "active" : "default"} style it can use` });
+      continue;
+    }
+    let svg = customIconSource(source);
+    if (spec.kind === "stroke") svg = svg.replace(/stroke-width="[^"]*"/g, `stroke-width="${spec.strokeWidth}"`);
+    const check = checkCustomIcon(svg, spec, entry.name);
+    if (!check.ok) {
+      customDropped.push({ name: entry.name, reason: describeIssues(check.issues.filter((i) => i.severity === "error")) });
+      continue;
+    }
+    const abs = customFile(deps.store, wanted, entry.name);
+    await fsPromises.mkdir(path.dirname(abs), { recursive: true });
+    await fsPromises.writeFile(abs, finalizeCustom(svg, entry.name) + "\n", "utf-8");
+    kept.push({ ...entry, style: wanted, file: relative(deps.store, abs) });
+  }
+
   const file: IconsFile = {
     version: 1,
     library: lib.id,
@@ -350,7 +425,11 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   if (kept.length > 0) await writeSprite(deps.store, file);
 
   const warn = result.verdict === "warn" ? ` Warning: scored ${result.score} (warn); say why in the rationale.` : "";
-  const dropNote = dropped.length > 0 ? ` Dropped ${plural(dropped.length, "icon")} not in the new style: ${dropped.join(", ")}; add replacements with icons_add.` : "";
+  const dropNote =
+    (dropped.length > 0 ? ` Dropped ${plural(dropped.length, "icon")} not in the new style: ${dropped.join(", ")}; add replacements with icons_add.` : "") +
+    (customDropped.length > 0
+      ? ` Dropped ${plural(customDropped.length, "custom icon")} that break the new style: ${customDropped.map((d) => d.name).join(", ")}; redraw them with icons_create.`
+      : "");
   return {
     ok: true,
     summary: `Icons set: ${lib.name} ${style.id}${result.activeStyle ? ` with ${result.activeStyle} for active states` : ""}, ${strokeWidth}px line. Score ${result.score} (${result.verdict}).${warn}${strokeNote}${dropNote} Add icons with icons_add.`,
@@ -367,6 +446,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
       packages: lib.packages,
       kept: kept.map((k) => k.name),
       ...(dropped.length > 0 ? { dropped } : {}),
+      ...(customDropped.length > 0 ? { customDropped } : {}),
     },
   };
 }
@@ -447,6 +527,141 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
       ...(missing.length > 0 ? { missing } : {}),
       sprite: "design/icons/sprite.svg",
       total: next.icons.length,
+    },
+  };
+}
+
+// ---------- icons_create ----------
+
+export interface CreateIconArgs {
+  name: string;
+  svg: string;
+  style?: string;
+  description: string;
+  queries: string[];
+  basedOn?: string;
+  usage?: string;
+}
+
+const MIN_QUERIES = 2;
+const MIN_DESCRIPTION = 10;
+const MAX_NAME = 40;
+
+function slug(text: string): string {
+  return text.trim().toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Promise<ToolOutcome> {
+  const file = await deps.store.readIcons();
+  if (!file) return fail("no icon library chosen yet.", "Call icons_libraries, then icons_set; custom icons follow the chosen style.");
+  const lib = getIconLibrary(file.library);
+  if (!lib) return fail(`design/icons.json names unknown library "${file.library}".`, "Call icons_set again.");
+
+  const name = slug(args.name);
+  if (!CUSTOM_ICON_NAME.test(name) || name.length > MAX_NAME) {
+    return fail(`"${args.name}" is not a valid icon name.`, `Use lowercase words joined by hyphens, at most ${MAX_NAME} characters, for example "invoice-overdue".`);
+  }
+  const style = args.style ?? file.style;
+  if (style !== file.style && style !== file.activeStyle) {
+    return fail(
+      `style "${style}" is not the chosen style.`,
+      `Use "${file.style}"${file.activeStyle ? ` or the active style "${file.activeStyle}"` : ""}.`
+    );
+  }
+  const base = customSpecFor(file, style);
+  if (!base) {
+    return fail(
+      `custom icons cannot use the ${lib.name} "${style}" style; only stroke and fill styles can be drawn to the rules.`,
+      "Pick the closest library icon with icons_search, or choose a stroke or fill style with icons_set."
+    );
+  }
+  if (args.description.trim().length < MIN_DESCRIPTION) {
+    return fail("description is too short.", "Describe what the icon depicts and the metaphor, for example \"Document with a clock badge at the lower right: invoice past due\".");
+  }
+  const queries = [...new Set(args.queries.map((q) => q.trim()).filter(Boolean))];
+  if (queries.length < MIN_QUERIES) {
+    return fail(
+      `searched ${plural(queries.length, "term")}; custom icons need at least ${MIN_QUERIES}.`,
+      `Call icons_search for the concept and at least one synonym or metaphor, then pass those terms as queries.`
+    );
+  }
+
+  const set = await deps.loadSet(lib);
+  const pool = set.icons.filter((i) => i.svg[style] !== undefined);
+  if (set.icons.some((i) => i.name === name)) {
+    return fail(`${lib.name} already has an icon named "${name}".`, `Call icons_add with "${name}" instead of drawing it.`);
+  }
+  const searched: Record<string, string[]> = {};
+  for (const q of queries) {
+    const exact = pool.find((i) => i.name === slug(q));
+    if (exact) {
+      return fail(
+        `${lib.name} has "${exact.name}" in the ${style} style for the query "${q}".`,
+        `Call icons_add with "${exact.name}". Draw a custom icon only for a concept the library does not cover.`
+      );
+    }
+    searched[q] = matchIcons(pool, q, 3).map((m) => m.name);
+  }
+  if (args.basedOn !== undefined && !pool.some((i) => i.name === args.basedOn)) {
+    return fail(`basedOn "${args.basedOn}" is not a ${lib.name} ${style} icon.`, "Pass the exact name of the library icon the drawing extends, or leave basedOn out.");
+  }
+  const existing = file.icons.find((e) => e.name === name && e.style === style);
+  if (existing && !existing.custom) {
+    return fail(`"${name}" is already a library icon in design/icons.json.`, "Pick another name for the custom icon.");
+  }
+
+  const spec = { ...base, ...(libraryExtent(lib, set, style) !== undefined ? { referenceExtent: libraryExtent(lib, set, style) as number } : {}) };
+  const check = checkCustomIcon(args.svg, spec, name);
+  if (!check.ok) {
+    const errors = check.issues.filter((i) => i.severity === "error");
+    return fail(
+      `the drawing breaks ${plural(errors.length, "style rule")}:${describeIssues(errors)}`,
+      "Fix every issue and call icons_create again. See the custom icon rules in references/icons.md."
+    );
+  }
+
+  const svg = finalizeCustom(args.svg, name);
+  const abs = customFile(deps.store, style, name);
+  await fsPromises.mkdir(path.dirname(abs), { recursive: true });
+  await fsPromises.writeFile(abs, svg + "\n", "utf-8");
+  const rel = relative(deps.store, abs);
+  const entry: IconEntry = {
+    name,
+    style,
+    file: rel,
+    ...(args.usage ? { usage: args.usage } : {}),
+    custom: {
+      description: args.description.trim(),
+      queries,
+      ...(args.basedOn ? { basedOn: args.basedOn } : {}),
+      createdAt: (deps.now?.() ?? new Date()).toISOString(),
+    },
+  };
+  const next: IconsFile = {
+    ...file,
+    icons: [...file.icons.filter((e) => !(e.name === name && e.style === style)), entry].sort(
+      (a, b) => a.name.localeCompare(b.name) || a.style.localeCompare(b.style)
+    ),
+  };
+  await deps.store.writeIcons(next);
+  await writeSprite(deps.store, next);
+
+  const warnings = check.issues.filter((i) => i.severity === "warning");
+  return {
+    ok: true,
+    summary: `${existing ? "Redrew" : "Created"} custom icon "${name}" (${style}). It passed the ${lib.name} style rules${warnings.length > 0 ? ` with ${plural(warnings.length, "warning")}` : ""} and is flagged for review on the canvas Icons board. Inline the returned svg.`,
+    data: {
+      name,
+      style,
+      file: rel,
+      svg,
+      measure: {
+        ink: check.measure.ink,
+        extent: Math.round(check.measure.extent * 100) / 100,
+        ...(spec.referenceExtent !== undefined ? { libraryMedian: Math.round(spec.referenceExtent * 100) / 100 } : {}),
+      },
+      searched,
+      ...(warnings.length > 0 ? { warnings: warnings.map((w) => `${w.rule}: ${w.message}`) } : {}),
     },
   };
 }
