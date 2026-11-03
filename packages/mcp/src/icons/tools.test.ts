@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DesignStore } from "../storage.js";
-import { fakeLoadIconSet, lucideFixture } from "./fixtures.js";
+import { fakeLoadIconSet, lucideFixture, phosphorFixture } from "./fixtures.js";
 import { addIcons, createIcon, listIconLibraries, matchIcons, searchIcons, setIcons, type IconToolDeps } from "./tools.js";
 
 describe("icon tools", () => {
@@ -29,6 +29,7 @@ describe("icon tools", () => {
     if (!out.ok) return;
     expect(out.data["brief"]).toMatchObject({ radiusPx: 0 });
     expect((out.data["libraries"] as Array<{ library: string }>)[0]?.library).toBe("neat");
+    expect(out.summary).toContain("Ranked 7 icon libraries.");
   });
 
   it("matches by name, then tags", () => {
@@ -49,6 +50,7 @@ describe("icon tools", () => {
     const results = out.data["results"] as Record<string, Record<string, Array<{ name: string }>>>;
     expect(results["phosphor"]?.["search"]?.[0]?.name).toBe("magnifying-glass");
     expect(out.data["noMatch"]).toEqual(['lucide: "rocket"', 'phosphor: "rocket"']);
+    expect(out.summary).toContain("for 3 queries in");
   });
 
   it("sets a library, adds icons, and writes the sprite and license", async () => {
@@ -69,7 +71,7 @@ describe("icon tools", () => {
     expect(added.map((a) => `${a.name}:${a.style}`)).toEqual(["house:regular", "house:fill"]);
     expect(added[0]?.svg).toContain('data-icon="phosphor:house"');
     expect(added[0]?.svg).toContain('viewBox="0 0 256 256"');
-    expect(add.data["missing"]).toEqual([{ name: "home", reason: "not in Phosphor", suggestions: ["house"] }]);
+    expect(add.data["missing"]).toEqual([{ name: "home", style: "regular", reason: "not in Phosphor", suggestions: ["house"] }]);
 
     expect(await read("design/icons/regular/house.svg")).toContain("M219 108l-80-80");
     const sprite = await read("design/icons/sprite.svg");
@@ -81,6 +83,33 @@ describe("icon tools", () => {
       { name: "house", style: "fill", file: "design/icons/fill/house.svg", usage: "active tab" },
       { name: "house", style: "regular", file: "design/icons/regular/house.svg" },
     ]);
+  });
+
+  it("names the style of an icon missing in the active style", async () => {
+    const noFill = {
+      ...phosphorFixture,
+      icons: phosphorFixture.icons.map((i) =>
+        i.name === "magnifying-glass" ? { ...i, svg: { regular: i.svg["regular"] as string } } : i
+      ),
+    };
+    deps = { ...deps, loadSet: fakeLoadIconSet([lucideFixture, noFill]) };
+    await setIcons(deps, { library: "phosphor", style: "regular", activeStyle: "fill", rationale: "Filled pair.", brief: { activeState: true } });
+    const out = await addIcons(deps, [{ name: "magnifying-glass" }, { name: "magnifying-glass", style: "fill" }]);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.summary).toContain("Added 1 icon from Phosphor; 1 not found: magnifying-glass (fill).");
+  });
+
+  it("names the style of dropped and kept active icons", async () => {
+    await setIcons(deps, { library: "phosphor", style: "regular", activeStyle: "fill", rationale: "Filled pair.", brief: { activeState: true } });
+    await addIcons(deps, [{ name: "house" }, { name: "house", style: "fill" }]);
+    const bold = await setIcons(deps, { library: "phosphor", style: "bold", activeStyle: "fill", rationale: "Heavier line.", brief: { activeState: true } });
+    expect(bold.ok && bold.data["kept"]).toEqual(["house (fill)", "house"]);
+    const lucide = await setIcons(deps, { library: "lucide", rationale: "Lucide fits.", brief: {} });
+    expect(lucide.ok).toBe(true);
+    if (!lucide.ok) return;
+    expect(lucide.data["dropped"]).toEqual(["house (fill)", "house"]);
+    expect(lucide.summary).toContain("Dropped 2 icons not in the new style: house (fill), house;");
   });
 
   it("refuses a style outside the choice and names without a match", async () => {

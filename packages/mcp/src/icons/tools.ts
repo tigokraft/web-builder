@@ -39,7 +39,13 @@ function fail(error: string, instruction: string): ToolOutcome {
 }
 
 function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (n === 1) return `${n} ${word}`;
+  return `${n} ${/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`}`;
+}
+
+/** Names an icon, adding the style when it is not the default one. */
+function iconLabel(name: string, style: string, defaultStyle: string | undefined): string {
+  return style === defaultStyle ? name : `${name} (${style})`;
 }
 
 /** Fills brief gaps from the design files: font classes and the radius guardrail. */
@@ -400,7 +406,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
       const wanted = entry.style === previous.style ? style.id : entry.style === previous.activeStyle ? result.activeStyle : undefined;
       const rec = byName.get(entry.name);
       if (previous.library !== lib.id || !wanted || !rec || rec.svg[wanted] === undefined) {
-        dropped.push(entry.name);
+        dropped.push(iconLabel(entry.name, entry.style, previous.style));
         continue;
       }
       kept.push({ ...entry, style: wanted, file: relative(deps.store, iconFile(deps.store, wanted, entry.name)) });
@@ -483,7 +489,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
       reasons: result.reasons,
       license: { id: lib.license.id, notes: lib.license.notes, file: "design/icons/LICENSE.txt" },
       packages: lib.packages,
-      kept: kept.map((k) => k.name),
+      kept: kept.map((k) => iconLabel(k.name, k.style, style.id)),
       ...(dropped.length > 0 ? { dropped } : {}),
       ...(customDropped.length > 0 ? { customDropped } : {}),
     },
@@ -512,7 +518,7 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
 
   const set = await deps.loadSet(lib);
   const added: Array<{ name: string; style: string; file: string; svg: string }> = [];
-  const missing: Array<{ name: string; reason: string; suggestions: string[] }> = [];
+  const missing: Array<{ name: string; style: string; reason: string; suggestions: string[] }> = [];
   const entries = new Map(file.icons.map((e) => [`${e.name}|${e.style}`, e]));
 
   for (const req of requests) {
@@ -520,6 +526,7 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
     if (style !== file.style && style !== file.activeStyle) {
       missing.push({
         name: req.name,
+        style,
         reason: `style "${style}" is not the chosen style (${file.style}${file.activeStyle ? ` or ${file.activeStyle}` : ""})`,
         suggestions: [],
       });
@@ -530,6 +537,7 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
       const pool = set.icons.filter((i) => i.svg[style] !== undefined);
       missing.push({
         name: req.name,
+        style,
         reason: rec ? `no "${style}" version (has ${Object.keys(rec.svg).join(", ")})` : `not in ${lib.name}`,
         suggestions: matchIcons(pool, req.name, 5).map((m) => m.name),
       });
@@ -560,7 +568,7 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
 
   return {
     ok: true,
-    summary: `Added ${plural(added.length, "icon")} from ${lib.name}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => m.name).join(", ")}` : ""}. Inline the returned svg in component html and size it with a size.icon token.`,
+    summary: `Added ${plural(added.length, "icon")} from ${lib.name}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => iconLabel(m.name, m.style, file.style)).join(", ")}` : ""}. Inline the returned svg in component html and size it with a size.icon token.`,
     data: {
       added,
       ...(missing.length > 0 ? { missing } : {}),
