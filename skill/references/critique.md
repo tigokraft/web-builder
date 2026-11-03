@@ -96,6 +96,28 @@ Trade-off accepted: <what gets worse>
 Revisit when: <trigger condition>
 ```
 
+### Rationale Rules
+
+- One record per decision, 8 lines or fewer. If the Context needs more than two sentences, the decision is two decisions.
+- Every record cites a brief criterion or a reference trait. "Looks better" is not a reason; name the property that changed (contrast, grouping, scan order).
+- Tokens: one record per scale (color roles, type scale, spacing, radius, elevation, motion), stating the concept consequence it implements.
+- Components: one record per non-obvious choice (size, density, state treatment), not per component.
+- Screens: one record for the layout structure and one for the focal point and reading order.
+- Skip a record for trivially reversible choices; note them in the comment reply.
+
+### Rationale Example (Tokens)
+
+```
+Decision: Single warm accent, used for primary action only      Scope: tokens
+Status: accepted        Gate: tokens
+Context: Brief says "calm tool for accountants"; success = users find "Send invoice" first.
+Choice: color.accent.primary used on 1 control per view; all other emphasis via weight and surface.
+Alternatives rejected: second teal accent for status - status already carried by icon + label.
+Evidence: Reference B uses one accent on <5% of pixels.
+Trade-off accepted: charts lose a second hue; use lightness steps.
+Revisit when: a feature needs two simultaneous call-outs.
+```
+
 ## Strengths and Weaknesses
 
 Limit entries to at most 3 strengths and 3 weaknesses per submission. Tie each point directly to a stated goal, reference trait, or concrete layout metric.

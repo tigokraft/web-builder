@@ -1,4 +1,4 @@
-# Font picking and customization: feature notes (draft)
+# Font picking and customization: feature notes
 
 Input for a spec. Scope: catalog with pairing metadata, pairing score, specimen board, fonts review gate, customization of open-licensed fonts, OFL-compliant renaming. No glyph generation.
 

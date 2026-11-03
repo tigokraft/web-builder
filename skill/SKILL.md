@@ -135,9 +135,12 @@ Load only the overlay files for the platforms selected in `project_set`:
 - Android: [references/material3.md](references/material3.md)
 Do not load references for unselected platforms.
 
-## Guardrails and Critique
+## Design References
 
+- Load [references/process.md](references/process.md) at the brief stage, before proposing directions.
 - Load [references/guardrails.md](references/guardrails.md) when drafting or editing guardrails.
+- Load [references/typography.md](references/typography.md) at the fonts and tokens stages.
+- Load [references/layout-color-shape.md](references/layout-color-shape.md) at the tokens, kit and screens stages.
 - Load [references/critique.md](references/critique.md) when running the self-critique loop.
 
 ## Writing

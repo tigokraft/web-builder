@@ -1,4 +1,4 @@
-# Typography reading list (draft)
+# Typography reading list
 
 Books are listed for provenance only. Do not download or reproduce them. "Free edition" gives a legal free source; "none" means buy or borrow. Years for books come from memory of publication records except where noted; confirm before citing in user-facing text.
 

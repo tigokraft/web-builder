@@ -1,4 +1,4 @@
-# Reading list: design process and critique (draft)
+# Reading list: design process and critique
 
 Free-edition column: `yes` means the full text is legally free online and the URL was opened in this research pass. `partial` means free summary or companion material, not the book. `no` means paid; no legal free edition known. Publication years for books not opened here come from memory; verify before citing.
 

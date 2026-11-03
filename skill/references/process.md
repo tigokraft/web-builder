@@ -1,0 +1,67 @@
+# Design Process Playbook
+
+How to work a brief like a senior designer: questions, concept, directions, and the anti-patterns to reject. Rationale records and the critique checklist are in `critique.md`; hard rules are in `core-rules.md`.
+
+Source tags: `[F]` page was fetched and read in this research pass. `[S]` claim comes from a search-result summary only; verify before relying on it. `[Syn]` synthesis of the cited sources; the specific number or wording is this playbook's own heuristic, not a studio's claim.
+
+## 1. How a senior designer works on a brief
+
+### 1.1 Questions to settle before designing
+Ask the user the unknowns; propose an answer for each and let them correct it. Do not start tokens until each has an answer or an explicit "unknown, assume X".
+
+- **Job.** What one job does this product do for the user? Anchor the team on a single core customer job. ([Work & Co report](https://www.work.co/the-work-and-co-approach-to-superior-digital-products-report) [F])
+- **Three lenses.** What do people want, what must the organization get, what is technically feasible? ([IDEO design thinking](https://designthinking.ideo.com/) [F])
+- **Audience and context.** Who uses it, on which device, in which place, with what familiarity? ([GOV.UK design principles](https://www.gov.uk/guidance/government-design-principles) [F])
+- **Success criteria.** What observable outcome means the design worked? Write it as something checkable on a screen or in a flow. ([NN/g critique](https://www.nngroup.com/articles/design-critiques/) [F]: agree on objectives and user needs first, otherwise feedback turns subjective.)
+- **Appetite.** How much time or scope is the user willing to spend? Treat it as a design input, not an estimate. ([Shape Up](https://basecamp.com/shapeup) [F])
+- **Constraints.** Platforms, existing brand assets, tech stack, legal copy, content that already exists, deadline. ([Work & Co report](https://www.work.co/the-work-and-co-approach-to-superior-digital-products-report) [F]: fixed timelines force decisions.)
+- **Brand.** Existing marks, voice, and what the brand must never look or sound like. Ask for 2 to 4 concrete traits per reference (already required by `SKILL.md`).
+- **Non-goals.** What will this product refuse to do? ([Figma on Linear](https://www.figma.com/blog/karri-saarinens-10-rules-for-crafting-products-that-stand-out/) [F]: opinionated design for a specific user and purpose; products for everyone rarely excel.)
+
+### 1.2 Framing the concept
+- Restate the brief as a problem statement in one sentence, then a concept in one sentence. The Double Diamond separates understanding the problem (Discover, Define) from generating answers (Develop, Deliver); do not mix them. ([Design Council](https://www.designcouncil.org.uk/our-resources/the-double-diamond/) [F])
+- A concept is a rule that decides later choices, not a mood. Test: can it answer "should this card have a shadow?" If not, it is a mood. [Syn]
+- Write 3 concrete visual consequences of the concept (for example "borders instead of shadows", "one saturated accent used only for the primary action"). These become the traits the critique checks.
+- A strong identity is a platform for what follows, not a finished object. Frame a system, not a single screen. ([Pentagram, brand identity](https://www.pentagram.com/work/discipline/brand-identity) [F])
+
+### 1.3 How many directions, and how to choose
+Studios publish no fixed number. Evidence points to broad internal exploration and a narrow, opinionated presentation.
+- Linear's redesign lead produced hundreds of screens in Figma, tested linked prototypes, and settled on one direction before building. ([Linear redesign](https://linear.app/now/how-we-redesigned-the-linear-ui) [F])
+- Work & Co shows working prototypes instead of decks and reviews them live. ([Behance interview](https://www.behance.net/blog/the-brute-force-school-of-design-prototyping-over-presentations) [F])
+- A design sprint has each person sketch alone, critiques the sketches, then merges the strongest scenes into one storyboard. ([GV Sprint](https://www.gv.com/sprint/) [F])
+- Huge said it would drop an idea once the process showed it was not working. ([Technical.ly](https://technical.ly/uncategorized/better-process-better-product-huge-unique-client-work/) [S])
+
+Rules for the agent [Syn]:
+1. Explore 3 directions that differ on one named axis each (density, tone, structure), not 3 recolors.
+2. Describe each as 2 to 4 concrete traits plus its consequence for the hardest screen, not as a mood.
+3. Score each against the success criteria and the brief's non-goals, with a one-line reason per score.
+4. Present one recommended direction plus the other two as a short comparison before drafting guardrails; the chosen direction's traits go into guardrails `notes`, and the user can still switch at the `guardrails` gate.
+5. Drop a direction when it fails a criterion and say why in the comparison.
+
+## 2. Habits shared across studios [Syn]
+
+- Show working things early; do not describe a design in prose when it can be rendered.
+- Keep strategy, design, and build in one loop; the agent writes code, so it owns the gap between mockup and implementation.
+- Reduce scope before reducing quality.
+- Make a position (opinionated), then defend it with rationale.
+- Build tooling that makes quality checkable (Stripe, Vercel, Linear stress tests).
+
+## 3. Anti-patterns senior designers reject in generic AI-made UI
+
+Each is a failure of decision, not of style. Sources support the principle; the list of AI tells is [Syn] from the principles cited.
+
+- **Equal weight everywhere.** Every card, heading, and button has the same prominence, so nothing is first. Fails `hierarchy-focal-point` and `hierarchy-reading-order`.
+- **Design for everyone.** No stated user or purpose; generic copy and layout. Opinionated design for a specific user is the standard. ([Figma on Linear](https://www.figma.com/blog/karri-saarinens-10-rules-for-crafting-products-that-stand-out/) [F])
+- **Template composition.** Centered hero, three identical icon-title-blurb cards, logo strip, testimonial row, final CTA, regardless of brief. The concept (section 1.2) did not drive structure.
+- **Decoration without a job.** Gradient blobs, glass blur, glow, and stacked shadows added for "polish". Fails `content-functional-space`. ([Rams](https://www.vitsoe.com/us/about/good-design) [F]: unobtrusive, thorough, as little design as possible.)
+- **One radius, one shadow, one padding for everything.** No relationship between container and content; breaks concentric corners and grouping (`space-group-proximity`, `consistency-role-appearance`).
+- **Accent on everything.** Multiple hues for emphasis; the accent loses meaning. Fails `color-accent-discipline`.
+- **Color as the only signal.** Red/green status with no label or icon. Fails `color-grayscale-test`.
+- **Fake content.** Lorem ipsum, round invented statistics, "Acme Inc", identical testimonials. Fails `content-real-data`.
+- **Happy path only.** No empty, loading, error, long-text, or dark states. Fails `content-extremes` and `content-next-step`.
+- **Dark mode by inversion.** Same hierarchy not preserved; flat black surfaces. Fails `color-dark-hierarchy`.
+- **Hype copy.** Filler and promotional phrases; see the banned list in `writing.md`. The honesty principle applies to copy as well: a product should not claim more than it does. ([Rams](https://www.vitsoe.com/us/about/good-design) [F])
+- **Dead zones and fake affordances.** Cards that look clickable but are not; icons as the only label. Fails `a11y-semantic-names` and `a11y-affordance-fidelity`. ([Vercel](https://vercel.com/design/guidelines) [F])
+- **Decks instead of working screens.** Describing a design rather than rendering it. Prototypes beat presentations. ([Work & Co report](https://www.work.co/the-work-and-co-approach-to-superior-digital-products-report) [F])
+- **No rationale.** Choices that cannot be explained by a brief criterion or reference trait. Fails the rationale rules in `critique.md`.
+- **Hand-picked values with no system.** Colors or sizes tuned one by one instead of derived. Stripe replaced this with a perceptual system and tooling. ([Stripe](https://stripe.com/blog/accessible-color-systems) [F])

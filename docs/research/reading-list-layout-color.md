@@ -1,4 +1,4 @@
-# Reading list: layout, color, shape (draft)
+# Reading list: layout, color, shape
 
 Canonical sources for the playbook in `layout-color-shape.md`. Books are listed for the agent's maintainers to consult. Do not copy book text into skill files. "Free legal edition" means the publisher or author hosts it; "none found" means no legal free copy was found.
 

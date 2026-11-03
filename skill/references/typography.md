@@ -1,12 +1,12 @@
-# Typography playbook (draft)
+# Typography Playbook
 
-Extends the Typography section of `core-rules.md`. Does not repeat its rules: one modular scale (`type-scale`), at most 3 weights (`font-weights`), body size (`body-size`), body line height 1.4 to 1.6 (`line-height`), WCAG 1.4.12 override survival, measure 45 to 75.
+Extends the Typography section of `core-rules.md`. Does not repeat its rules: one modular scale (`type-scale`), at most 3 weights (`font-weights`), body size (`body-size`), body line height 1.4 to 1.6 (`line-height`), WCAG 1.4.12 override survival, measure target 75 and fail above 80 (`measure`). Font picking, pairing scores and customization are in `fonts.md`.
 
 Conventions
-- `[measurable]` = code can check it. Each has a proposed rule id and threshold. Thresholds marked (heuristic) have no external source; calibrate before enforcing.
+- `[measurable]` = a check you can run on the rendered screen during self-critique. Rule ids that `validate` or `render_check` enforce are listed in `core-rules.md`; the others here are self-checks. Thresholds marked (heuristic) have no external source.
 - `(practice)` = unsourced working convention. Treat as default, not law.
 - Source tags in brackets resolve in the Sources list at the end.
-- Several sources render client-side and could not be fetched (Google Fonts Knowledge, Apple HIG, Material 3 pages). Claims from them come from search-result summaries or from `apple-hig.md` and `material3.md` in this repo. Re-verify before promoting to `core-rules.md`.
+- Several sources render client-side and could not be fetched (Google Fonts Knowledge, Apple HIG, Material 3 pages). Claims from them come from search-result summaries or from `apple-hig.md` and `material3.md`.
 
 ## 1. Font classification and what each class signals
 
@@ -53,7 +53,7 @@ Rules
 
 ### Matching x-height and proportions
 - At the same font-size, different x-heights look different in size. Google's x-height lesson says so and adds that ascender/descender length and baseline position inside the em square also change apparent size [GF-xheight, via search summary].
-- Compare x-height as `OS/2.sxHeight / head.unitsPerEm` per font file (see `fonts-feature-notes.md`).
+- Compare x-height as `OS/2.sxHeight / head.unitsPerEm` per font file; `fonts_pair` reports the mismatch and a `sizeAdjust` factor (see `fonts.md`).
 - Correct the mismatch instead of eyeballing: `font-size-adjust` matches x-heights [MDN-size-adjust]; `@font-face size-adjust` scales a face and is meant for fallback matching [MDN-size-adjust].
 - Match width class and stroke weight at the body weight: a condensed display next to a wide text face is a mismatch (practice).
 - Trust eyes over metrics for the last step [GF-xheight, via search summary]. The font review gate should render the real pair at real sizes.
@@ -105,12 +105,12 @@ Rules
 - `ch` is the width of "0", not an average character. A `66ch` box rarely holds 66 characters in a proportional font [Wiki-LineLength, quoting a critic]. Set `max-width` in `ch`, then verify the real count.
 - Narrow columns (cards, sidebars) can fall under 45; that is acceptable for short UI text and wrong for paragraphs.
 - Measure does not depend on font-size; set the container, not the font [PT-linelength].
-- [measurable] `measure`: for every paragraph of 2 or more lines in a prose role, characters per rendered line (median) between 45 and 80. Existing rule says 45 to 75; keep 75 as the target, 80 as the hard fail. Data: measure rendered line boxes via `Range.getClientRects()`.
+- [measurable] `measure`: for every paragraph of 2 or more lines in a prose role, characters per rendered line (median) between 45 and 80; 75 is the target, above 80 fails (`measure`). Data: measure rendered line boxes via `Range.getClientRects()`.
 - [measurable] `measure-cap`: prose containers declare `max-width` at most 75ch (or 34em for editorial). (heuristic for em value)
 
 ## 5. Leading
 
-- Butterick: 120% to 145% of font size; unitless in CSS; fonts that look small can take less [PT-linespacing]. `core-rules.md` states 1.4 to 1.6 for body. The ranges overlap at 1.4 to 1.45. Open question: pick one (see end).
+- Butterick: 120% to 145% of font size; unitless in CSS; fonts that look small can take less [PT-linespacing]. This skill uses 1.4 to 1.6 for body (`line-height` in `core-rules.md`); Butterick's lower values apply to UI labels and headings below.
 - Leading shrinks as size grows (practice): body 1.4 to 1.6, UI labels 1.25 to 1.4, headings 1.1 to 1.3, display 1.0 to 1.15.
 - Leading grows with measure and with x-height (practice). Long lines and large-x-height faces need the upper end.
 - Wide letter-spaced all-caps labels can sit at 1.2 to 1.4 (practice).
@@ -179,7 +179,7 @@ Rules
 ## 10. Web font loading and performance
 
 - Use WOFF2; serving only WOFF2 simplifies setup [webdev-fonts].
-- Subset to needed glyphs and split with `unicode-range`; check the license permits subsetting (OFL treats subsetting as modification; see feature notes) [webdev-fonts].
+- Subset to needed glyphs and split with `unicode-range`; OFL treats subsetting as modification, so use `fonts_customize` with a `subset` operation, which renames the font (see `fonts.md`) [webdev-fonts].
 - Google CSS API: `text=` returns a font containing only the listed characters, reported to cut size by up to 90%; `display=` sets loading behavior; request axis ranges with `wght@100..900` syntax and alphabetical axis order [GF-CSS2].
 - Preload only the few critical files; preload competes with other resources and ignores `unicode-range` [webdev-fonts].
 - `font-display`: `optional` for best performance and no swap shift, `swap` to always show web font text, `block` when appearance matters most; mixing per face is fine (for example `swap` for brand display and `optional` for body) [webdev-fonts].
@@ -209,15 +209,10 @@ Rules
 - Body copy in thin or light weights. [measurable] `weight-body`.
 - Proportional digits in tables and counters, causing jitter. [measurable] `tabular-nums`.
 - Too many sizes and weights with no scale. [measurable] `type-scale-adherence`, `type-size-count`, `font-weights`.
-- Pure black on pure white at heavy weight for long reading, or low-contrast gray at small sizes (contrast belongs to the color researcher's scope).
+- Pure black on pure white at heavy weight for long reading, or low-contrast gray at small sizes (contrast is in `core-rules.md` and `layout-color-shape.md`).
 - Loading 6+ font files with no `font-display` or fallback metrics. [measurable] `font-display`, `font-files`, `fallback-metrics`.
 - Using Times New Roman, Arial, or system defaults by accident rather than choice; Butterick calls for professional typefaces and warns against whimsical, monospaced body text, most free fonts, and system defaults [PT-summary]. Treat as judgment, not a check: free OFL families from Google Fonts are acceptable here.
 - Choosing a font because it is trendy rather than because the brief's voice calls for it. Use real-world references (Fonts In Use, Typewolf) to see a face in context before committing [FontsInUse].
-
-## Open questions in this file
-- `line-height` range: align `core-rules.md` (1.4 to 1.6) with Butterick (1.2 to 1.45)?
-- `body-size` 16 px vs dense app UI at 13 to 14 px: keep the exemption for non-prose roles?
-- Hard-fail value for `measure`: 75 or 80?
 
 ## Sources
 - [PT-linelength] https://practicaltypography.com/line-length.html
