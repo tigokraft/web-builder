@@ -134,11 +134,11 @@ function cubicBox(x0: number, y0: number, x1: number, y1: number, x2: number, y2
   return box;
 }
 
-function arcBox(x1: number, y1: number, rxIn: number, ryIn: number, phiDeg: number, large: boolean, sweep: boolean, x2: number, y2: number): Box {
-  let box = extend(extend(null, x1, y1), x2, y2);
+/** Points along an SVG elliptical arc, excluding the start point. */
+function arcPoints(x1: number, y1: number, rxIn: number, ryIn: number, phiDeg: number, large: boolean, sweep: boolean, x2: number, y2: number, steps: number): Pt[] {
   let rx = Math.abs(rxIn);
   let ry = Math.abs(ryIn);
-  if (rx === 0 || ry === 0 || (x1 === x2 && y1 === y2)) return box;
+  if (rx === 0 || ry === 0 || (x1 === x2 && y1 === y2)) return [[x2, y2]];
   const phi = (phiDeg * Math.PI) / 180;
   const cos = Math.cos(phi);
   const sin = Math.sin(phi);
@@ -159,36 +159,89 @@ function arcBox(x1: number, y1: number, rxIn: number, ryIn: number, phiDeg: numb
   const cyp = (-coef * ry * x1p) / rx;
   const cx = cos * cxp - sin * cyp + (x1 + x2) / 2;
   const cy = sin * cxp + cos * cyp + (y1 + y2) / 2;
-  const angle = (ux: number, uy: number, vx: number, vy: number) => {
-    const a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-    return a;
-  };
+  const angle = (ux: number, uy: number, vx: number, vy: number) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
   const theta1 = angle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
   let delta = angle((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
   if (!sweep && delta > 0) delta -= 2 * Math.PI;
   if (sweep && delta < 0) delta += 2 * Math.PI;
-  const steps = 64;
+  const out: Pt[] = [];
   for (let i = 1; i < steps; i++) {
     const t = theta1 + (delta * i) / steps;
-    const px = cx + rx * Math.cos(t) * cos - ry * Math.sin(t) * sin;
-    const py = cy + rx * Math.cos(t) * sin + ry * Math.sin(t) * cos;
-    box = extend(box, px, py);
+    out.push([cx + rx * Math.cos(t) * cos - ry * Math.sin(t) * sin, cy + rx * Math.cos(t) * sin + ry * Math.sin(t) * cos]);
   }
+  out.push([x2, y2]);
+  return out;
+}
+
+function arcBox(x1: number, y1: number, rx: number, ry: number, phiDeg: number, large: boolean, sweep: boolean, x2: number, y2: number): Box {
+  let box = extend(null, x1, y1);
+  for (const [px, py] of arcPoints(x1, y1, rx, ry, phiDeg, large, sweep, x2, y2, 64)) box = extend(box, px, py);
   return box;
+}
+
+function cubicPoints(x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, steps: number): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    out.push([cubicAt(x0, x1, x2, x3, t), cubicAt(y0, y1, y2, y3, t)]);
+  }
+  return out;
+}
+
+export type Pt = [number, number];
+
+export interface Subpath {
+  points: Pt[];
+  closed: boolean;
 }
 
 export interface PathStats {
   box: Box | null;
   segments: number;
   numbers: string[];
+  /** The path flattened to polylines, one per subpath. */
+  subpaths: Subpath[];
 }
+
+const CURVE_STEPS = 12;
+const ARC_STEPS = 24;
 
 /** Measures path data: exact Bezier and arc bounds, segment count, and the raw numbers. */
 export function measurePath(d: string): PathStats {
-  const tokens = d.match(/[MmLlHhVvCcSsQqTtAaZz]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/g) ?? [];
-  const numbers = tokens.filter((t) => !/^[A-Za-z]$/.test(t));
+  const numbers: string[] = [];
+  let pos = 0;
+  const skip = () => {
+    while (pos < d.length && /[\s,]/.test(d[pos] ?? "")) pos++;
+  };
+  const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
+  const isNum = () => {
+    skip();
+    return pos < d.length && /[-+.\d]/.test(d[pos] ?? "");
+  };
+  const next = () => {
+    skip();
+    NUMBER.lastIndex = pos;
+    const m = NUMBER.exec(d);
+    if (!m) {
+      pos = d.length;
+      return NaN;
+    }
+    pos = NUMBER.lastIndex;
+    numbers.push(m[0]);
+    return Number(m[0]);
+  };
+  /** Arc flags are single characters and may run into the next number ("a2 2 0 00-2-2"). */
+  const flag = () => {
+    skip();
+    const c = d[pos];
+    if (c === "0" || c === "1") {
+      pos++;
+      numbers.push(c);
+      return Number(c);
+    }
+    return next();
+  };
   let box: Box | null = null;
-  let i = 0;
   let cmd = "";
   let x = 0;
   let y = 0;
@@ -197,19 +250,38 @@ export function measurePath(d: string): PathStats {
   let lastCtrl: [number, number] | null = null;
   let lastQ: [number, number] | null = null;
   let segments = 0;
-  const next = () => Number(tokens[i++]);
-  const isNum = () => i < tokens.length && !/^[A-Za-z]$/.test(tokens[i] ?? "");
+  const subpaths: Subpath[] = [];
+  let current: Subpath | null = null;
+  const push = (...pts: Pt[]) => {
+    if (!current) {
+      current = { points: [[x, y]], closed: false };
+      subpaths.push(current);
+    }
+    current.points.push(...pts);
+  };
 
-  while (i < tokens.length) {
-    if (/^[A-Za-z]$/.test(tokens[i] ?? "")) cmd = tokens[i++] ?? "";
-    else if (!cmd) break;
+  for (;;) {
+    skip();
+    if (pos >= d.length) break;
+    const ch = d[pos] ?? "";
+    if (/[MmLlHhVvCcSsQqTtAaZz]/.test(ch)) {
+      cmd = ch;
+      pos++;
+    } else if (!cmd || !isNum()) break;
     const rel = cmd === cmd.toLowerCase();
     const C = cmd.toUpperCase();
     if (C === "Z") {
+      if (current) {
+        (current as Subpath).closed = true;
+        push([sx, sy]);
+      }
+      current = null;
       x = sx;
       y = sy;
       lastCtrl = lastQ = null;
       segments++;
+      // Numbers cannot follow Z without a command.
+      cmd = "";
       continue;
     }
     if (!isNum()) break;
@@ -219,6 +291,8 @@ export function measurePath(d: string): PathStats {
       sx = x;
       sy = y;
       box = extend(box, x, y);
+      current = { points: [[x, y]], closed: false };
+      subpaths.push(current);
       cmd = rel ? "l" : "L";
       lastCtrl = lastQ = null;
       continue;
@@ -228,14 +302,17 @@ export function measurePath(d: string): PathStats {
       x = (rel ? x : 0) + next();
       y = (rel ? y : 0) + next();
       box = extend(box, x, y);
+      push([x, y]);
       lastCtrl = lastQ = null;
     } else if (C === "H") {
       x = (rel ? x : 0) + next();
       box = extend(box, x, y);
+      push([x, y]);
       lastCtrl = lastQ = null;
     } else if (C === "V") {
       y = (rel ? y : 0) + next();
       box = extend(box, x, y);
+      push([x, y]);
       lastCtrl = lastQ = null;
     } else if (C === "C" || C === "S") {
       let x1: number;
@@ -252,6 +329,7 @@ export function measurePath(d: string): PathStats {
       const ex = (rel ? x : 0) + next();
       const ey = (rel ? y : 0) + next();
       box = union(box, cubicBox(x, y, x1, y1, x2, y2, ex, ey));
+      push(...cubicPoints(x, y, x1, y1, x2, y2, ex, ey, CURVE_STEPS));
       lastCtrl = [x2, y2];
       lastQ = null;
       x = ex;
@@ -269,7 +347,12 @@ export function measurePath(d: string): PathStats {
       const ex = (rel ? x : 0) + next();
       const ey = (rel ? y : 0) + next();
       // Elevate to cubic for one bounds routine.
-      box = union(box, cubicBox(x, y, x + (2 / 3) * (qx - x), y + (2 / 3) * (qy - y), ex + (2 / 3) * (qx - ex), ey + (2 / 3) * (qy - ey), ex, ey));
+      const c1x = x + (2 / 3) * (qx - x);
+      const c1y = y + (2 / 3) * (qy - y);
+      const c2x = ex + (2 / 3) * (qx - ex);
+      const c2y = ey + (2 / 3) * (qy - ey);
+      box = union(box, cubicBox(x, y, c1x, c1y, c2x, c2y, ex, ey));
+      push(...cubicPoints(x, y, c1x, c1y, c2x, c2y, ex, ey, CURVE_STEPS));
       lastQ = [qx, qy];
       lastCtrl = null;
       x = ex;
@@ -278,11 +361,12 @@ export function measurePath(d: string): PathStats {
       const rx = next();
       const ry = next();
       const rot = next();
-      const large = next() !== 0;
-      const sweep = next() !== 0;
+      const large = flag() !== 0;
+      const sweep = flag() !== 0;
       const ex = (rel ? x : 0) + next();
       const ey = (rel ? y : 0) + next();
       box = union(box, arcBox(x, y, rx, ry, rot, large, sweep, ex, ey));
+      push(...arcPoints(x, y, rx, ry, rot, large, sweep, ex, ey, ARC_STEPS));
       lastCtrl = lastQ = null;
       x = ex;
       y = ey;
@@ -290,7 +374,7 @@ export function measurePath(d: string): PathStats {
       break;
     }
   }
-  return { box, segments, numbers };
+  return { box, segments, numbers, subpaths };
 }
 
 /** Geometry box of one drawable element, before stroke. */
@@ -390,4 +474,372 @@ export function referenceExtent(svgs: string[], sample = 400): number | null {
   extents.sort((a, b) => a - b);
   const mid = Math.floor(extents.length / 2);
   return extents.length % 2 ? (extents[mid] ?? null) : ((extents[mid - 1] ?? 0) + (extents[mid] ?? 0)) / 2;
+}
+
+const CIRCLE_STEPS = 64;
+
+function ellipsePoints(cx: number, cy: number, rx: number, ry: number): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i <= CIRCLE_STEPS; i++) {
+    const t = (2 * Math.PI * i) / CIRCLE_STEPS;
+    out.push([cx + rx * Math.cos(t), cy + ry * Math.sin(t)]);
+  }
+  return out;
+}
+
+function rectPoints(x: number, y: number, w: number, h: number, rxIn: number, ryIn: number): Pt[] {
+  const rx = Math.min(Math.max(0, rxIn), w / 2);
+  const ry = Math.min(Math.max(0, ryIn), h / 2);
+  if (rx === 0 || ry === 0) return [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]];
+  const corner = (cx: number, cy: number, from: number): Pt[] => {
+    const pts: Pt[] = [];
+    for (let i = 0; i <= 4; i++) {
+      const t = from + (Math.PI / 2) * (i / 4);
+      pts.push([cx + rx * Math.cos(t), cy + ry * Math.sin(t)]);
+    }
+    return pts;
+  };
+  const pts = [
+    ...corner(x + w - rx, y + ry, -Math.PI / 2),
+    ...corner(x + w - rx, y + h - ry, 0),
+    ...corner(x + rx, y + h - ry, Math.PI / 2),
+    ...corner(x + rx, y + ry, Math.PI),
+  ];
+  pts.push(pts[0] as Pt);
+  return pts;
+}
+
+/** An element's outline as polylines in its own user units, translate applied. */
+export function elementSubpaths(el: SvgElement): Subpath[] {
+  const a = el.attrs;
+  let subs: Subpath[];
+  switch (el.tag) {
+    case "path":
+      subs = measurePath(a["d"] ?? "").subpaths;
+      break;
+    case "circle":
+      subs = [{ points: ellipsePoints(num(a["cx"]), num(a["cy"]), num(a["r"]), num(a["r"])), closed: true }];
+      break;
+    case "ellipse":
+      subs = [{ points: ellipsePoints(num(a["cx"]), num(a["cy"]), num(a["rx"]), num(a["ry"])), closed: true }];
+      break;
+    case "rect": {
+      const rx = a["rx"] ?? a["ry"];
+      const ry = a["ry"] ?? a["rx"];
+      subs = [{ points: rectPoints(num(a["x"]), num(a["y"]), num(a["width"]), num(a["height"]), num(rx), num(ry)), closed: true }];
+      break;
+    }
+    case "line":
+      subs = [{ points: [[num(a["x1"]), num(a["y1"])], [num(a["x2"]), num(a["y2"])]], closed: false }];
+      break;
+    case "polyline":
+    case "polygon": {
+      const n = (a["points"] ?? "").trim().split(/[\s,]+/).map(Number);
+      const pts: Pt[] = [];
+      for (let k = 0; k + 1 < n.length; k += 2) pts.push([n[k] ?? 0, n[k + 1] ?? 0]);
+      if (el.tag === "polygon" && pts.length > 0) pts.push(pts[0] as Pt);
+      subs = [{ points: pts, closed: el.tag === "polygon" }];
+      break;
+    }
+    default:
+      return [];
+  }
+  const [tx, ty] = el.translate;
+  if (tx === 0 && ty === 0) return subs;
+  return subs.map((sp) => ({ closed: sp.closed, points: sp.points.map(([x, y]) => [x + tx, y + ty] as Pt) }));
+}
+
+function segDistSq(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  let t = len === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len;
+  t = Math.max(0, Math.min(1, t));
+  const ex = ax + t * dx - px;
+  const ey = ay + t * dy - py;
+  return ex * ex + ey * ey;
+}
+
+function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const o = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = o(c, d, a);
+  const d2 = o(c, d, b);
+  const d3 = o(a, b, c);
+  const d4 = o(a, b, d);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+/** Smallest distance between two polylines (0 when they touch or cross). */
+export function polylineDistance(a: Pt[], b: Pt[]): number {
+  let best = Infinity;
+  for (let i = 0; i + 1 < a.length; i++) {
+    const p = a[i] as Pt;
+    const q = a[i + 1] as Pt;
+    for (let j = 0; j + 1 < b.length; j++) {
+      const r = b[j] as Pt;
+      const s = b[j + 1] as Pt;
+      if (segmentsCross(p, q, r, s)) return 0;
+      best = Math.min(
+        best,
+        segDistSq(p[0], p[1], r[0], r[1], s[0], s[1]),
+        segDistSq(q[0], q[1], r[0], r[1], s[0], s[1]),
+        segDistSq(r[0], r[1], p[0], p[1], q[0], q[1]),
+        segDistSq(s[0], s[1], p[0], p[1], q[0], q[1])
+      );
+    }
+  }
+  if (a.length === 1 || b.length === 1) {
+    for (const p of a) for (const q of b) best = Math.min(best, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2);
+  }
+  return Math.sqrt(best);
+}
+
+function inside(px: number, py: number, subs: Subpath[], evenodd: boolean): boolean {
+  let winding = 0;
+  let crossings = 0;
+  for (const sp of subs) {
+    const pts = sp.points;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i] as Pt;
+      const b = (i + 1 < pts.length ? pts[i + 1] : pts[0]) as Pt;
+      if (a[1] <= py) {
+        if (b[1] > py && (b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1]) > 0) {
+          winding++;
+          crossings++;
+        }
+      } else if (b[1] <= py && (b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1]) < 0) {
+        winding--;
+        crossings++;
+      }
+    }
+  }
+  return evenodd ? crossings % 2 === 1 : winding !== 0;
+}
+
+/** A painted shape, scaled to the 24 unit grid. */
+export interface InkPart {
+  element: number;
+  subpaths: Subpath[];
+  stroke: number;
+  filled: boolean;
+  evenodd: boolean;
+  box: Box;
+}
+
+export interface InkAnalysis {
+  /** Painted area in square units of the 24 grid. */
+  area: number;
+  /** Center of gravity of the painted area. */
+  centroid: Pt | null;
+  /** Painted area over the square of the ink extent: how dark the icon reads for its size. */
+  coverage: number;
+  extent: number;
+  /**
+   * Smallest edge-to-edge gap between separate shapes (strokes included). Parts whose
+   * center lines touch or whose strokes overlap count as one shape. Null with one shape.
+   */
+  minGap: number | null;
+  /** The two parts that are closest without touching, as element index and subpath index. */
+  closest: [string, string] | null;
+}
+
+/** Parts closer than this (center line to center line) count as joined. */
+const JOIN_DISTANCE = 0.1;
+const RASTER_STEP = 0.5;
+
+export function inkParts(svg: string): InkPart[] {
+  const parsed = parseSvg(svg);
+  const vb = (parsed.root["viewBox"] ?? "0 0 24 24").trim().split(/[\s,]+/).map(Number);
+  const vbX = vb[0] ?? 0;
+  const vbY = vb[1] ?? 0;
+  const scale = 24 / Math.max(vb[2] || 24, vb[3] || 24);
+  const parts: InkPart[] = [];
+  parsed.elements.forEach((el, index) => {
+    if (el.hidden || !DRAWABLE.has(el.tag)) return;
+    const filled = (el.inherited["fill"] ?? "black") !== "none";
+    const stroke = isStroked(el) ? num(el.inherited["stroke-width"], 1) * scale : 0;
+    if (!filled && stroke === 0) return;
+    const subpaths = elementSubpaths(el).map((sp) => ({
+      closed: sp.closed,
+      points: sp.points.map(([x, y]) => [(x - vbX) * scale, (y - vbY) * scale] as Pt),
+    }));
+    let box: Box | null = null;
+    for (const sp of subpaths) for (const [x, y] of sp.points) box = extend(box, x, y);
+    if (!box) return;
+    const half = stroke / 2;
+    parts.push({
+      element: index,
+      subpaths,
+      stroke,
+      filled,
+      evenodd: el.inherited["fill-rule"] === "evenodd",
+      box: { minX: box.minX - half, minY: box.minY - half, maxX: box.maxX + half, maxY: box.maxY + half },
+    });
+  });
+  return parts;
+}
+
+function contains(outer: Box, inner: Box): boolean {
+  return outer.minX <= inner.minX && outer.minY <= inner.minY && outer.maxX >= inner.maxX && outer.maxY >= inner.maxY;
+}
+
+/**
+ * Rasterizes the ink on a half-unit grid to measure area, center of gravity and
+ * coverage, and measures the gaps between separate parts.
+ */
+export function analyzeInk(svg: string): InkAnalysis {
+  const parts = inkParts(svg);
+  const { extent } = measureIcon(svg);
+  let count = 0;
+  let sx = 0;
+  let sy = 0;
+  for (let y = RASTER_STEP / 2; y < 24; y += RASTER_STEP) {
+    for (let x = RASTER_STEP / 2; x < 24; x += RASTER_STEP) {
+      let hit = false;
+      for (const part of parts) {
+        const b = part.box;
+        if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
+        if (part.filled && inside(x, y, part.subpaths, part.evenodd)) {
+          hit = true;
+          break;
+        }
+        if (part.stroke > 0) {
+          const r2 = (part.stroke / 2) ** 2;
+          for (const sp of part.subpaths) {
+            const pts = sp.points;
+            for (let i = 0; i + 1 < pts.length && !hit; i++) {
+              const p = pts[i] as Pt;
+              const q = pts[i + 1] as Pt;
+              if (segDistSq(x, y, p[0], p[1], q[0], q[1]) <= r2) hit = true;
+            }
+            if (hit) break;
+          }
+          if (hit) break;
+        }
+      }
+      if (hit) {
+        count++;
+        sx += x;
+        sy += y;
+      }
+    }
+  }
+  const area = count * RASTER_STEP * RASTER_STEP;
+
+  // Separate parts: every subpath of a stroked shape, every filled shape.
+  const pieces: Array<{ id: string; points: Pt[]; stroke: number; box: Box }> = [];
+  for (const part of parts) {
+    if (part.stroke > 0 && !part.filled) {
+      part.subpaths.forEach((sp, k) => {
+        let box: Box | null = null;
+        for (const [x, y] of sp.points) box = extend(box, x, y);
+        if (box) pieces.push({ id: `${part.element}.${k}`, points: sp.points, stroke: part.stroke, box });
+      });
+    } else {
+      pieces.push({ id: `${part.element}`, points: part.subpaths.flatMap((sp) => sp.points), stroke: part.stroke, box: part.box });
+    }
+  }
+  // Parts that touch form one connected shape; spacing applies only between separate shapes.
+  const parent = pieces.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i] as number] as number;
+      i = parent[i] as number;
+    }
+    return i;
+  };
+  const distances: Array<{ i: number; j: number; d: number }> = [];
+  for (let i = 0; i < pieces.length; i++) {
+    for (let j = i + 1; j < pieces.length; j++) {
+      const a = pieces[i] as (typeof pieces)[number];
+      const b = pieces[j] as (typeof pieces)[number];
+      // A filled shape inside another (a hole or an inlay) is not a separate shape.
+      if (a.stroke === 0 && b.stroke === 0 && (contains(a.box, b.box) || contains(b.box, a.box))) {
+        parent[find(i)] = find(j);
+        continue;
+      }
+      const d = polylineDistance(a.points, b.points);
+      // Touching center lines or overlapping strokes read as one connected shape.
+      if (d <= JOIN_DISTANCE || d <= (a.stroke + b.stroke) / 2) parent[find(i)] = find(j);
+      else distances.push({ i, j, d });
+    }
+  }
+  let minGap: number | null = null;
+  let closest: [string, string] | null = null;
+  for (const { i, j, d } of distances) {
+    if (find(i) === find(j)) continue;
+    const a = pieces[i] as (typeof pieces)[number];
+    const b = pieces[j] as (typeof pieces)[number];
+    const gap = d - (a.stroke + b.stroke) / 2;
+    if (minGap === null || gap < minGap) {
+      minGap = gap;
+      closest = [a.id, b.id];
+    }
+  }
+  return {
+    area,
+    centroid: count > 0 ? [sx / count, sy / count] : null,
+    coverage: extent > 0 ? area / (extent * extent) : 0,
+    extent,
+    minGap,
+    closest,
+  };
+}
+
+export interface ReferenceStats {
+  /** Median ink extent. */
+  extent: number;
+  /** 5th and 95th percentile coverage: the band of visual weight the set stays in. Absent for small samples. */
+  coverage?: { min: number; max: number };
+  /** 95th percentile path segment count: the most detail the set uses. Absent for small samples. */
+  segments?: number;
+  /** Icons measured. */
+  sampled: number;
+}
+
+/** Percentile bands need at least this many icons to describe a set. */
+const MIN_BAND_SAMPLE = 20;
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * p)));
+  return sorted[idx] ?? 0;
+}
+
+function segmentCount(svg: string): number {
+  return parseSvg(svg)
+    .elements.filter((el) => !el.hidden && DRAWABLE.has(el.tag))
+    .reduce((n, el) => n + (el.tag === "path" ? measurePath(el.attrs["d"] ?? "").segments : 1), 0);
+}
+
+/** Measures a sample of a library style: the size, weight and detail custom icons must match. */
+export function referenceStats(svgs: string[], sample = 160): ReferenceStats | null {
+  const step = Math.max(1, Math.floor(svgs.length / sample));
+  const extents: number[] = [];
+  const coverages: number[] = [];
+  const segments: number[] = [];
+  for (let k = 0; k < svgs.length; k += step) {
+    const svg = svgs[k] ?? "";
+    const m = measureIcon(svg);
+    if (!m.ink || m.extent <= 4) continue;
+    extents.push(m.extent);
+    coverages.push(analyzeInk(svg).coverage);
+    segments.push(segmentCount(svg));
+  }
+  if (extents.length === 0) return null;
+  const asc = (a: number, b: number) => a - b;
+  extents.sort(asc);
+  coverages.sort(asc);
+  segments.sort(asc);
+  const banded = extents.length >= MIN_BAND_SAMPLE;
+  return {
+    extent: percentile(extents, 0.5),
+    ...(banded
+      ? {
+          coverage: { min: percentile(coverages, 0.05), max: percentile(coverages, 0.95) },
+          segments: percentile(segments, 0.95),
+        }
+      : {}),
+    sampled: extents.length,
+  };
 }

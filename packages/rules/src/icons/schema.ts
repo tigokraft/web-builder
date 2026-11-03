@@ -78,6 +78,21 @@ export const IconEntrySchema = z.object({
       queries: z.array(z.string().min(1)).min(1),
       basedOn: z.string().optional(),
       createdAt: z.string(),
+      /** Measured when created, with the library's range where known. */
+      metrics: z
+        .object({
+          extent: z.number(),
+          coverage: z.number(),
+          balance: z.tuple([z.number(), z.number()]).nullable(),
+          minGap: z.number().nullable(),
+          library: z
+            .object({
+              extent: z.number(),
+              coverage: z.tuple([z.number(), z.number()]).optional(),
+            })
+            .optional(),
+        })
+        .optional(),
     })
     .optional(),
 });

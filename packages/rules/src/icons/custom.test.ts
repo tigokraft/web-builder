@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { checkCustomIcon, type CustomIconSpec } from "./custom.js";
 import { measureIcon, measurePath, referenceExtent } from "./geometry.js";
 
-const LUCIDE: CustomIconSpec = { library: "lucide", style: "outline", kind: "stroke", corners: "rounded", strokeWidth: 2, referenceExtent: 20 };
+const LUCIDE: CustomIconSpec = { library: "lucide", style: "outline", kind: "stroke", corners: "rounded", strokeWidth: 2, reference: { extent: 20 } };
 const ROOT = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 /** A receipt: rounded rect body and three lines; ink spans 3 to 21. */
-const GOOD = `<svg ${ROOT}><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>`;
+const GOOD = `<svg ${ROOT}><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>`;
 
 function rules(svg: string, spec: CustomIconSpec = LUCIDE): string[] {
   return checkCustomIcon(svg, spec).issues.filter((i) => i.severity === "error").map((i) => i.rule);
@@ -16,6 +16,16 @@ describe("measurePath", () => {
     const { box } = measurePath("M4 12C4 2 20 2 20 12");
     expect(box?.minY).toBeCloseTo(4.5, 5);
     expect(box?.maxX).toBe(20);
+  });
+
+  it("reads arc flags written without separators", () => {
+    const joined = measurePath("M21 10V5a2 2 0 00-2-2H5");
+    expect(joined.box).toEqual(measurePath("M21 10V5a2 2 0 0 0-2-2H5").box);
+    expect(joined.box?.minX).toBe(5);
+  });
+
+  it("stops on numbers after Z instead of looping", () => {
+    expect(measurePath("M1 1h2z 5 5").segments).toBe(2);
   });
 
   it("bounds arcs and relative commands", () => {
@@ -87,18 +97,59 @@ describe("checkCustomIcon", () => {
     const small = `<svg ${ROOT}><rect x="8" y="8" width="8" height="8" rx="2"/></svg>`;
     const res = checkCustomIcon(small, LUCIDE);
     expect(res.issues.find((i) => i.rule === "custom-icon-optical-size")?.fix).toContain("17 to 22");
-    expect(rules(small, { ...LUCIDE, referenceExtent: undefined } as CustomIconSpec)).toContain("custom-icon-optical-size");
+    expect(rules(small, { ...LUCIDE, reference: undefined } as CustomIconSpec)).toContain("custom-icon-optical-size");
   });
 
   it("limits complexity and decimals", () => {
     const many = `<svg ${ROOT}>${Array.from({ length: 13 }, (_, i) => `<path d="M${4 + i} 4v16"/>`).join("")}</svg>`;
     expect(rules(many)).toContain("custom-icon-complexity");
-    expect(rules(GOOD.replace("M9 9h6", "M9.12345 9h6"))).toContain("custom-icon-decimals");
+    expect(rules(GOOD.replace("M9 8h6", "M9.12345 8h6"))).toContain("custom-icon-decimals");
   });
 
   it("warns on straight geometry off the quarter grid", () => {
     const res = checkCustomIcon(GOOD.replace('x="5"', 'x="5.1"').replace('width="14"', 'width="13.8"'), LUCIDE);
     expect(res.issues.map((i) => `${i.rule}:${i.severity}`)).toContain("custom-icon-grid:warning");
+  });
+
+  it("requires a gap between separate shapes", () => {
+    const res = checkCustomIcon(GOOD.replace("M9 16h3", "M9 17.5h3"), LUCIDE);
+    expect(res.issues.find((i) => i.rule === "custom-icon-spacing")?.message).toContain("separate shapes need 1.5");
+    // Lines that meet the frame form one shape.
+    expect(rules(GOOD.replace("M9 16h3", "M5 16h10"))).not.toContain("custom-icon-spacing");
+  });
+
+  it("balances the visual weight", () => {
+    // A thick bar on the left and a thin foot: the box is centered, the weight is not.
+    const heavy = `<svg ${ROOT}><path d="M4 3v18M6 3v18M8 3v18M4 20h16v-2"/></svg>`;
+    expect(rules(heavy)).toContain("custom-icon-balance");
+    expect(rules(GOOD)).not.toContain("custom-icon-balance");
+  });
+
+  it("keeps coverage inside the library band", () => {
+    const banded: CustomIconSpec = { ...LUCIDE, reference: { extent: 20, coverage: { min: 0.5, max: 0.6 } } };
+    expect(checkCustomIcon(GOOD, banded).issues.find((i) => i.rule === "custom-icon-density")?.message).toContain("lighter");
+    expect(rules(GOOD, { ...LUCIDE, reference: { extent: 20, coverage: { min: 0.2, max: 0.6 } } })).toEqual([]);
+  });
+
+  it("limits detail to the library's 95th percentile", () => {
+    expect(rules(GOOD, { ...LUCIDE, reference: { extent: 20, segments: 2 } })).not.toContain("custom-icon-complexity");
+    const busy = GOOD.replace("M9 16h3", "M9 16h3M9 14h1M14 14h1M9 10h1M14 10h1M11 10h1M11 14h1M12 6h1M10 6h1M14 6h1M12 18h1M10 18h1M14 18h1");
+    expect(rules(busy, { ...LUCIDE, reference: { extent: 20, segments: 12 } })).toContain("custom-icon-complexity");
+  });
+
+  it("sizes rect corners by the shape", () => {
+    const small = `<svg ${ROOT}><rect x="4" y="3" width="16" height="18" rx="2"/><rect x="8" y="8" width="5" height="5" rx="2"/></svg>`;
+    expect(checkCustomIcon(small, LUCIDE).issues.find((i) => i.rule === "custom-icon-corners")?.fix).toBe('Set rx="1".');
+    expect(rules(small.replace('width="5" height="5" rx="2"', 'width="5" height="5" rx="1"'))).not.toContain("custom-icon-corners");
+  });
+
+  it("warns when straight strokes miss the pixel grid", () => {
+    const thin: CustomIconSpec = { ...LUCIDE, strokeWidth: 1.5 };
+    const svg = GOOD.replace('stroke-width="2"', 'stroke-width="1.5"');
+    const pixel = checkCustomIcon(svg, thin).issues.find((i) => i.rule === "custom-icon-pixel");
+    expect(pixel?.severity).toBe("warning");
+    expect(pixel?.fix).toContain("x=18.75");
+    expect(checkCustomIcon(GOOD, LUCIDE).issues.map((i) => i.rule)).not.toContain("custom-icon-pixel");
   });
 
   it("rejects input without an svg root", () => {

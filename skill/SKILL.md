@@ -14,7 +14,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
 - Fonts come only from the curated catalog or the user's uploads via `fonts_set`; no other families, no CDN links.
-- Icons come from the library chosen with `icons_set`, added with `icons_add`. Draw an icon only with `icons_create`, only after `icons_search` found no fit for the concept and a synonym, and only to the custom icon rules in [references/icons.md](references/icons.md#drawing-custom-icons). Inline the SVG the tool returns; never copy icons from elsewhere.
+- Icons come from the library chosen with `icons_set`, added with `icons_add`. Draw an icon only with `icons_create`, only after `icons_search` found no fit for the concept and a synonym, and only to the custom icon rules in [references/icons.md](references/icons.md#drawing-custom-icons). Inline the SVG the tool returns; never copy icons from elsewhere. A custom icon always appears next to visible text.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
 - Every declared state must look different from default.

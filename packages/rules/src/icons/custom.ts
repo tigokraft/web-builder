@@ -1,5 +1,5 @@
 import type { Issue } from "../schema.js";
-import { DRAWABLE, measureIcon, measurePath, parseSvg, type IconMeasure } from "./geometry.js";
+import { DRAWABLE, analyzeInk, inkParts, measureIcon, measurePath, parseSvg, type IconMeasure, type InkAnalysis, type Pt } from "./geometry.js";
 import { getIconLibrary, getIconStyle } from "./catalog.js";
 import type { IconCorners, IconLibraryId } from "./schema.js";
 
@@ -10,8 +10,15 @@ export interface CustomIconSpec {
   kind: "stroke" | "fill";
   corners: IconCorners;
   strokeWidth: number;
-  /** Median ink extent of the library's icons on the 24 unit grid. */
-  referenceExtent?: number;
+  /** Measured from the library style's own icons; rules that compare with the set apply only when present. */
+  reference?: {
+    /** Median ink extent on the 24 unit grid. */
+    extent: number;
+    /** 5th to 95th percentile coverage (ink area over extent squared). */
+    coverage?: { min: number; max: number };
+    /** 95th percentile path segment count. */
+    segments?: number;
+  };
 }
 
 export const CUSTOM_ICON_RULES = {
@@ -20,6 +27,16 @@ export const CUSTOM_ICON_RULES = {
   padding: 1,
   /** Largest allowed distance between the ink box center and the grid center. */
   centerTolerance: 1,
+  /** Largest allowed distance between the center of gravity of the ink and the grid center. */
+  balanceTolerance: 2,
+  /** Separate shapes keep at least this many stroke widths between their edges... */
+  gapStrokes: 0.75,
+  /** ...and never less than this many units. */
+  minGap: 1,
+  /** Library detail limit never goes below this many segments. */
+  minSegmentLimit: 12,
+  /** Curves are measured as polylines; distances within this of a limit pass. */
+  measureTolerance: 0.05,
   /** The icon's largest side may be this much under the library median... */
   extentBelow: 3,
   /** ...and this much over it. */
@@ -34,7 +51,8 @@ export const CUSTOM_ICON_RULES = {
   snap: 0.25,
   minRectSide: 2,
   minRadius: 0.5,
-  rectRadius: { min: 1, max: 4 },
+  /** Rounded sets: rects at least `large` units on their short side take the large radius, smaller ones the small radius. */
+  rectRadius: { large: 8, largeMin: 2, largeMax: 4, smallMin: 0.5, smallMax: 1.5 },
 } as const;
 
 const ELEMENTS = new Set(["g", ...DRAWABLE]);
@@ -56,6 +74,7 @@ export interface CustomIconCheck {
   ok: boolean;
   issues: Issue[];
   measure: IconMeasure;
+  ink?: InkAnalysis;
 }
 
 function decimals(value: string): number {
@@ -161,8 +180,17 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
       if (w < R.minRectSide || h < R.minRectSide) error("min-size", `<rect> is ${fmt(w)}x${fmt(h)}; sides must be at least ${R.minRectSide}.`, "Enlarge the shape or drop the detail.");
       const rx = Number(a["rx"] ?? a["ry"] ?? 0);
       if (spec.corners === "sharp" && rx > 0) error("corners", `<rect> has rx ${fmt(rx)}; the set has sharp corners.`, "Remove rx and ry.");
-      if (spec.corners === "rounded" && (rx < R.rectRadius.min || rx > R.rectRadius.max)) {
-        error("corners", `<rect> rx is ${fmt(rx)}; rounded sets use ${R.rectRadius.min} to ${R.rectRadius.max}.`, `Set rx between ${R.rectRadius.min} and ${R.rectRadius.max} (2 matches most sets).`);
+      if (spec.corners === "rounded") {
+        const big = Math.min(w, h) >= R.rectRadius.large;
+        const lo = big ? R.rectRadius.largeMin : R.rectRadius.smallMin;
+        const hi = big ? R.rectRadius.largeMax : R.rectRadius.smallMax;
+        if (rx < lo || rx > hi) {
+          error(
+            "corners",
+            `<rect> ${fmt(w)}x${fmt(h)} has rx ${fmt(rx)}; rounded sets use ${fmt(lo)} to ${fmt(hi)} for shapes ${big ? "at least" : "under"} ${R.rectRadius.large} units.`,
+            `Set rx="${big ? 2 : 1}".`
+          );
+        }
       }
     }
     if ((el.tag === "circle" && Number(a["r"] ?? 0) < R.minRadius) || (el.tag === "ellipse" && Math.min(Number(a["rx"] ?? 0), Number(a["ry"] ?? 0)) < R.minRadius)) {
@@ -181,7 +209,14 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
 
   if (drawables === 0) error("structure", "Nothing is drawn.", "Add the icon's shapes.");
   if (drawables > R.maxDrawables) error("complexity", `${drawables} shapes; limit ${R.maxDrawables}.`, "Merge shapes into fewer paths or drop detail that will not read at 16px.");
-  if (segments > R.maxSegments) error("complexity", `${segments} path segments; limit ${R.maxSegments}.`, "Simplify curves; icons read at 16px.");
+  const segmentLimit = Math.min(R.maxSegments, Math.max(R.minSegmentLimit, spec.reference?.segments ?? R.maxSegments));
+  if (segments > segmentLimit) {
+    error(
+      "complexity",
+      `${segments} path segments; limit ${segmentLimit}${spec.reference?.segments !== undefined ? ` (more detail than 95% of ${spec.library} icons)` : ""}.`,
+      "Drop detail that is not needed to recognize the icon at 16px."
+    );
+  }
 
   const ink = measure.ink;
   if (ink) {
@@ -199,13 +234,14 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
     if (Math.abs(cx - 12) > R.centerTolerance || Math.abs(cy - 12) > R.centerTolerance) {
       error("centered", `Ink center is (${fmt(cx)}, ${fmt(cy)}); it must be within ${R.centerTolerance} of (12, 12).`, `Shift the drawing by (${fmt(12 - cx)}, ${fmt(12 - cy)}).`);
     }
-    if (spec.referenceExtent !== undefined) {
-      const min = spec.referenceExtent - R.extentBelow;
-      const max = spec.referenceExtent + R.extentAbove;
+    if (spec.reference !== undefined) {
+      const ref = spec.reference.extent;
+      const min = ref - R.extentBelow;
+      const max = ref + R.extentAbove;
       if (measure.extent < min - 1e-6 || measure.extent > max + 1e-6) {
         error(
           "optical-size",
-          `Largest side is ${fmt(measure.extent)}; ${spec.library} icons measure ${fmt(spec.referenceExtent)} (median), so it must be ${fmt(min)} to ${fmt(max)}.`,
+          `Largest side is ${fmt(measure.extent)}; ${spec.library} icons measure ${fmt(ref)} (median), so it must be ${fmt(min)} to ${fmt(max)}.`,
           `Scale the drawing so its largest side is ${fmt(min)} to ${fmt(max)}.`
         );
       }
@@ -214,14 +250,95 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
     }
   }
 
+  if (drawables > 0 && !parsed.unbalanced) {
+    const ink = analyzeInk(svg);
+    checkInk(ink, spec, error);
+    checkPixels(svg, spec, warn);
+    return { ok: !issues.some((i) => i.severity === "error"), issues, measure, ink };
+  }
   return { ok: !issues.some((i) => i.severity === "error"), issues, measure };
+}
+
+type Report = (rule: string, message: string, fix: string) => void;
+
+function partLabel(id: string): string {
+  const [el, sub] = id.split(".");
+  return sub === undefined ? `shape ${Number(el) + 1}` : `shape ${Number(el) + 1} part ${Number(sub) + 1}`;
+}
+
+/** Spacing, balance and weight: the measurements behind "matches the set" in published icon guidelines. */
+function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report): void {
+  const R = CUSTOM_ICON_RULES;
+  const required = Math.max(R.minGap, R.gapStrokes * spec.strokeWidth);
+  if (ink.minGap !== null && ink.minGap < required - R.measureTolerance) {
+    const [a, b] = ink.closest ?? ["?", "?"];
+    error(
+      "spacing",
+      `${partLabel(a)} and ${partLabel(b)} are ${fmt(ink.minGap)} apart edge to edge; separate shapes need ${fmt(required)}.`,
+      `Join them so their lines meet, or move them apart to a gap of at least ${fmt(required)}.`
+    );
+  }
+  if (ink.centroid) {
+    const [gx, gy] = ink.centroid;
+    if (Math.abs(gx - 12) > R.balanceTolerance || Math.abs(gy - 12) > R.balanceTolerance) {
+      error(
+        "balance",
+        `The visual weight centers at (${fmt(gx)}, ${fmt(gy)}); it must be within ${R.balanceTolerance} of (12, 12).`,
+        "Move or rebalance shapes toward the light side so the icon does not look off center."
+      );
+    }
+  }
+  const band = spec.reference?.coverage;
+  if (band && ink.extent > 0) {
+    const pct = (n: number) => `${Math.round(n * 100)}%`;
+    if (ink.coverage < band.min - 1e-6 || ink.coverage > band.max + 1e-6) {
+      const light = ink.coverage < band.min;
+      error(
+        "density",
+        `Ink covers ${pct(ink.coverage)} of its box; ${spec.library} icons cover ${pct(band.min)} to ${pct(band.max)}, so it reads ${light ? "lighter" : "heavier"} than the set.`,
+        light ? "Fill the live area with the main shape or add a defining detail." : "Remove inner detail, merge parallel lines, or enlarge counters."
+      );
+    }
+  }
+}
+
+/** Straight horizontal and vertical strokes render crisp at 24px when an edge lands on a whole pixel. */
+function checkPixels(svg: string, spec: CustomIconSpec, warn: Report): void {
+  if (spec.kind !== "stroke") return;
+  const half = spec.strokeWidth / 2;
+  const off: Array<{ axis: string; at: number }> = [];
+  for (const part of inkParts(svg)) {
+    for (const sp of part.subpaths) {
+      const pts = sp.points;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [x1, y1] = pts[i] as Pt;
+        const [x2, y2] = pts[i + 1] as Pt;
+        const vertical = Math.abs(x1 - x2) < 1e-6 && Math.abs(y1 - y2) >= 1;
+        const horizontal = Math.abs(y1 - y2) < 1e-6 && Math.abs(x1 - x2) >= 1;
+        if (!vertical && !horizontal) continue;
+        const at = vertical ? x1 : y1;
+        const edge = at - half;
+        if (Math.abs(edge - Math.round(edge)) > 0.01) off.push({ axis: vertical ? "x" : "y", at });
+      }
+    }
+  }
+  const first = off[0];
+  if (first) {
+    const list = [...new Set(off.map((o) => `${o.axis}=${fmt(o.at)}`))].slice(0, 4).join(", ");
+    const snapped = Math.round(first.at - half) + half;
+    warn(
+      "pixel",
+      `Straight strokes at ${list} have no edge on a whole pixel at 24px, so they render blurred.`,
+      `Offset straight ${fmt(spec.strokeWidth)} strokes by ${fmt(half)} from a whole unit, for example ${first.axis}=${fmt(snapped)}.`
+    );
+  }
 }
 
 /** The style rules for a custom icon in one of the chosen styles; null for styles custom icons cannot use. */
 export function customSpecFor(
   choice: { library: IconLibraryId; style: string; activeStyle?: string | undefined; strokeWidth: number },
   styleId: string,
-  referenceExtent?: number
+  reference?: CustomIconSpec["reference"]
 ): CustomIconSpec | null {
   const library = getIconLibrary(choice.library);
   const style = library ? getIconStyle(library, styleId) : undefined;
@@ -233,7 +350,7 @@ export function customSpecFor(
     kind: style.kind,
     corners: style.corners,
     strokeWidth: styleId === choice.style && style.strokeAdjustable ? choice.strokeWidth : style.strokeWidth,
-    ...(referenceExtent !== undefined ? { referenceExtent } : {}),
+    ...(reference !== undefined ? { reference } : {}),
   };
 }
 

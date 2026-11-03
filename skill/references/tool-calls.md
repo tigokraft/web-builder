@@ -216,7 +216,7 @@ Draw an icon the library lacks, after `icons_search` found no fit. `queries` lis
   "queries": ["invoice overdue", "late payment", "bill clock"],
   "basedOn": "file",
   "usage": "overdue filter",
-  "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M10 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v1\"/><circle cx=\"17\" cy=\"17\" r=\"4\"/><path d=\"M17 15.5V17l1 1\"/></svg>"
+  "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7.5 21H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l3 3v1.5\"/><circle cx=\"16\" cy=\"16\" r=\"6\"/><path d=\"M16 13.5V16l1.5 1.5\"/></svg>"
 }
 ```
 

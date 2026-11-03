@@ -15,6 +15,10 @@
   const PREVIEW = 120;
   const SCALE = PREVIEW / 24;
 
+  function percent(n: number): string {
+    return `${Math.round(n * 100)}%`;
+  }
+
   function firstSvg(card: (typeof cards)[number]): string | null {
     return card.styles[0]?.svg ?? null;
   }
@@ -73,6 +77,12 @@
                       <rect class="live" x={LIVE_AREA.min} y={LIVE_AREA.min} width={LIVE_AREA.max - LIVE_AREA.min} height={LIVE_AREA.max - LIVE_AREA.min} />
                       <line class="center" x1="12" y1="0" x2="12" y2="24" />
                       <line class="center" x1="0" y1="12" x2="24" y2="12" />
+                      {#if card.custom?.metrics?.balance}
+                        {@const [gx, gy] = card.custom.metrics.balance}
+                        <circle class="gravity" cx={gx} cy={gy} r="0.6">
+                          <title>Center of gravity ({gx}, {gy})</title>
+                        </circle>
+                      {/if}
                     </svg>
                   {/if}
                   {#if firstSvg(card)}
@@ -105,6 +115,18 @@
                   {/each}
                   <p class="description">{card.custom?.description}</p>
                   <dl class="facts small">
+                    {#if card.custom?.metrics}
+                      {@const m = card.custom.metrics}
+                      <div>
+                        <dt>Weight</dt>
+                        <dd>{percent(m.coverage)}{#if m.library?.coverage}{" "}(set {percent(m.library.coverage[0])} to {percent(m.library.coverage[1])}){/if}</dd>
+                      </div>
+                      <div>
+                        <dt>Size</dt>
+                        <dd>{m.extent}{#if m.library}{" "}(set median {m.library.extent}){/if}</dd>
+                      </div>
+                      {#if m.minGap !== null}<div><dt>Smallest gap</dt><dd>{m.minGap}</dd></div>{/if}
+                    {/if}
                     <div><dt>Searched</dt><dd>{card.custom?.queries.join(", ")}</dd></div>
                     {#if card.custom?.basedOn}<div><dt>Based on</dt><dd>{card.custom.basedOn}</dd></div>{/if}
                     {#if card.usage.length > 0}<div><dt>Used for</dt><dd>{card.usage.join(", ")}</dd></div>{/if}
@@ -292,6 +314,8 @@
   .grid {
     position: absolute;
     inset: 0;
+    z-index: 1;
+    pointer-events: none;
     stroke: var(--ui-danger);
     stroke-opacity: 0.3;
     stroke-width: 0.06;
@@ -302,6 +326,12 @@
     stroke-opacity: 0.8;
     stroke-width: 0.08;
     stroke-dasharray: 0.3 0.3;
+  }
+
+  .grid .gravity {
+    fill: var(--ui-accent);
+    fill-opacity: 0.8;
+    stroke: none;
   }
 
   .grid .center {

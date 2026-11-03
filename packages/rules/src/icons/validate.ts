@@ -19,6 +19,15 @@ export function validateIcons(items: IconMarkup[], icons: IconsFile | null): Iss
   let reportedUnset = false;
 
   for (const item of items) {
+    for (const control of unlabeledCustomIcons(item.html)) {
+      issues.push({
+        rule: "custom-icon-unlabeled",
+        severity: "error",
+        path: item.path,
+        message: `<${control.tag}> shows custom icon "${control.icon}" with no visible text.`,
+        fix: "Add a visible text label next to the icon. Custom icons are new metaphors users have not learned; an aria-label alone does not explain them.",
+      });
+    }
     const refs = findSvgRefs(item.html);
     const unregistered = refs.filter((r) => !r.allowed && r.name === undefined).length;
     if (unregistered > 0) {
@@ -75,4 +84,24 @@ export function validateIcons(items: IconMarkup[], icons: IconsFile | null): Iss
     }
   }
   return issues;
+}
+
+function visibleText(html: string): string {
+  return html
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .trim();
+}
+
+/** Buttons and links whose only content is a custom icon. */
+export function unlabeledCustomIcons(html: string): Array<{ tag: string; icon: string }> {
+  const out: Array<{ tag: string; icon: string }> = [];
+  for (const m of html.matchAll(/<(button|a)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const body = m[2] ?? "";
+    const icon = body.match(/data-icon="custom:([^"]+)"/)?.[1];
+    if (icon && visibleText(body) === "") out.push({ tag: (m[1] ?? "button").toLowerCase(), icon });
+  }
+  return out;
 }

@@ -43,6 +43,19 @@ describe("validateIcons", () => {
     expect(issues[0]).toMatchObject({ rule: "icon-unregistered", severity: "warning" });
   });
 
+  it("requires a visible label next to a custom icon in a control", () => {
+    const icons: IconsFile = {
+      ...ICONS,
+      icons: [...ICONS.icons, { name: "split-bill", style: "outline", file: "f.svg", custom: { description: "Two payers", queries: ["split", "share"], createdAt: "x" } }],
+    };
+    const bare = validateIcons([{ path: "components.fab", html: '<button aria-label="Split"><svg data-icon="custom:split-bill"></svg></button>' }], icons);
+    expect(bare.map((i) => i.rule)).toEqual(["custom-icon-unlabeled"]);
+    const labeled = validateIcons([{ path: "components.fab", html: '<button><svg data-icon="custom:split-bill"></svg><span>Split bill</span></button>' }], icons);
+    expect(labeled).toEqual([]);
+    const library = validateIcons([{ path: "components.nav", html: '<a href="/"><svg data-icon="lucide:house"></svg></a>' }], icons);
+    expect(library).toEqual([]);
+  });
+
   it("reports icons used before a library is set once", () => {
     const issues = validateIcons(
       [

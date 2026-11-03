@@ -178,12 +178,14 @@ describe("icons_create", () => {
     expect(out.data["svg"]).toContain('data-icon="custom:receipt-lines"');
     expect(out.data["file"]).toBe("design/icons/custom/outline/receipt-lines.svg");
     const entry = (await store.readIcons())?.icons.find((e) => e.name === "receipt-lines");
-    expect(entry?.custom).toEqual({
+    expect(entry?.custom).toMatchObject({
       description: "Paper receipt with three printed lines",
       queries: ["receipt", "bill"],
       basedOn: "house",
       createdAt: "2026-11-03T00:00:00.000Z",
+      metrics: { extent: 20, minGap: 2 },
     });
+    expect(entry?.custom?.metrics?.balance?.[0]).toBeCloseTo(12, 0);
     expect(await fsPromises.readFile(path.join(root, "design/icons/sprite.svg"), "utf-8")).toContain('id="icon-receipt-lines"');
     expect((await store.validate()).components.issues.filter((i) => i.rule.startsWith("custom-icon"))).toEqual([]);
   });

@@ -7,7 +7,7 @@ import {
   checkCustomIcon,
   customIconSource,
   customSpecFor,
-  referenceExtent,
+  referenceStats,
   getIconLibraries,
   getIconLibrary,
   getIconStyle,
@@ -15,7 +15,7 @@ import {
   rankIconLibraries,
   scoreIconLibrary,
 } from "@design-agent/rules";
-import type { Issue } from "@design-agent/rules";
+import type { CustomIconCheck, CustomIconSpec, Issue } from "@design-agent/rules";
 import type { DesignStore } from "../storage.js";
 import type { IconRecord, IconSet } from "./adapters.js";
 import type { LoadIconSet } from "./source.js";
@@ -269,16 +269,54 @@ function finalizeCustom(svg: string, name: string): string {
   return normalizeSvg(svg, { library: "custom", name, adjustable: false });
 }
 
-const extentCache = new Map<string, number | undefined>();
+type Reference = NonNullable<CustomIconSpec["reference"]>;
+const referenceCache = new Map<string, Reference | undefined>();
 
-/** Median optical size of the library style, which custom icons must match. */
-export function libraryExtent(lib: IconLibrary, set: IconSet, style: string): number | undefined {
+/** Size, weight and detail of the library style, measured from its own icons; custom icons must match. */
+export function libraryReference(lib: IconLibrary, set: IconSet, style: string): Reference | undefined {
   const key = `${lib.id}@${set.version}:${style}`;
-  if (!extentCache.has(key)) {
+  if (!referenceCache.has(key)) {
     const svgs = set.icons.map((i) => i.svg[style]).filter((v): v is string => v !== undefined);
-    extentCache.set(key, referenceExtent(svgs) ?? undefined);
+    const stats = referenceStats(svgs);
+    referenceCache.set(
+      key,
+      stats
+        ? {
+            extent: stats.extent,
+            ...(stats.coverage ? { coverage: stats.coverage } : {}),
+            ...(stats.segments !== undefined ? { segments: stats.segments } : {}),
+          }
+        : undefined
+    );
   }
-  return extentCache.get(key);
+  return referenceCache.get(key);
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+type Metrics = NonNullable<NonNullable<IconEntry["custom"]>["metrics"]>;
+
+/** The measurements stored with a custom icon for review, with the library's range. */
+function metricsOf(check: CustomIconCheck, reference: Reference | undefined): { metrics?: Metrics } {
+  if (!check.ink) return {};
+  return {
+    metrics: {
+      extent: round2(check.measure.extent),
+      coverage: round2(check.ink.coverage),
+      balance: check.ink.centroid ? [round2(check.ink.centroid[0]), round2(check.ink.centroid[1])] : null,
+      minGap: check.ink.minGap === null ? null : round2(check.ink.minGap),
+      ...(reference
+        ? {
+            library: {
+              extent: round2(reference.extent),
+              ...(reference.coverage ? { coverage: [round2(reference.coverage.min), round2(reference.coverage.max)] as [number, number] } : {}),
+            },
+          }
+        : {}),
+    },
+  };
 }
 
 function describeIssues(issues: Issue[]): string {
@@ -387,7 +425,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   for (const entry of customPrev) {
     const wanted = entry.style === previous?.style ? style.id : entry.style === previous?.activeStyle ? result.activeStyle : undefined;
     const source = customSources.get(entry);
-    const spec = wanted ? customSpecFor(choice, wanted, libraryExtent(lib, set, wanted)) : null;
+    const spec = wanted ? customSpecFor(choice, wanted, libraryReference(lib, set, wanted)) : null;
     if (!wanted || !spec || source === undefined) {
       customDropped.push({ name: entry.name, reason: `no ${entry.style === previous?.activeStyle ? "active" : "default"} style it can use` });
       continue;
@@ -402,7 +440,8 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     const abs = customFile(deps.store, wanted, entry.name);
     await fsPromises.mkdir(path.dirname(abs), { recursive: true });
     await fsPromises.writeFile(abs, finalizeCustom(svg, entry.name) + "\n", "utf-8");
-    kept.push({ ...entry, style: wanted, file: relative(deps.store, abs) });
+    const custom = entry.custom ? { ...entry.custom, ...metricsOf(check, spec.reference) } : undefined;
+    kept.push({ ...entry, style: wanted, file: relative(deps.store, abs), ...(custom ? { custom } : {}) });
   }
 
   const file: IconsFile = {
@@ -610,7 +649,8 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
     return fail(`"${name}" is already a library icon in design/icons.json.`, "Pick another name for the custom icon.");
   }
 
-  const spec = { ...base, ...(libraryExtent(lib, set, style) !== undefined ? { referenceExtent: libraryExtent(lib, set, style) as number } : {}) };
+  const reference = libraryReference(lib, set, style);
+  const spec: CustomIconSpec = { ...base, ...(reference ? { reference } : {}) };
   const check = checkCustomIcon(args.svg, spec, name);
   if (!check.ok) {
     const errors = check.issues.filter((i) => i.severity === "error");
@@ -635,6 +675,7 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
       queries,
       ...(args.basedOn ? { basedOn: args.basedOn } : {}),
       createdAt: (deps.now?.() ?? new Date()).toISOString(),
+      ...metricsOf(check, reference),
     },
   };
   const next: IconsFile = {
@@ -657,8 +698,23 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
       svg,
       measure: {
         ink: check.measure.ink,
-        extent: Math.round(check.measure.extent * 100) / 100,
-        ...(spec.referenceExtent !== undefined ? { libraryMedian: Math.round(spec.referenceExtent * 100) / 100 } : {}),
+        extent: round2(check.measure.extent),
+        ...(check.ink
+          ? {
+              coverage: round2(check.ink.coverage),
+              balance: check.ink.centroid ? check.ink.centroid.map(round2) : null,
+              minGap: check.ink.minGap === null ? null : round2(check.ink.minGap),
+            }
+          : {}),
+        ...(reference
+          ? {
+              library: {
+                extent: round2(reference.extent),
+                ...(reference.coverage ? { coverage: [round2(reference.coverage.min), round2(reference.coverage.max)] } : {}),
+                ...(reference.segments !== undefined ? { segments: reference.segments } : {}),
+              },
+            }
+          : {}),
       },
       searched,
       ...(warnings.length > 0 ? { warnings: warnings.map((w) => `${w.rule}: ${w.message}`) } : {}),

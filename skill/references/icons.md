@@ -56,44 +56,58 @@ On iOS-only native targets the platform default is SF Symbols (see `apple-hig.md
 
 ## Drawing custom icons
 
-Draw an icon with `icons_create` only when the library has no icon for the concept. A custom icon must be indistinguishable in style from the library icons next to it: same grid, line, corners, size and level of detail. The server measures every rule below and refuses a drawing that breaks one, listing each issue with its fix.
+Draw an icon with `icons_create` only when the library has no icon for the concept. A custom icon must be indistinguishable in style from the library icons next to it: same grid, line, corners, size, weight and level of detail. The rules below come from published icon guidelines (Lucide, Tabler, Material, IBM Carbon, Microsoft Fluent, Apple, Font Awesome, Shopify Polaris, Nielsen Norman Group, WCAG; see Sources) and are calibrated against the libraries' own icons. The server measures each rule and refuses a drawing that breaks one, listing every issue with its fix.
 
 ### When to draw
 
 1. Search first: call `icons_search` with the concept and at least one synonym or metaphor (`invoice overdue`, `late payment`, `bill clock`). Pass those terms as `queries`; fewer than 2 is refused, and a term that names a library icon exactly is refused with that icon's name.
 2. Prefer a library icon with an adequate metaphor over a custom one. Draw only when no result reads as the concept at 16px.
-3. Prefer extending a library icon over drawing from nothing: fetch it with `icons_search` and `includeSvg: true`, copy its geometry, add one modifier, and pass its name as `basedOn`.
-4. Never draw a brand logo, a letterform or a library icon under a new name.
+3. If no concrete object comes to mind within a few seconds, an icon will not carry the meaning: use a text label instead [NN/g].
+4. Depict a literal object and name the icon after the object or the concept it marks, not after the button's action [Fluent].
+5. Prefer extending a library icon over drawing from nothing: fetch it with `icons_search` and `includeSvg: true`, copy its geometry, add one modifier, and pass its name as `basedOn`.
+6. Never draw a brand logo, a letterform or a library icon under a new name.
 
 ### Measured rules
 
-| Rule | Requirement |
-| --- | --- |
-| `custom-icon-viewbox` | `viewBox="0 0 24 24"`. Draw on the 24 unit grid whatever the library's own grid. |
-| `custom-icon-element` | Only `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`, `g`. |
-| `custom-icon-attribute` | Geometry attributes plus `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `fill-rule`, `clip-rule`. No `transform`, `style`, `class`, `id`, `opacity` or event handlers. |
-| `custom-icon-color` | `fill` and `stroke` are `none` or `currentColor`. |
-| `custom-icon-fill`, `custom-icon-stroke` | Stroke styles: `fill="none"` and `stroke="currentColor"` on every shape. Fill styles: `fill="currentColor"`, no stroke; cut holes with `fill-rule="evenodd"`. Duotone and bulk styles cannot be drawn. |
-| `custom-icon-stroke-width` | The set's line weight: the `strokeWidth` in `design/icons.json` for the default style, the style's own weight otherwise. Set it once on the `<svg>`. |
-| `custom-icon-linecap`, `custom-icon-linejoin` | Rounded sets: `round` caps and joins. Sharp sets: `butt` or `square` caps, `miter` joins. |
-| `custom-icon-corners` | `rect` corners: `rx` 1 to 4 in rounded sets (2 matches most), none in sharp sets. |
-| `custom-icon-bounds` | Ink (geometry plus half the stroke) stays inside 1 to 23 on both axes. |
-| `custom-icon-centered` | The ink box center is within 1 unit of (12, 12). |
-| `custom-icon-optical-size` | The ink box's largest side is between 3 under and 2 over the median of the library style, measured from the library's own icons (Lucide 22, Tabler 20, Hugeicons 21.5, Iconoir 21.4, Phosphor regular 19.5, Neat 18 to 19.5, Lineicons stroke 18.7). |
-| `custom-icon-complexity` | At most 12 shapes, 48 path segments and 4 KB. Detail that will not read at 16px is removed. |
-| `custom-icon-min-size` | `rect` sides at least 2; radii at least 0.5. |
-| `custom-icon-decimals` | At most 3 decimals per number. |
-| `custom-icon-grid` (warning) | Straight geometry (lines, rect edges, circle centers, points) on multiples of 0.25. |
-| `custom-icon-structure` | One balanced `<svg>` with no text content. |
+| Rule | Requirement | Source |
+| --- | --- | --- |
+| `custom-icon-viewbox` | `viewBox="0 0 24 24"`. Draw on the 24 unit grid whatever the library's own grid. | Lucide, Tabler, Material |
+| `custom-icon-element` | Only `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`, `g`. | |
+| `custom-icon-attribute` | Geometry attributes plus `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `fill-rule`, `clip-rule`. No `transform`, `style`, `class`, `id`, `opacity` or event handlers. | |
+| `custom-icon-color` | `fill` and `stroke` are `none` or `currentColor`. | |
+| `custom-icon-fill`, `custom-icon-stroke` | Stroke styles: `fill="none"` and `stroke="currentColor"` on every shape. Fill styles: `fill="currentColor"`, no stroke; cut holes with `fill-rule="evenodd"`. Duotone and bulk styles cannot be drawn. | |
+| `custom-icon-stroke-width` | One line weight: the `strokeWidth` in `design/icons.json` for the default style, the style's own weight otherwise. Set it once on the `<svg>`. | Carbon, Material, Lucide |
+| `custom-icon-linecap`, `custom-icon-linejoin` | Rounded sets: `round` caps and joins. Sharp sets: `butt` or `square` caps, `miter` joins. | Lucide, Font Awesome |
+| `custom-icon-corners` | Rounded sets: `rect` with a short side of 8 or more takes `rx` 2 to 4 (2 by default, 4 only when the object needs it); smaller rects take `rx` 0.5 to 1.5 (1 by default). Sharp sets: no `rx`. | Lucide, Carbon |
+| `custom-icon-bounds` | Ink (geometry plus half the stroke) stays inside 1 to 23 on both axes. | Lucide, Tabler |
+| `custom-icon-centered` | The ink box center is within 1 of (12, 12). | |
+| `custom-icon-balance` | The center of gravity of the ink is within 2 of (12, 12), so the icon does not look off center. Measured by rasterizing the ink. | Lucide, Apple, Carbon |
+| `custom-icon-optical-size` | The ink box's largest side is between 3 under and 2 over the library style's median (Lucide 22, Tabler 20, Hugeicons 21.5, Iconoir 20.7, Phosphor regular 19.5, Neat 18 to 19.5, Lineicons stroke 18.7). | Lucide |
+| `custom-icon-density` | Ink area over the square of the largest side stays inside the library style's 5th to 95th percentile (Lucide 22% to 47%), so the icon is neither heavier nor lighter than the set. | Lucide |
+| `custom-icon-spacing` | Separate shapes keep an edge-to-edge gap of at least 0.75 stroke widths and never under 1 (1.5 for a 2px line). Shapes whose lines meet or whose strokes overlap count as one shape. | Lucide, Tabler, Font Awesome, Polaris |
+| `custom-icon-complexity` | No more path segments than 95% of the library style's icons (Lucide 19, Tabler 26), at most 12 shapes, 48 segments and 4 KB. | Lucide |
+| `custom-icon-min-size` | `rect` sides at least 2; radii at least 0.5. | |
+| `custom-icon-decimals` | At most 3 decimals per number. | |
+| `custom-icon-grid` (warning) | Straight geometry (lines, rect edges, circle centers, points) on multiples of 0.25. | Polaris |
+| `custom-icon-pixel` (warning) | Straight horizontal and vertical strokes put one edge on a whole unit at 24px: center lines on whole units for 2px lines, on x.75 or x.25 for 1.5px lines. Visual quality wins over pixel alignment. | Polaris, Lucide |
+| `custom-icon-structure` | One balanced `<svg>` with no text content. | |
+| `custom-icon-unlabeled` (validate) | A button or link that shows a custom icon also shows visible text. Universal icons are rare and a new metaphor is unlearned; an `aria-label` alone does not explain it. | NN/g |
 
 ### Drawing rules the server cannot measure
 
+- Use the keyshapes for proportions so different silhouettes read at the same size: on the 24 grid, a circle about 20 across, a square about 18, a portrait rectangle about 16 by 20, a landscape rectangle about 20 by 16 (measured on the geometry) [Material].
 - One metaphor per icon, front-facing and flat: no perspective, shadows or 3D.
 - Build from the library's shapes: reuse its document, person, card and arrow silhouettes so related icons share a skeleton.
-- A modifier (badge, clock, check, plus) sits at the lower right, about 8 units across, and is separated from the base shape by a gap of at least one stroke width. Cut the base shape around the modifier; never overlap strokes.
-- Gaps between parallel strokes are at least one stroke width, so the icon stays legible at 16px.
-- Keep the library's level of detail: if its icons use 2 to 4 shapes, so does the custom one.
+- The base shape fills the footprint; a modifier (badge, clock, check, plus) sits in the lower right [Fluent, Windows]. Make the modifier large enough to keep its own inner gaps (a clock badge needs a radius of about 6 at a 2px line), and cut the base shape around it with at least the spacing gap.
+- Prefer square interior corners where lines meet at a junction; round only outer corners [Material].
+- Keep the library's level of detail: drop anything not needed to recognize the icon at 16px [Lucide].
 - Write `description` as what it depicts and why: "Document with folded corner and a clock at the lower right: invoice past due".
+
+### Using custom icons
+
+- Pair the icon with a visible label wherever it appears; test it with a reviewer out of context (what does it show?) and in context (what does it do?) [NN/g].
+- An icon that carries meaning has a contrast of at least 3:1 against its background; take its color from a token that passes [WCAG 1.4.11].
+- The SVG stays `aria-hidden`; the control carries the accessible name. Icon-only controls (library icons only) have a target of at least 24 by 24 [WCAG 2.5.8].
 
 ### Review
 
@@ -106,9 +120,23 @@ Custom icons are saved to `design/icons/custom/<style>/<name>.svg` with `data-ic
 - `icon-mixed-library` (error): a `data-icon` from another library.
 - `icon-unknown` (error): an icon that was not added with `icons_add`, or a `custom:` icon not created with `icons_create`.
 - `custom-icon-*` (error): a custom icon file that breaks a drawing rule.
+- `custom-icon-unlabeled` (error): a button or link whose only content is a custom icon.
 - `icons-not-set` (error): icons used before `icons_set`.
 - `icon-unregistered` (warning): an inline `<svg>` without `data-icon` or `data-allow-svg`.
 
 ## Changing the choice
 
 Calling `icons_set` again re-renders added icons that exist in the new style and lists the dropped ones; add replacements with `icons_add`. A new library drops every icon, since names differ between libraries (Lucide `house`, Phosphor `house`, Tabler `home`, Hugeicons `home-01`).
+
+## Sources
+
+- Lucide: [design language](https://lucide.dev/contribute/icon-design-guide), [specification](https://lucide.dev/contribute/icons/specification), [design principles](https://lucide.dev/contribute/icons/design-principles)
+- Tabler: [icon design guide](https://docs.tabler.io/icons/design-guide)
+- Material: [system icons](https://material.io/design/iconography/system-icons.html)
+- IBM Carbon: [UI icon design](https://design-language-website-carbon-design-system.vercel.app/iconography/ui-icons/design)
+- Microsoft: [Fluent 2 iconography](https://fluent2.microsoft.design/iconography), [Windows iconography](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/iconography)
+- Apple: [HIG icons](https://developer.apple.com/design/human-interface-guidelines/icons), [custom symbol images](https://developer.apple.com/documentation/uikit/creating-custom-symbol-images-for-your-app)
+- Font Awesome: [icon design guidelines](https://docs.fontawesome.com/web/add-icons/upload-icons/icon-design)
+- Shopify Polaris: [creating icons](https://polaris-react.shopify.com/design/icons/creating-icons)
+- Nielsen Norman Group: [icon usability](https://www.nngroup.com/articles/how-to-test-digital-icons/), [icon usability tips](https://www.nngroup.com/videos/icon-usability/)
+- W3C: [Understanding SC 1.4.11 Non-text Contrast](https://w3c.github.io/wcag21/understanding/non-text-contrast), [technique G207](https://w3c.github.io/wcag/techniques/general/G207)
