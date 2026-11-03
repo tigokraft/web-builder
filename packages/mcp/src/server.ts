@@ -377,7 +377,7 @@ export function createServer({
         'Add design inspiration source with concrete traits. For URLs, the server reads real computed CSS to extract traits and suggest tokens; confirm with the user which traits to keep. Call during the inspiration stage.\nExample: {"kind": "url", "source": "https://example.com"}',
       inputSchema: {
         kind: InspirationKindSchema.describe(
-          "Inspiration source kind: pinterest, url, image, arena, dribbble"
+          "Inspiration source kind: url (captured), image, or pinterest, arena, dribbble (link and traits only)"
         ),
         source: z.string().optional().describe("Source URL or file path"),
         url: z.string().optional(),

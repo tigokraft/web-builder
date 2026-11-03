@@ -30,7 +30,7 @@ Ask the user what the product is, who uses it, and which platforms to target (`w
 
 ### 2. Inspiration
 Call `inspiration_get` without an id at the start of the inspiration stage and again before drafting guardrails, because the user adds images, links and marked regions on the canvas board. Open each item with regions by calling `inspiration_get` with its `id` to inspect region crops. Treat region tags and notes as the user's own direction (what to borrow and from where). Use palette suggestions as candidates to confirm with the user, not as final tokens.
-Ask for references: Pinterest boards (user connects their account; only their own boards are readable), live site URLs, screenshots, and Are.na channels. For URL references, the server opens the site in a headless browser (the URL plus up to 3 same-site pages, desktop and mobile), reads computed styles, and returns traits, measured values, and a draft token set; screenshots appear on the canvas Inspiration board. If `inspiration_add` returns pending, call `inspiration_get` with the id until it is captured. If it fails with a missing browser, tell the user the install command from the error. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Present the captured traits to the user and ask which to keep; the draft tokens are a starting point and still go through `validate` and the `tokens` gate.
+Ask for references: live site URLs and screenshots; the user can also drop or paste images and links on the canvas Inspiration board. The server does not read Pinterest, Are.na or Dribbble; for those, ask the user for a screenshot or the original site URL. For URL references, the server opens the site in a headless browser (the URL plus up to 3 same-site pages, desktop and mobile), reads computed styles, and returns traits, measured values, and a draft token set; screenshots appear on the canvas Inspiration board. If `inspiration_add` returns pending, call `inspiration_get` with the id until it is captured. If it fails with a missing browser, tell the user the install command from the error. For each reference, extract 2 to 4 concrete traits (e.g., 6px radii, one warm accent, dense 13px tables). Never use adjectives like clean or modern. Present the captured traits to the user and ask which to keep; the draft tokens are a starting point and still go through `validate` and the `tokens` gate.
 
 List mode:
 
@@ -46,7 +46,7 @@ ID mode:
 }
 ```
 
-- **Tools**: Call `inspiration_add` with `kind` (`pinterest`, `url`, `image`, `arena`, or `dribbble`). Call `inspiration_get` without an id to list items, or with `id` to inspect region crops.
+- **Tools**: Call `inspiration_add` with `kind` (`url`, `image`, `pinterest`, `arena`, or `dribbble`); `pinterest`, `arena` and `dribbble` store the link and the traits you pass, nothing more. Call `inspiration_get` without an id to list items, or with `id` to inspect region crops.
 - **Exit Condition**: User confirms which concrete traits to retain.
 
 ### 3. Guardrails
@@ -108,7 +108,7 @@ Compose screens exclusively from approved kit components. Pass `screen.profile` 
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
 ### 8. Build
-Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation. Recommend the lint plugin for CI.
+Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation.
 - **Tools**: Call `export` with target format (`css`, `tailwind`, `swift`, `compose`). Call `validate`.
 - **Exit Condition**: UI implementation matches screens, preview routes load in canvas iframes, and `validate` passes.
 
