@@ -584,6 +584,76 @@ async function checkLicense(deps: IconToolDeps, lib: IconLibrary): Promise<Licen
   );
 }
 
+/** Reads the previous choice's custom icons before design/icons is cleared. */
+async function readCustomSources(store: DesignStore, previous: IconsFile | null): Promise<Map<IconEntry, string>> {
+  const sources = new Map<IconEntry, string>();
+  for (const entry of previous?.icons.filter((e) => e.custom) ?? []) {
+    try {
+      sources.set(entry, await fsPromises.readFile(path.join(store.root, entry.file), "utf-8"));
+    } catch {
+      // a missing file is dropped when carried over
+    }
+  }
+  return sources;
+}
+
+/** Clears design/icons for a new choice, keeping uploaded sets in sources/, and writes the license and credits. */
+async function resetIconsDir(store: DesignStore, license: string, credits?: object[]): Promise<void> {
+  const iconsDir = path.join(store.designDir, "icons");
+  await fsPromises.mkdir(iconsDir, { recursive: true });
+  for (const entry of await fsPromises.readdir(iconsDir)) {
+    if (entry !== "sources") await fsPromises.rm(path.join(iconsDir, entry), { recursive: true, force: true });
+  }
+  await fsPromises.writeFile(path.join(iconsDir, "LICENSE.txt"), license, "utf-8");
+  if (credits) await fsPromises.writeFile(path.join(iconsDir, "credits.json"), JSON.stringify(credits, null, 2) + "\n", "utf-8");
+}
+
+interface IconChoice {
+  library: string;
+  style: string;
+  activeStyle?: string | undefined;
+  strokeWidth: number;
+  styles: Record<string, IconStyleSnapshot>;
+}
+
+/**
+ * Custom icons follow a new choice only if they still pass its style rules:
+ * each is moved to the matching new style, given the new line weight, checked
+ * and written again; the rest are listed with the reason.
+ */
+async function carryCustomIcons(
+  store: DesignStore,
+  previous: IconsFile | null,
+  sources: Map<IconEntry, string>,
+  choice: IconChoice,
+  referenceFor: (style: string) => Reference | undefined
+): Promise<{ kept: IconEntry[]; dropped: Array<{ name: string; reason: string }> }> {
+  const kept: IconEntry[] = [];
+  const dropped: Array<{ name: string; reason: string }> = [];
+  for (const entry of previous?.icons.filter((e) => e.custom) ?? []) {
+    const wanted = entry.style === previous?.style ? choice.style : entry.style === previous?.activeStyle ? choice.activeStyle : undefined;
+    const source = sources.get(entry);
+    const spec = wanted ? customSpecFor(choice, wanted, referenceFor(wanted)) : null;
+    if (!wanted || !spec || source === undefined) {
+      dropped.push({ name: entry.name, reason: `no ${entry.style === previous?.activeStyle ? "active" : "default"} style it can use` });
+      continue;
+    }
+    let svg = customIconSource(source);
+    if (spec.kind === "stroke") svg = svg.replace(/stroke-width="[^"]*"/g, `stroke-width="${spec.strokeWidth}"`);
+    const check = checkCustomIcon(svg, spec, entry.name);
+    if (!check.ok) {
+      dropped.push({ name: entry.name, reason: describeIssues(check.issues.filter((i) => i.severity === "error")) });
+      continue;
+    }
+    const abs = customFile(store, wanted, entry.name);
+    await fsPromises.mkdir(path.dirname(abs), { recursive: true });
+    await fsPromises.writeFile(abs, finalizeCustom(svg, entry.name) + "\n", "utf-8");
+    const custom = entry.custom ? { ...entry.custom, ...metricsOf(check, spec.reference) } : undefined;
+    kept.push({ ...entry, style: wanted, file: relative(store, abs), ...(custom ? { custom } : {}) });
+  }
+  return { kept, dropped };
+}
+
 export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<ToolOutcome> {
   const previousFile = await deps.store.readIcons();
   const resolved = await resolveLibrary(deps, args.library, pinnedFor(previousFile, args.library));
@@ -619,15 +689,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   const previous = previousFile;
   const kept: IconEntry[] = [];
   const dropped: string[] = [];
-  const customPrev = previous?.icons.filter((e) => e.custom) ?? [];
-  const customSources = new Map<IconEntry, string>();
-  for (const entry of customPrev) {
-    try {
-      customSources.set(entry, await fsPromises.readFile(path.join(deps.store.root, entry.file), "utf-8"));
-    } catch {
-      // a missing file is dropped below
-    }
-  }
+  const customSources = await readCustomSources(deps.store, previous);
   if (previous) {
     const byName = new Map(set.icons.map((i) => [i.name, i]));
     for (const entry of previous.icons) {
@@ -642,17 +704,11 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     }
   }
 
-  const iconsDir = path.join(deps.store.designDir, "icons");
-  // Uploaded sets live in design/icons/sources and outlast a change of library.
-  await fsPromises.mkdir(iconsDir, { recursive: true });
-  for (const entry of await fsPromises.readdir(iconsDir)) {
-    if (entry !== "sources") await fsPromises.rm(path.join(iconsDir, entry), { recursive: true, force: true });
-  }
-  await fsPromises.writeFile(path.join(iconsDir, "LICENSE.txt"), set.license || `${lib.name}: ${lib.license.id}\n`, "utf-8");
-  if (license.status === "attribution" || license.status === "approved") {
-    const credits = [{ set: lib.name, id: lib.id, license: lib.license.id, ...(lib.license.url ? { licenseUrl: lib.license.url } : {}), homepage: lib.homepage }];
-    await fsPromises.writeFile(path.join(iconsDir, "credits.json"), JSON.stringify(credits, null, 2) + "\n", "utf-8");
-  }
+  const credits =
+    license.status === "attribution" || license.status === "approved"
+      ? [{ set: lib.name, id: lib.id, license: lib.license.id, ...(lib.license.url ? { licenseUrl: lib.license.url } : {}), homepage: lib.homepage }]
+      : undefined;
+  await resetIconsDir(deps.store, set.license || `${lib.name}: ${lib.license.id}\n`, credits);
   const byName = new Map(set.icons.map((i) => [i.name, i]));
   for (const entry of kept) {
     const rec = byName.get(entry.name) as IconRecord;
@@ -661,31 +717,11 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     await fsPromises.writeFile(abs, renderIcon(lib, rec, entry.style, strokeWidth) + "\n", "utf-8");
   }
 
-  // Custom icons follow the new choice only if they still pass its style rules.
   const styles = snapshot(lib, [style.id, result.activeStyle]);
   const choice = { library: lib.id, style: style.id, activeStyle: result.activeStyle, strokeWidth, styles };
-  const customDropped: Array<{ name: string; reason: string }> = [];
-  for (const entry of customPrev) {
-    const wanted = entry.style === previous?.style ? style.id : entry.style === previous?.activeStyle ? result.activeStyle : undefined;
-    const source = customSources.get(entry);
-    const spec = wanted ? customSpecFor(choice, wanted, libraryReference(lib, set, wanted)) : null;
-    if (!wanted || !spec || source === undefined) {
-      customDropped.push({ name: entry.name, reason: `no ${entry.style === previous?.activeStyle ? "active" : "default"} style it can use` });
-      continue;
-    }
-    let svg = customIconSource(source);
-    if (spec.kind === "stroke") svg = svg.replace(/stroke-width="[^"]*"/g, `stroke-width="${spec.strokeWidth}"`);
-    const check = checkCustomIcon(svg, spec, entry.name);
-    if (!check.ok) {
-      customDropped.push({ name: entry.name, reason: describeIssues(check.issues.filter((i) => i.severity === "error")) });
-      continue;
-    }
-    const abs = customFile(deps.store, wanted, entry.name);
-    await fsPromises.mkdir(path.dirname(abs), { recursive: true });
-    await fsPromises.writeFile(abs, finalizeCustom(svg, entry.name) + "\n", "utf-8");
-    const custom = entry.custom ? { ...entry.custom, ...metricsOf(check, spec.reference) } : undefined;
-    kept.push({ ...entry, style: wanted, file: relative(deps.store, abs), ...(custom ? { custom } : {}) });
-  }
+  const carried = await carryCustomIcons(deps.store, previous, customSources, choice, (wanted) => libraryReference(lib, set, wanted));
+  kept.push(...carried.kept);
+  const customDropped = carried.dropped;
 
   const file: IconsFile = {
     version: 1,
