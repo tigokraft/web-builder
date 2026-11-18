@@ -1,7 +1,22 @@
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
-import type { CustomSetSpec, FontClass, IconBrief, IconEntry, IconLibrary, IconLicenseRequest, IconsFile, IconStyleSnapshot } from "@design-agent/rules";
+import type {
+  CustomSetSpec,
+  FontClass,
+  IconBrief,
+  IconEntry,
+  IconLibrary,
+  IconLicenseRequest,
+  IconSecondarySet,
+  IconsFile,
+  IconStyleProfile,
+  IconStyleSnapshot,
+  StyleMatch,
+} from "@design-agent/rules";
 import {
+  compareIconStyles,
+  measureProfile,
+  secondaryStrokeWidth,
   CUSTOM_ICON_NAME,
   CUSTOM_SET_ID,
   approvedCustomIcons,
@@ -110,9 +125,12 @@ async function resolveLibrary(
   }
 }
 
-/** The pinned version icons.json locked, when the id names the chosen library. */
+/** The pinned version icons.json locked, when the id names the chosen library or one of its secondary sets. */
 function pinnedFor(file: IconsFile | null, id: string): IconsFile["source"] | undefined {
-  return file && file.library === id.trim().toLowerCase() && file.origin === "iconify" ? file.source : undefined;
+  const wanted = id.trim().toLowerCase();
+  if (file && file.library === wanted && file.origin === "iconify") return file.source;
+  const secondary = file?.secondary?.find((s) => s.library === wanted && s.origin === "iconify");
+  return secondary?.source;
 }
 
 function styleList(lib: IconLibrary): string[] {
@@ -471,7 +489,12 @@ export interface SetIconsArgs {
   custom?: Partial<CustomSetSpec>;
   /** library "custom": the set's display name. */
   name?: string;
+  /** Sets that fill gaps in the library; each must measure like its default style. */
+  secondary?: SecondaryRequest[];
 }
+
+/** A secondary set id, or the id with the style to use. */
+export type SecondaryRequest = string | { library: string; style?: string };
 
 function iconFile(store: DesignStore, style: string, name: string): string {
   return path.join(store.designDir, "icons", style, `${name}.svg`);
@@ -575,10 +598,40 @@ function renderIcon(lib: IconLibrary, rec: IconRecord, style: string, strokeWidt
   });
 }
 
+/** Sprite symbol id: secondary icons carry their set, active styles their style. */
+export function spriteId(file: Pick<IconsFile, "style">, e: Pick<IconEntry, "name" | "style" | "set">): string {
+  if (e.set) return `icon-${e.set}-${e.name}`;
+  return e.style === file.style ? `icon-${e.name}` : `icon-${e.name}-${e.style}`;
+}
+
+function secondaryIconFile(store: DesignStore, set: string, style: string, name: string): string {
+  return path.join(store.designDir, "icons", set, style, `${name}.svg`);
+}
+
+const PROFILE_SAMPLE = 160;
+const profileCache = new Map<string, ReturnType<typeof measureProfile>>();
+
+/** What a library style draws like at the line weight it is used at. */
+function profileOf(lib: IconLibrary, set: IconSet, styleId: string, strokeWidth: number): IconStyleProfile | undefined {
+  const meta = getIconStyle(lib, styleId);
+  if (!meta) return undefined;
+  const key = `${lib.id}@${set.version}:${styleId}:${strokeWidth}`;
+  let measured = profileCache.get(key);
+  if (!measured) {
+    const recs = set.icons.filter((i) => i.svg[styleId] !== undefined);
+    const step = Math.max(1, Math.floor(recs.length / PROFILE_SAMPLE));
+    const svgs: string[] = [];
+    for (let k = 0; k < recs.length; k += step) svgs.push(renderIcon(lib, recs[k] as IconRecord, styleId, strokeWidth));
+    measured = measureProfile(svgs);
+    profileCache.set(key, measured);
+  }
+  return { label: `${lib.id} ${styleId}`, kind: meta.kind, corners: meta.corners, strokeWidth, strokeAdjustable: meta.strokeAdjustable, ...measured };
+}
+
 async function writeSprite(store: DesignStore, file: IconsFile): Promise<void> {
   const entries = await Promise.all(
     file.icons.map(async (e) => ({
-      id: e.style === file.style ? `icon-${e.name}` : `icon-${e.name}-${e.style}`,
+      id: spriteId(file, e),
       svg: await fsPromises.readFile(path.join(store.root, e.file), "utf-8"),
     }))
   );
@@ -714,9 +767,74 @@ async function carryCustomIcons(
   return { kept, dropped };
 }
 
+interface SecondaryChoice {
+  lib: IconLibrary;
+  set: IconSet;
+  style: string;
+  strokeWidth: number;
+  match: StyleMatch;
+  license: Extract<LicenseCheck, { ok: true }>;
+}
+
+/**
+ * Resolves a secondary set and accepts it when a style of the same kind
+ * measures like the primary (compareIconStyles); else names each gap of the
+ * closest style. Its license follows the same policy and gate as the primary.
+ */
+async function chooseSecondary(
+  deps: IconToolDeps,
+  primaryLib: IconLibrary,
+  primary: IconStyleProfile,
+  request: SecondaryRequest,
+  previous: IconsFile | null
+): Promise<SecondaryChoice | Extract<ToolOutcome, { ok: false }>> {
+  const id = typeof request === "string" ? request : request.library;
+  const wantedStyle = typeof request === "string" ? undefined : request.style;
+  if (id.trim().toLowerCase() === CUSTOM_SET_ID) {
+    return fail("a custom set cannot be a secondary set.", "Draw icons the library lacks with icons_create; they are checked against its style.");
+  }
+  const resolved = await resolveLibrary(deps, id, pinnedFor(previous, id));
+  if (!("library" in resolved)) return resolved;
+  const { library: lib, set } = resolved;
+  if (lib.id === primaryLib.id) return fail(`${lib.id} is the primary library.`, "List only other sets in secondary.");
+  if (wantedStyle !== undefined && !getIconStyle(lib, wantedStyle)) {
+    return fail(`${lib.name} has no "${wantedStyle}" style.`, `Use one of: ${lib.styles.map((s) => s.id).join(", ")}.`);
+  }
+  const candidates = wantedStyle !== undefined ? [wantedStyle] : lib.styles.filter((s) => s.kind === primary.kind).map((s) => s.id);
+  if (candidates.length === 0) {
+    return fail(`${lib.name} has no ${primary.kind} style to sit beside ${primary.label}.`, "Leave it out of secondary, or pick a set with a matching style from icons_libraries.");
+  }
+  let best: { style: string; strokeWidth: number; match: StyleMatch; misses: number } | undefined;
+  for (const styleId of candidates) {
+    const meta = getIconStyle(lib, styleId);
+    if (!meta) continue;
+    const strokeWidth = secondaryStrokeWidth(primary, meta);
+    const profile = profileOf(lib, set, styleId, strokeWidth);
+    if (!profile) continue;
+    const match = compareIconStyles(primary, profile);
+    const misses = match.checks.filter((c) => !c.ok).length;
+    if (!best || misses < best.misses) best = { style: styleId, strokeWidth, match, misses };
+    if (misses === 0) break;
+  }
+  if (!best) return fail(`${lib.name} has no style to compare.`, "Pick another set.");
+  if (!best.match.ok) {
+    const gaps = best.match.checks.filter((c) => !c.ok).map((c) => c.message);
+    return fail(
+      `${lib.name} ${best.style} does not draw like ${primary.label}: ${gaps.join("; ")}.`,
+      "Leave it out of secondary, or pick a set whose style matches; icons_libraries lists each style's kind, corners and line."
+    );
+  }
+  const license = await checkLicense(deps, lib);
+  if (!license.ok) return license;
+  return { lib, set, style: best.style, strokeWidth: best.strokeWidth, match: best.match, license };
+}
+
 /** A set drawn entirely with icons_create, to a spec instead of a library's style. */
 async function setCustomIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<ToolOutcome> {
   const previous = await deps.store.readIcons();
+  if (args.secondary && args.secondary.length > 0) {
+    return fail("a custom set takes no secondary sets.", "Draw every icon with icons_create, or pick a library as the primary and list secondary sets beside it.");
+  }
   const brief = await briefFromDesign(deps, args.brief);
   const input: Partial<CustomSetSpec> = {
     ...(args.custom ?? {}),
@@ -834,13 +952,40 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   const license = await checkLicense(deps, lib);
   if (!license.ok) return license;
   const previous = previousFile;
+
+  const secondaries: SecondaryChoice[] = [];
+  if (args.secondary && args.secondary.length > 0) {
+    const primary = profileOf(lib, set, style.id, strokeWidth);
+    if (!primary) return fail(`${lib.name} has no "${style.id}" style.`, "Call icons_libraries.");
+    const seen = new Set<string>();
+    for (const request of args.secondary) {
+      const choice = await chooseSecondary(deps, lib, primary, request, previous);
+      if (!("lib" in choice)) return choice;
+      if (seen.has(choice.lib.id)) continue;
+      seen.add(choice.lib.id);
+      secondaries.push(choice);
+    }
+  }
+
   const kept: IconEntry[] = [];
+  const keptSecondary: Array<{ entry: IconEntry; choice: SecondaryChoice; rec: IconRecord }> = [];
   const dropped: string[] = [];
   const customSources = await readCustomSources(deps.store, previous);
   if (previous) {
     const byName = new Map(set.icons.map((i) => [i.name, i]));
     for (const entry of previous.icons) {
       if (entry.custom) continue;
+      if (entry.set) {
+        const choice = secondaries.find((c) => c.lib.id === entry.set);
+        const rec = choice ? findIcon(choice.set, entry.name) : undefined;
+        if (!choice || !rec || rec.svg[choice.style] === undefined) {
+          dropped.push(`${entry.set}:${entry.name}`);
+          continue;
+        }
+        const file = relative(deps.store, secondaryIconFile(deps.store, choice.lib.id, choice.style, entry.name));
+        keptSecondary.push({ entry: { ...entry, style: choice.style, file }, choice, rec });
+        continue;
+      }
       const wanted = entry.style === previous.style ? style.id : entry.style === previous.activeStyle ? result.activeStyle : undefined;
       const rec = byName.get(entry.name);
       if (previous.library !== lib.id || !wanted || !rec || rec.svg[wanted] === undefined) {
@@ -851,11 +996,17 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     }
   }
 
-  const credits =
-    license.status === "attribution" || license.status === "approved"
-      ? [{ set: lib.name, id: lib.id, license: lib.license.id, ...(lib.license.url ? { licenseUrl: lib.license.url } : {}), homepage: lib.homepage }]
-      : undefined;
-  await resetIconsDir(deps.store, set.license || `${lib.name}: ${lib.license.id}\n`, credits);
+  const credited = (l: IconLibrary, status: string) =>
+    status === "attribution" || status === "approved"
+      ? [{ set: l.name, id: l.id, license: l.license.id, ...(l.license.url ? { licenseUrl: l.license.url } : {}), homepage: l.homepage }]
+      : [];
+  const credits = [credited(lib, license.status), ...secondaries.map((c) => credited(c.lib, c.license.status))].flat();
+  await resetIconsDir(deps.store, set.license || `${lib.name}: ${lib.license.id}\n`, credits.length > 0 ? credits : undefined);
+  for (const c of secondaries) {
+    const dir = path.join(deps.store.designDir, "icons", c.lib.id);
+    await fsPromises.mkdir(dir, { recursive: true });
+    await fsPromises.writeFile(path.join(dir, "LICENSE.txt"), c.set.license || `${c.lib.name}: ${c.lib.license.id}\n`, "utf-8");
+  }
   const byName = new Map(set.icons.map((i) => [i.name, i]));
   for (const entry of kept) {
     const rec = byName.get(entry.name) as IconRecord;
@@ -863,12 +1014,37 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     await fsPromises.mkdir(path.dirname(abs), { recursive: true });
     await fsPromises.writeFile(abs, renderIcon(lib, rec, entry.style, strokeWidth) + "\n", "utf-8");
   }
+  for (const { entry, choice, rec } of keptSecondary) {
+    const abs = path.join(deps.store.root, entry.file);
+    await fsPromises.mkdir(path.dirname(abs), { recursive: true });
+    await fsPromises.writeFile(abs, renderIcon(choice.lib, rec, choice.style, choice.strokeWidth) + "\n", "utf-8");
+    kept.push(entry);
+  }
 
   const styles = snapshot(lib, [style.id, result.activeStyle]);
   const choice = { library: lib.id, style: style.id, activeStyle: result.activeStyle, strokeWidth, styles };
   const carried = await carryCustomIcons(deps.store, previous, customSources, choice, (wanted) => libraryReference(lib, set, wanted));
   kept.push(...carried.kept);
   const customDropped = carried.dropped;
+
+  const secondary: IconSecondarySet[] = secondaries.map((c) => ({
+    library: c.lib.id,
+    ...(c.lib.origin === "iconify" || c.lib.origin === "upload" ? { origin: c.lib.origin } : {}),
+    name: c.lib.name,
+    style: c.style,
+    strokeWidth: c.strokeWidth,
+    source: {
+      package: c.lib.source.package,
+      version: c.lib.source.version,
+      ...(c.lib.origin === "iconify" ? { tarball: c.lib.source.tarball, integrity: c.lib.source.integrity } : {}),
+    },
+    styles: snapshot(c.lib, [c.style]),
+    license: c.lib.license.id,
+    licenseStatus: c.license.status,
+    ...(c.lib.license.url ? { licenseUrl: c.lib.license.url } : {}),
+    ...(c.license.obligations.length > 0 ? { obligations: c.license.obligations } : {}),
+    match: c.match.checks.map((check) => check.message),
+  }));
 
   const file: IconsFile = {
     version: 1,
@@ -893,12 +1069,14 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     verdict: result.verdict,
     reasons: result.reasons,
     rationale: args.rationale.trim(),
+    ...(secondary.length > 0 ? { secondary } : {}),
     icons: kept,
     setAt: (deps.now?.() ?? new Date()).toISOString(),
   };
   await deps.store.writeIcons(file);
   if (kept.length > 0) await writeSprite(deps.store, file);
-  if (lib.origin === "iconify" || lib.origin === "upload") await deps.store.writeIconLicenseRequest(null);
+  const gated = [lib, ...secondaries.map((c) => c.lib)].some((l) => l.origin === "iconify" || l.origin === "upload");
+  if (gated) await deps.store.writeIconLicenseRequest(null);
 
   const warn = result.verdict === "warn" ? ` Warning: scored ${result.score} (warn); say why in the rationale.` : "";
   const dropNote =
@@ -906,9 +1084,13 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
     (customDropped.length > 0
       ? ` Dropped ${plural(customDropped.length, "custom icon")} that break the new style: ${customDropped.map((d) => d.name).join(", ")}; redraw them with icons_create.`
       : "");
+  const secondaryNote =
+    secondaries.length > 0
+      ? ` Secondary: ${secondaries.map((c) => `${c.lib.name} ${c.style} at ${c.strokeWidth}px`).join(", ")}, matched on ${secondaries[0]?.match.checks.map((ch) => ch.measure).join(", ")}; add their icons as "set:name".`
+      : "";
   return {
     ok: true,
-    summary: `Icons set: ${lib.name} ${style.id}${result.activeStyle ? ` with ${result.activeStyle} for active states` : ""}, ${strokeWidth}px line. Score ${result.score} (${result.verdict}).${warn}${strokeNote}${dropNote} Add icons with icons_add.`,
+    summary: `Icons set: ${lib.name} ${style.id}${result.activeStyle ? ` with ${result.activeStyle} for active states` : ""}, ${strokeWidth}px line. Score ${result.score} (${result.verdict}).${warn}${strokeNote}${secondaryNote}${dropNote} Add icons with icons_add.`,
     data: {
       library: lib.id,
       style: style.id,
@@ -928,7 +1110,10 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
       ...(lib.origin === "iconify" ? { source: { package: lib.source.package, version: lib.source.version, pinned: true } } : {}),
       ...(lib.origin === "upload" ? { source: { folder: lib.source.package, version: lib.source.version } } : {}),
       packages: lib.packages,
-      kept: kept.map((k) => iconLabel(k.name, k.style, style.id)),
+      ...(secondary.length > 0
+        ? { secondary: secondary.map((s) => ({ library: s.library, style: s.style, strokeWidth: s.strokeWidth, license: s.license, licenseStatus: s.licenseStatus, match: s.match })) }
+        : {}),
+      kept: kept.map((k) => (k.set ? `${k.set}:${k.name}` : iconLabel(k.name, k.style, style.id))),
       ...(dropped.length > 0 ? { dropped } : {}),
       ...(customDropped.length > 0 ? { customDropped } : {}),
     },
