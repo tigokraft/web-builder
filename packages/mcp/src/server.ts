@@ -1563,7 +1563,7 @@ export function createServer({
     {
       title: "Add Icons",
       description:
-        'Add icons from the chosen library by exact name (find names with icons_search). Each icon is written to design/icons/<style>/<name>.svg with currentColor, the chosen stroke width and data-icon="library:name", and added to design/icons/sprite.svg (symbol id icon-<name>, or icon-<name>-<style> for the active style). The result returns the svg markup to inline in component html. Unknown names come back with suggestions. validate reports inline icons that were not added or come from another library. A custom set has no library icons: draw them with icons_create.\nExample: {"names": ["house", "magnifying-glass", {"name": "house", "style": "fill", "usage": "active tab"}]}',
+        'Add icons from the chosen library by exact name (find names with icons_search). Each icon is written to design/icons/<style>/<name>.svg with currentColor, the chosen stroke width and data-icon="library:name", and added to design/icons/sprite.svg (symbol id icon-<name>, or icon-<name>-<style> for the active style). The result returns the svg markup to inline in component html. Unknown names come back with suggestions. validate reports inline icons that were not added or come from another library. An icon from a secondary set listed in icons_set is named "set:name" (or {name, set}): it is written to design/icons/<set>/<style>/<name>.svg at the line it was matched at, with data-icon="set:name" and sprite id icon-<set>-<name>. A name the library lacks points to secondary sets that have it. A custom set has no library icons: draw them with icons_create.\nExample: {"names": ["house", "magnifying-glass", {"name": "house", "style": "fill", "usage": "active tab"}]}',
       inputSchema: {
         names: z
           .preprocess(
@@ -1579,11 +1579,12 @@ export function createServer({
                   name: z.string().min(1),
                   style: z.string().optional(),
                   usage: z.string().optional(),
+                  set: z.string().optional(),
                 }),
               ])
             )
           )
-          .describe("Icon names, or {name, style, usage} objects"),
+          .describe('Icon names ("set:name" for a secondary set), or {name, style, usage, set} objects'),
         style: z.string().optional().describe("Style for plain names (default: the chosen style)"),
       },
     },
@@ -1596,6 +1597,7 @@ export function createServer({
                 name: n.name,
                 ...(n.style ?? args.style ? { style: n.style ?? args.style } : {}),
                 ...(n.usage ? { usage: n.usage } : {}),
+                ...(n.set ? { set: n.set } : {}),
               }
         );
         return toolOutcome(await addIcons(iconToolDeps, requests));
