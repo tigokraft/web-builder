@@ -42,11 +42,12 @@ Each phase is one PR, merged before the next starts: they all touch `tools.ts`, 
 - `icons_create` needs no queries in a custom set; `icons_search` lists drawn icons and `toDraw`; `icons_add` is refused.
 - The Icons board shows the spec, the reference in use, and every icon side by side on the keyline grid, one row per style.
 
-### 4. Style-matched secondary sets
+### 4. Style-matched secondary sets (done 2026-11-18)
 
 - `icons_set` takes `secondary` sets. Each is accepted only when its measured style matches the primary: stroke width within 0.25, same corners, caps and joins, median optical size within 1.5, density bands overlapping. A refusal names each measurement and its gap.
 - `data-icon` keeps `set:name`; sprite ids for secondary sets get the set id as a prefix.
 - `icon-mixed-library` fires only for sets not listed in `icons.json`.
+- Measured on the curated sets: Lucide (22 units) and Tabler or Hugeicons (20 and 22 against each other) are refused on optical size; Lucide with Iconoir regular and Phosphor with Lineicons match.
 
 ### 5. Brand and tool logos
 
