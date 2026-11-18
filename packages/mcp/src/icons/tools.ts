@@ -1126,9 +1126,21 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
 // ---------- icons_add ----------
 
 export interface AddIconRequest {
+  /** Icon name; "set:name" picks a secondary set. */
   name: string;
   style?: string;
   usage?: string;
+  /** Secondary set to take the icon from. */
+  set?: string;
+}
+
+/** Splits "set:name" into the set and the name; a plain name or the primary's prefix stays in the primary. */
+function requestSet(file: IconsFile, req: AddIconRequest): { set?: string; name: string } {
+  const colon = req.name.indexOf(":");
+  const prefix = colon > 0 ? req.name.slice(0, colon).trim().toLowerCase() : undefined;
+  const name = prefix !== undefined ? req.name.slice(colon + 1) : req.name;
+  const set = req.set?.trim().toLowerCase() ?? prefix;
+  return set === undefined || set === file.library ? { name } : { set, name };
 }
 
 function findIcon(set: IconSet, name: string): IconRecord | undefined {
@@ -1149,11 +1161,69 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
   const resolved = await resolveLibrary(deps, file.library, pinnedFor(file, file.library));
   if (!("library" in resolved)) return resolved;
   const { library: lib, set } = resolved;
-  const added: Array<{ name: string; style: string; file: string; svg: string }> = [];
+  const added: Array<{ name: string; style: string; set?: string; file: string; svg: string }> = [];
   const missing: Array<{ name: string; style: string; reason: string; suggestions: string[] }> = [];
-  const entries = new Map(file.icons.map((e) => [`${e.name}|${e.style}`, e]));
+  const entryKey = (e: Pick<IconEntry, "name" | "style" | "set">) => `${e.set ?? ""}:${e.name}|${e.style}`;
+  const entries = new Map(file.icons.map((e) => [entryKey(e), e]));
+  const loaded = new Map<string, ResolvedLibrary | Extract<ToolOutcome, { ok: false }>>();
+  const secondaryLib = async (id: string) => {
+    if (!loaded.has(id)) loaded.set(id, await resolveLibrary(deps, id, pinnedFor(file, id)));
+    return loaded.get(id) as ResolvedLibrary | Extract<ToolOutcome, { ok: false }>;
+  };
+  /** Secondary icons with this name, or near it, as "set:name". */
+  const secondaryHits = async (name: string): Promise<{ exact: string[]; near: string[] }> => {
+    const exact: string[] = [];
+    const near: string[] = [];
+    for (const sec of file.secondary ?? []) {
+      const r: ResolvedLibrary | Extract<ToolOutcome, { ok: false }> = await secondaryLib(sec.library);
+      if (!("library" in r)) continue;
+      const pool = r.set.icons.filter((i) => i.svg[sec.style] !== undefined);
+      const rec = findIcon(r.set, name);
+      if (rec && rec.svg[sec.style] !== undefined) exact.push(`${sec.library}:${rec.name}`);
+      else near.push(...matchIcons(pool, name, 3).map((m) => `${sec.library}:${m.name}`));
+    }
+    return { exact, near };
+  };
 
-  for (const req of requests) {
+  for (const request of requests) {
+    const target = requestSet(file, request);
+    if (target.set !== undefined) {
+      const label = `${target.set}:${target.name}`;
+      const sec: IconSecondarySet | undefined = file.secondary?.find((x) => x.library === target.set);
+      const style = request.style === undefined || request.style === file.style ? (sec?.style ?? file.style) : request.style;
+      if (!sec) {
+        const listed = (file.secondary ?? []).map((x) => x.library).join(", ");
+        missing.push({ name: label, style, reason: `${target.set} is not a secondary set (${listed ? `listed: ${listed}` : "none listed"}); add it with icons_set secondary`, suggestions: [] });
+        continue;
+      }
+      if (style !== sec.style) {
+        missing.push({ name: label, style, reason: `secondary sets give only their matched style "${sec.style}"`, suggestions: [] });
+        continue;
+      }
+      const r: ResolvedLibrary | Extract<ToolOutcome, { ok: false }> = await secondaryLib(sec.library);
+      if (!("library" in r)) return r;
+      const rec = findIcon(r.set, target.name);
+      if (!rec || rec.svg[style] === undefined) {
+        const pool = r.set.icons.filter((i) => i.svg[style] !== undefined);
+        missing.push({
+          name: label,
+          style,
+          reason: rec ? `no "${style}" version` : `not in ${r.library.name}`,
+          suggestions: matchIcons(pool, target.name, 5).map((m) => `${sec.library}:${m.name}`),
+        });
+        continue;
+      }
+      const svg = renderIcon(r.library, rec, style, sec.strokeWidth);
+      const abs = secondaryIconFile(deps.store, sec.library, style, rec.name);
+      await fsPromises.mkdir(path.dirname(abs), { recursive: true });
+      await fsPromises.writeFile(abs, svg + "\n", "utf-8");
+      const rel = relative(deps.store, abs);
+      const entry: IconEntry = { name: rec.name, style, set: sec.library, file: rel, ...(request.usage ? { usage: request.usage } : {}) };
+      entries.set(entryKey(entry), entry);
+      added.push({ name: rec.name, style, set: sec.library, file: rel, svg });
+      continue;
+    }
+    const req = { ...request, name: target.name };
     const style = req.style ?? file.style;
     if (style !== file.style && style !== file.activeStyle) {
       missing.push({
@@ -1167,11 +1237,13 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
     const rec = findIcon(set, req.name);
     if (!rec || rec.svg[style] === undefined) {
       const pool = set.icons.filter((i) => i.svg[style] !== undefined);
+      const hits = style === file.style ? await secondaryHits(req.name) : { exact: [], near: [] };
+      const base = rec ? `no "${style}" version (has ${Object.keys(rec.svg).join(", ")})` : `not in ${lib.name}`;
       missing.push({
         name: req.name,
         style,
-        reason: rec ? `no "${style}" version (has ${Object.keys(rec.svg).join(", ")})` : `not in ${lib.name}`,
-        suggestions: matchIcons(pool, req.name, 5).map((m) => m.name),
+        reason: hits.exact.length > 0 ? `${base}; add ${hits.exact.map((h) => `"${h}"`).join(" or ")} from a secondary set` : base,
+        suggestions: [...hits.exact, ...matchIcons(pool, req.name, 5).map((m) => m.name), ...hits.near],
       });
       continue;
     }
@@ -1180,7 +1252,8 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
     await fsPromises.mkdir(path.dirname(abs), { recursive: true });
     await fsPromises.writeFile(abs, svg + "\n", "utf-8");
     const rel = relative(deps.store, abs);
-    entries.set(`${rec.name}|${style}`, { name: rec.name, style, file: rel, ...(req.usage ? { usage: req.usage } : {}) });
+    const entry: IconEntry = { name: rec.name, style, file: rel, ...(req.usage ? { usage: req.usage } : {}) };
+    entries.set(entryKey(entry), entry);
     added.push({ name: rec.name, style, file: rel, svg });
   }
 
@@ -1193,14 +1266,14 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
 
   const next: IconsFile = {
     ...file,
-    icons: [...entries.values()].sort((a, b) => a.name.localeCompare(b.name) || a.style.localeCompare(b.style)),
+    icons: [...entries.values()].sort((a, b) => (a.set ?? "").localeCompare(b.set ?? "") || a.name.localeCompare(b.name) || a.style.localeCompare(b.style)),
   };
   await deps.store.writeIcons(next);
   await writeSprite(deps.store, next);
 
   return {
     ok: true,
-    summary: `Added ${plural(added.length, "icon")} from ${lib.name}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => iconLabel(m.name, m.style, file.style)).join(", ")}` : ""}. Inline the returned svg in component html and size it with a size.icon token.`,
+    summary: `Added ${plural(added.length, "icon")} from ${[...new Set(added.map((a) => (a.set ? (file.secondary?.find((x) => x.library === a.set)?.name ?? a.set) : lib.name)))].join(", ")}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => iconLabel(m.name, m.style, file.style)).join(", ")}` : ""}. Inline the returned svg in component html and size it with a size.icon token.`,
     data: {
       added,
       ...(missing.length > 0 ? { missing } : {}),

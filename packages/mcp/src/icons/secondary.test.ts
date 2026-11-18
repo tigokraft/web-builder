@@ -5,7 +5,7 @@ import type { IconSet } from "./adapters.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DesignStore } from "../storage.js";
 import { fakeLoadIconSet, lucideFixture, phosphorFixture } from "./fixtures.js";
-import { searchIcons, setIcons, type IconToolDeps } from "./tools.js";
+import { addIcons, searchIcons, setIcons, type IconToolDeps } from "./tools.js";
 
 const STROKE = (d: string, width = 2) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
@@ -71,6 +71,42 @@ describe("secondary icon sets", () => {
     expect(!custom.ok && custom.error).toContain("cannot be a secondary set");
     const onCustom = await setIcons(deps, { library: "custom", secondary: ["tabler"], rationale: "x", brief: {} });
     expect(!onCustom.ok && onCustom.error).toContain("takes no secondary sets");
+  });
+
+  it("adds secondary icons as set:name at the primary line and points to them for missing names", async () => {
+    await setIcons(deps, { library: "lucide", secondary: ["tabler"], rationale: "x", brief: {} });
+    const miss = await addIcons(deps, [{ name: "rocket" }]);
+    expect(miss.ok).toBe(false);
+    if (!miss.ok) expect(miss.error).toContain('not in Lucide; add "tabler:rocket" from a secondary set');
+
+    const out = await addIcons(deps, [{ name: "house" }, { name: "tabler:rocket", usage: "launch" }, { name: "home", set: "tabler" }, { name: "mdi:rocket" }]);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const added = out.data["added"] as Array<{ name: string; set?: string; file: string; svg: string }>;
+    expect(added.map((a) => [a.set ?? "lucide", a.name, a.file])).toEqual([
+      ["lucide", "house", "design/icons/outline/house.svg"],
+      ["tabler", "rocket", "design/icons/tabler/outline/rocket.svg"],
+      ["tabler", "home", "design/icons/tabler/outline/home.svg"],
+    ]);
+    expect(added[1]?.svg).toContain('data-icon="tabler:rocket"');
+    expect(added[1]?.svg).toContain('stroke-width="2"');
+    expect(out.summary).toContain("from Lucide, Tabler Icons");
+    expect((out.data["missing"] as Array<{ reason: string }>)[0]?.reason).toContain("mdi is not a secondary set (listed: tabler)");
+    expect((await store.readIcons())?.icons.map((e) => [e.set, e.name])).toEqual([[undefined, "house"], ["tabler", "home"], ["tabler", "rocket"]]);
+    const sprite = await fsPromises.readFile(path.join(root, "design/icons/sprite.svg"), "utf-8");
+    expect(sprite).toContain('id="icon-tabler-rocket"');
+    expect(sprite).toContain('id="icon-house"');
+  });
+
+  it("keeps secondary icons while the set stays listed and drops them when it does not", async () => {
+    await setIcons(deps, { library: "lucide", secondary: ["tabler"], rationale: "x", brief: {} });
+    await addIcons(deps, [{ name: "tabler:rocket" }]);
+    const again = await setIcons(deps, { library: "lucide", secondary: ["tabler"], rationale: "x", brief: {} });
+    expect(again.ok && again.data["kept"]).toEqual(["tabler:rocket"]);
+    expect(await fsPromises.readFile(path.join(root, "design/icons/tabler/outline/rocket.svg"), "utf-8")).toContain("tabler:rocket");
+    const without = await setIcons(deps, { library: "lucide", rationale: "x", brief: {} });
+    expect(without.ok && without.data["dropped"]).toEqual(["tabler:rocket"]);
+    expect((await store.readIcons())?.secondary).toBeUndefined();
   });
 
   it("searches the primary and its secondary sets", async () => {
