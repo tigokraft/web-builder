@@ -1248,7 +1248,7 @@ export function createServer({
   const toolOutcome = (outcome: ToolOutcome) =>
     outcome.ok
       ? formatResult(outcome.summary, outcome.data)
-      : formatError(outcome.error, [], outcome.instruction);
+      : formatError(outcome.error, outcome.issues ?? [], outcome.instruction);
   const jsonList = (val: unknown): unknown => {
     if (typeof val !== "string") return val;
     try {

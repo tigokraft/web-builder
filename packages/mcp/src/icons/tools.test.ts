@@ -227,6 +227,7 @@ describe("icons_create", () => {
     if (out.ok) return;
     expect(out.error).toContain("custom-icon-stroke-width");
     expect(out.error).toContain("custom-icon-color");
+    expect(out.issues?.map((i) => (i as { rule: string }).rule)).toEqual(expect.arrayContaining(["custom-icon-stroke-width", "custom-icon-color"]));
     await expect(fsPromises.access(path.join(root, "design/icons/custom"))).rejects.toThrow();
   });
 

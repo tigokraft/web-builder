@@ -26,7 +26,7 @@ export type FontRole = "heading" | "body" | "mono";
 
 export type ToolOutcome =
   | { ok: true; summary: string; data: Record<string, unknown> }
-  | { ok: false; error: string; instruction: string };
+  | { ok: false; error: string; instruction: string; issues?: unknown[] };
 
 export interface FontToolDeps {
   store: DesignStore;

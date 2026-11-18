@@ -49,7 +49,7 @@ import { ingestIconUpload, listIconUploads, loadIconUpload, readIconUploadPath }
 
 export type ToolOutcome =
   | { ok: true; summary: string; data: Record<string, unknown> }
-  | { ok: false; error: string; instruction: string };
+  | { ok: false; error: string; instruction: string; issues?: unknown[] };
 
 export interface IconToolDeps {
   store: DesignStore;
@@ -1375,10 +1375,13 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
   const check = checkCustomIcon(args.svg, spec, name);
   if (!check.ok) {
     const errors = check.issues.filter((i) => i.severity === "error");
-    return fail(
-      `the drawing breaks ${plural(errors.length, "style rule")}:${describeIssues(errors)}`,
-      "Fix every issue and call icons_create again. See the custom icon rules in references/icons.md."
-    );
+    return {
+      ...fail(
+        `the drawing breaks ${plural(errors.length, "style rule")}:${describeIssues(errors)}`,
+        "Fix every issue and call icons_create again. See the custom icon rules in references/icons.md."
+      ),
+      issues: errors,
+    };
   }
 
   const svg = finalizeCustom(args.svg, name);
