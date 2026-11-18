@@ -73,7 +73,7 @@ const ROOT_KEEP = new Set([
   "color",
 ]);
 
-function parseAttrs(tag: string): Array<[string, string]> {
+export function parseAttrs(tag: string): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const m of tag.matchAll(/([:\w-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
     out.push([m[1] ?? "", m[3] ?? m[4] ?? ""]);
@@ -166,7 +166,7 @@ export function buildSprite(icons: Array<{ id: string; svg: string }>): string {
 export interface SvgRef {
   library?: string;
   name?: string;
-  /** data-allow-svg marks an SVG that is not an icon (charts, spinners, illustrations). */
+  /** data-allow-svg marks an SVG that is not an icon (charts, spinners, illustrations); data-logo marks a logo. */
   allowed: boolean;
 }
 
@@ -175,7 +175,8 @@ export function findSvgRefs(html: string): SvgRef[] {
   const refs: SvgRef[] = [];
   for (const m of html.matchAll(/<svg\b[^>]*>/gi)) {
     const attrs = new Map(parseAttrs(m[0]));
-    const allowed = /\sdata-allow-svg\b/i.test(m[0]);
+    // Logos are checked by validateLogos, not as icons.
+    const allowed = /\sdata-allow-svg\b/i.test(m[0]) || /\sdata-logo=/i.test(m[0]);
     const icon = attrs.get("data-icon");
     if (!icon) {
       refs.push({ allowed });
