@@ -34,12 +34,13 @@ Each phase is one PR, merged before the next starts: they all touch `tools.ts`, 
 - License: `LICENSE*`/`COPYING` nearest the root, then `package.json`, then SPDX headers; `unknown` otherwise, which goes through the `icon-license` gate. Scoring no longer subtracts 50 for a non-commercial license on Iconify and uploaded sets, since the gate decides.
 - Zip reading: `packages/mcp/src/icons/zip.ts` (stored and deflate; refuses `..` paths, encrypted entries, files over 1 MB and more than 64 MB in all).
 
-### 3. Fully custom set
+### 3. Fully custom set (done 2026-11-18)
 
-- `icons_set` with `source: custom` takes a spec: stroke or fill, stroke width, corners, caps. Defaults come from guardrails: `radius.maxPx` gives corners, the body font weight gives stroke width (1.5 at 400, 2 at 500 to 600).
-- Until enough icons are approved, `custom-icon-optical-size`, `-density` and `-complexity` use fixed bands taken from the curated libraries. Once at least 8 custom icons pass an icons review, those icons become the reference and later icons are measured against them.
-- The `icons_search` coverage check and the "at least 2 queries" refusal do not apply to a custom set.
-- The Icons board reviews the whole set side by side on the keyline grid.
+- `icons_set` with `library: "custom"` takes an optional `custom` spec: `kind` (stroke or fill), `strokeWidth`, `corners`, `caps` (butt or square, sharp sets only). Gaps come from the brief, then guardrails `radius.maxPx` for corners and the body font weight for the line (1.25px under 350, 1.5px at 400, 2px at 500 to 600, 2.5px above; `customSetSpec` in `packages/rules/src/icons/custom-set.ts`). `activeState` adds a filled `solid` style. `icons.json` gets `origin: "custom"` and the styles snapshot; caps live in the snapshot (`IconStyleSchema.caps`), so no new top-level field.
+- Score (`scoreCustomSet`): base 60, plus or minus for corners, line and the active style against the brief; no coverage, voice or package parts.
+- Reference: fixed bands measured once from the curated libraries (`customSetBands`): median size 20 for both kinds; stroke coverage 0.09 × line to 0.14 + 0.24 × line (it grows with the line, 0.75px to 2.25px measured); fill coverage 0.18 to 0.92; segments 40 (stroke), 48 (fill). Approved icons (`approvedCustomIcons`: drawn before the latest approved `kit` review) replace the size at 8 and coverage and detail at 20, the sample `referenceStats` needs for a band. Messages name the reference ("curated stroke icons", "your 9 approved icons"). Carrying icons over in `icons_set` uses the fixed bands.
+- `icons_create` needs no queries in a custom set; `icons_search` lists drawn icons and `toDraw`; `icons_add` is refused.
+- The Icons board shows the spec, the reference in use, and every icon side by side on the keyline grid, one row per style.
 
 ### 4. Style-matched secondary sets
 
