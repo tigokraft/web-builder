@@ -1,6 +1,6 @@
 # Icons
 
-The icons stage picks one icon library and style after the `fonts` gate, then adds each icon the kit and screens use, and draws the few the library lacks under strict style rules. Icons come from seven curated libraries or from any of about 280 Iconify sets; each is pinned to an npm package version and checked against its integrity hash on download. The kit gate reviews them inside the components.
+The icons stage picks the project's icon set after the `fonts` gate: one of seven curated libraries, any of about 280 Iconify sets, a set the user uploads, or a fully custom set drawn with `icons_create`. A library can take style-matched secondary sets for the concepts it lacks. Downloaded sets are pinned to an npm package version and checked against its integrity hash. Icons are then added one at a time as the kit and screens need them; the few a library lacks are drawn under strict style rules. Brand and tool logos come from separate sources (see [Logos](#logos)). The kit gate reviews icons and logos inside the components.
 
 ## Libraries
 
@@ -21,7 +21,7 @@ The icons stage picks one icon library and style after the `fonts` gate, then ad
 
 ## Iconify sets
 
-Any single-colour Iconify set can be the library: Material Symbols (`material-symbols`), Material Design Icons (`mdi`), Fluent (`fluent`), Heroicons (`heroicons`), Carbon (`carbon`), Remix (`ri`), Solar (`solar`) and others. Find them with `icons_libraries` and `query` (a name, a category such as "material", or a license such as "CC-BY"). Multicolour sets (emoji, logos) and animated sets are refused.
+Any single-colour Iconify set can be the library: Material Symbols (`material-symbols`), Material Design Icons (`mdi`), Fluent (`fluent`), Heroicons (`heroicons`), Carbon (`carbon`), Remix (`ri`), Solar (`solar`) and others. Find them with `icons_libraries` and `query` (a name, a category such as "material", or a license such as "CC-BY"). Multicolour sets (emoji, logos) and animated sets are refused; logos have their own tools (see [Logos](#logos)).
 
 - The set id is its Iconify prefix. `data-icon` reads `prefix:name`, as Iconify writes it.
 - Styles come from name suffixes (`home`, `home-outline`, `home-rounded`); the unsuffixed style is `default`. Google's `ic` set puts the style first (`outline-home`).
@@ -49,9 +49,8 @@ When no library fits the product (a strong brand, an unusual domain, a look none
 - Size, weight and detail are checked against fixed bands measured from the curated libraries (median size 20; stroke coverage from 0.09 × line to 0.14 + 0.24 × line; fill coverage 18% to 92%). Once 8 icons of a style were drawn before an approved `kit` review, those icons set the size; weight and detail follow them from 20 approved icons.
 - `icons_search` lists the icons already drawn that match, and the concepts still to draw; no coverage check or second query is needed. `icons_add` is refused: there is no library.
 - Draw the set together: the Icons board shows every icon side by side on the keyline grid. Hold one metaphor family and the same level of detail across the set.
-- Changing to a library later keeps custom icons that pass its style; switching to `custom` from a library drops the library icons.
 
-### Licenses
+## Licenses
 
 | `licenseStatus` | Licenses | What happens |
 | --- | --- | --- |
@@ -71,7 +70,6 @@ When the chosen library lacks several concepts the product needs, list a second 
 - `icons.json` lists each set under `secondary` with the measures it matched on; the Icons board shows them.
 - Secondary sets give only their matched style: no active style. A custom set takes no secondary sets.
 - `icons_search` searches the primary and its secondary sets by default. `icons_add` takes `"set:name"` (or `{"name": ..., "set": ...}`); a name the primary lacks lists the secondary sets that have it.
-- Calling `icons_set` again keeps secondary icons while their set stays listed and drops them when it does not.
 
 ## How a library is scored
 
@@ -90,14 +88,23 @@ Verdicts: `accept` at 70 or above, `warn` 50 to 69 (say why in the rationale), `
 ## Choosing
 
 1. List the icons the product needs from the brief and screens: navigation destinations, primary actions, statuses, empty states. Ten to thirty concepts is typical.
-2. Call `icons_libraries` with the brief's voice (add `query` to look beyond the curated seven, for example when the brand needs Material, Fluent or Carbon icons), `activeState` when tab bars, toggles or selected rows need filled icons, `strokeWidth` when the body text is light or heavy, and `framework`.
+2. When the user has a set of their own, upload it first (see [Your own sets](#your-own-sets)). Call `icons_libraries` with the brief's voice (add `query` to look beyond the curated seven, for example when the brand needs Material, Fluent or Carbon icons), `activeState` when tab bars, toggles or selected rows need filled icons, `strokeWidth` when the body text is light or heavy, and `framework`.
 3. Call `icons_search` with `queries` (the concept list) and the top two or three `libraries`. Reject a library that misses concepts the product needs.
 4. Match line weight to the body text: 1.5px suits 400-weight body text at 14 to 16px; 2px suits 500 to 600 weights and dense dashboards.
-5. Call `icons_set` with the library, style, `activeStyle` if needed, `sizes` and a rationale naming what was compared and rejected.
+5. Call `icons_set` with the library, style, `activeStyle` if needed, `sizes` and a rationale naming what was compared and rejected. When no set fits the brand, pass `library: "custom"` instead (see [Custom sets](#custom-sets)).
 6. Call `icons_add` with the exact names from `icons_search`. Pass `{"name": ..., "style": activeStyle}` for active versions.
 7. When several concepts are missing, list a secondary set that matches the style (see [Secondary sets](#secondary-sets)) and add those icons as `"set:name"`.
 
 On iOS-only native targets the platform default is SF Symbols (see `apple-hig.md`); use a library when the product ships on several platforms or the brand needs one look everywhere.
+
+## Changing the choice
+
+Calling `icons_set` again re-renders added icons that exist in the new style and lists the dropped ones; add replacements with `icons_add`.
+
+- A new library, including a switch to `custom`, drops every library icon, since names differ between libraries (Lucide `house`, Phosphor `house`, Tabler `home`, Hugeicons `home-01`).
+- Custom icons are re-checked against the new library, style or stroke width; those that fail are dropped, so redraw them.
+- Secondary icons stay while their set stays listed.
+- Uploaded sets stay in `design/icons/sources/`, and logos in `design/logos/`.
 
 ## Using icons
 
@@ -168,20 +175,7 @@ In a custom set every icon is drawn, so steps 1, 2 and 5 do not apply.
 
 ### Review
 
-Custom icons are saved to `design/icons/custom/<style>/<name>.svg` with `data-icon="custom:<name>"`, added to the sprite as `icon-<name>`, and listed in `design/icons.json` with their description, queries and `basedOn`. The canvas Icons board shows each one flagged for review: a keyline preview with the live area and center, every size in light and dark, and library icons beside it for comparison. The reviewer comments on an icon with target kind `icon` and the icon name. `validate` checks custom icon files again, so a file edited by hand that breaks a rule is an error. Changing the library, style or stroke width with `icons_set` re-checks custom icons against the new style and drops those that fail; redraw them.
-
-## Validation
-
-`validate` checks components and screens:
-
-- `icon-mixed-library` (error): a `data-icon` from a library that is neither the chosen one nor a listed secondary set.
-- `icon-unknown` (error): an icon that was not added with `icons_add`, or a `custom:` icon not created with `icons_create`.
-- `custom-icon-*` (error): a custom icon file that breaks a drawing rule.
-- `custom-icon-unlabeled` (error): a button or link whose only content is a custom icon.
-- `icons-not-set` (error): icons used before `icons_set`.
-- `icon-unregistered` (warning): an inline `<svg>` without `data-icon`, `data-logo` or `data-allow-svg`.
-- `logo-unknown` (error): a `data-logo` that was not added with `logos_add`.
-- `logo-trademark` (error): a marketing screen (screen `profile`, else guardrails `layout.profile`) that shows logos without a visible line containing "trademark".
+Custom icons are saved to `design/icons/custom/<style>/<name>.svg` with `data-icon="custom:<name>"`, added to the sprite as `icon-<name>`, and listed in `design/icons.json` with their description, queries and `basedOn`. The canvas Icons board shows each one flagged for review: a keyline preview with the live area and center, every size in light and dark, and library icons beside it for comparison. The reviewer comments on an icon with target kind `icon` and the icon name. `validate` checks custom icon files again, so a file edited by hand that breaks a rule is an error.
 
 ## Logos
 
@@ -202,9 +196,18 @@ Brand and tool logos are not icons: they are added one at a time with `logos_sea
 - A marketing screen that shows logos carries a visible trademark line, for example "All product names, logos and brands are trademarks of their respective owners. Their use does not imply endorsement."
 - `icons_set` refuses `simple-icons` and `logos` as icon libraries.
 
-## Changing the choice
+## Validation
 
-Calling `icons_set` again re-renders added icons that exist in the new style and lists the dropped ones; add replacements with `icons_add`. A new library drops every icon, since names differ between libraries (Lucide `house`, Phosphor `house`, Tabler `home`, Hugeicons `home-01`).
+`validate` checks components and screens:
+
+- `icon-mixed-library` (error): a `data-icon` from a library that is neither the chosen one nor a listed secondary set.
+- `icon-unknown` (error): an icon that was not added with `icons_add`, or a `custom:` icon not created with `icons_create`.
+- `custom-icon-*` (error): a custom icon file that breaks a drawing rule.
+- `custom-icon-unlabeled` (error): a button or link whose only content is a custom icon.
+- `icons-not-set` (error): icons used before `icons_set`.
+- `icon-unregistered` (warning): an inline `<svg>` without `data-icon`, `data-logo` or `data-allow-svg`.
+- `logo-unknown` (error): a `data-logo` that was not added with `logos_add`.
+- `logo-trademark` (error): a marketing screen (screen `profile`, else guardrails `layout.profile`) that shows logos without a visible line containing "trademark".
 
 ## Sources
 
