@@ -49,11 +49,16 @@ Each phase is one PR, merged before the next starts: they all touch `tools.ts`, 
 - `icon-mixed-library` fires only for sets not listed in `icons.json`.
 - Measured on the curated sets: Lucide (22 units) and Tabler or Hugeicons (20 and 22 against each other) are refused on optical size; Lucide with Iconoir regular and Phosphor with Lineicons match.
 
-### 5. Brand and tool logos
+### 5. Brand and tool logos (done 2026-11-18)
 
 - `logos_search` and `logos_add`: `gilbarbara/logos` pinned to a commit (colour) and `simple-icons` pinned on npm (one colour), both CC0. Saved to `design/icons/logos/` with `data-logo="name"`, never `data-icon`, so they never count as a mixed set.
 - `credits.json` records source, commit or version and the trademark note; validate requires the trademark line where logos appear on a marketing screen.
 - Use: integrations and tools the product really works with. A drawn look-alike of a logo stays forbidden.
+- As built:
+  - SVG Logos comes from `@iconify-json/logos` on npm (the same logos, pinned by version and integrity), not from a GitHub commit.
+  - Files live in `design/logos/` with `design/logos.json`, so `icons_set` never clears them.
+  - `data-logo` reads `source:name`.
+  - Logos with their own non-permissive license (225 in Simple Icons carry one) go through the `icon-license` gate one at a time; the rest of a batch is still added.
 
 ### 6. Skill and an end-to-end run
 
