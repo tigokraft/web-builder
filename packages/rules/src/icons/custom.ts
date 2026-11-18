@@ -9,6 +9,8 @@ export interface CustomIconSpec {
   style: string;
   kind: "stroke" | "fill";
   corners: IconCorners;
+  /** Sharp styles only: the one line end allowed. */
+  caps?: "butt" | "square";
   strokeWidth: number;
   /** Measured from the library style's own icons; rules that compare with the set apply only when present. */
   reference?: {
@@ -90,8 +92,8 @@ function fmt(n: number): string {
   return String(Math.round(n * 100) / 100);
 }
 
-export function expectedCaps(corners: IconCorners): { cap: string[]; join: string[] } {
-  return corners === "rounded" ? { cap: ["round"], join: ["round"] } : { cap: ["butt", "square"], join: ["miter"] };
+export function expectedCaps(corners: IconCorners, caps?: "butt" | "square"): { cap: string[]; join: string[] } {
+  return corners === "rounded" ? { cap: ["round"], join: ["round"] } : { cap: caps ? [caps] : ["butt", "square"], join: ["miter"] };
 }
 
 /**
@@ -126,7 +128,7 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
     }
   }
 
-  const { cap, join } = expectedCaps(spec.corners);
+  const { cap, join } = expectedCaps(spec.corners, spec.caps);
   let segments = 0;
   let drawables = 0;
   for (const el of parsed.elements) {
@@ -359,6 +361,7 @@ export function customSpecFor(
     style: styleId,
     kind: style.kind,
     corners: style.corners,
+    ...(style.corners === "sharp" && style.caps ? { caps: style.caps } : {}),
     strokeWidth: styleId === choice.style && style.strokeAdjustable ? choice.strokeWidth : style.strokeWidth,
     ...(reference !== undefined ? { reference } : {}),
   };

@@ -68,6 +68,9 @@ describe("checkCustomIcon", () => {
     expect(rules(GOOD.replace('stroke-linecap="round"', 'stroke-linecap="square"'))).toContain("custom-icon-linecap");
     const sharp: CustomIconSpec = { ...LUCIDE, corners: "sharp" };
     expect(rules(GOOD, sharp)).toEqual(expect.arrayContaining(["custom-icon-linecap", "custom-icon-linejoin", "custom-icon-corners"]));
+    const square = GOOD.replace('stroke-linecap="round" stroke-linejoin="round"', 'stroke-linecap="square" stroke-linejoin="miter"').replace(' rx="2"', "");
+    expect(rules(square, sharp)).not.toContain("custom-icon-linecap");
+    expect(rules(square, { ...sharp, caps: "butt" })).toContain("custom-icon-linecap");
   });
 
   it("forbids fills in stroke styles and strokes in fill styles", () => {

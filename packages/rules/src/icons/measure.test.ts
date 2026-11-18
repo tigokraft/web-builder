@@ -66,6 +66,13 @@ describe("customSpecFor", () => {
     expect(spec).toMatchObject({ library: "mdi", style: "outline", kind: "stroke", corners: "sharp", strokeWidth: 2 });
   });
 
+  it("carries a sharp style's fixed cap", () => {
+    const style = { kind: "stroke" as const, corners: "sharp" as const, strokeWidth: 2, strokeAdjustable: true, caps: "square" as const };
+    expect(customSpecFor({ library: "custom", style: "outline", strokeWidth: 2, styles: { outline: style } }, "outline")?.caps).toBe("square");
+    const rounded = { ...style, corners: "rounded" as const };
+    expect(customSpecFor({ library: "custom", style: "outline", strokeWidth: 2, styles: { outline: rounded } }, "outline")?.caps).toBeUndefined();
+  });
+
   it("falls back to the curated catalog and refuses styles that are not chosen", () => {
     expect(customSpecFor({ library: "lucide", style: "outline", strokeWidth: 1.5 }, "outline")?.strokeWidth).toBe(1.5);
     expect(customSpecFor({ library: "mdi", style: "outline", strokeWidth: 2 }, "outline")).toBeNull();

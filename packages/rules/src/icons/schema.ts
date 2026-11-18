@@ -39,6 +39,8 @@ export const IconStyleSchema = z.object({
   count: z.number().int().nonnegative(),
   /** Corners measured from outlines rather than read from stroke caps and joins. */
   cornersEstimated: z.boolean().optional(),
+  /** Sharp styles that use one line end only; absent allows butt or square. */
+  caps: z.enum(["butt", "square"]).optional(),
 });
 export type IconStyle = z.infer<typeof IconStyleSchema>;
 
@@ -111,6 +113,7 @@ export const IconStyleSnapshotSchema = IconStyleSchema.pick({
   strokeWidth: true,
   strokeAdjustable: true,
   cornersEstimated: true,
+  caps: true,
 });
 export type IconStyleSnapshot = z.infer<typeof IconStyleSnapshotSchema>;
 

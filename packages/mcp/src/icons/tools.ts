@@ -536,6 +536,7 @@ function snapshot(lib: IconLibrary, ids: Array<string | undefined>): Record<stri
       strokeWidth: s.strokeWidth,
       strokeAdjustable: s.strokeAdjustable,
       ...(s.cornersEstimated ? { cornersEstimated: true } : {}),
+      ...(s.caps ? { caps: s.caps } : {}),
     };
   }
   return out;
