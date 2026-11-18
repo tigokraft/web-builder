@@ -8,8 +8,8 @@ export const CURATED_ICON_LIBRARY_IDS = ["neat", "lucide", "phosphor", "hugeicon
 export const IconLibraryIdSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "lowercase words joined by hyphens");
 export type IconLibraryId = z.infer<typeof IconLibraryIdSchema>;
 
-/** Where a library comes from: the curated catalog, an Iconify collection, or files the user uploaded. */
-export const IconLibraryOriginSchema = z.enum(["curated", "iconify", "upload"]);
+/** Where a library comes from: the curated catalog, an Iconify collection, files the user uploaded, or icons drawn for the product. */
+export const IconLibraryOriginSchema = z.enum(["curated", "iconify", "upload", "custom"]);
 export type IconLibraryOrigin = z.infer<typeof IconLibraryOriginSchema>;
 
 /** How a style draws: open strokes, solid fills, two tones, or a bulk (tinted fill with a solid detail). */
