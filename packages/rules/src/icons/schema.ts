@@ -108,6 +108,11 @@ export const IconEntrySchema = z.object({
 });
 export type IconEntry = z.infer<typeof IconEntrySchema>;
 
+/** Identifies an entry across sets and styles: "name|style", or "set:name|style" for a secondary set. */
+export function iconEntryKey(entry: Pick<IconEntry, "name" | "style" | "set">): string {
+  return `${entry.set ? `${entry.set}:` : ""}${entry.name}|${entry.style}`;
+}
+
 /** What a chosen style draws like, kept in icons.json so checks work without the library. */
 export const IconStyleSnapshotSchema = IconStyleSchema.pick({
   kind: true,

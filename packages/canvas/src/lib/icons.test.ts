@@ -43,6 +43,36 @@ describe("iconCards", () => {
   });
 });
 
+describe("secondary sets", () => {
+  const file = {
+    ...ICONS.file,
+    secondary: [
+      {
+        library: "mdi",
+        origin: "iconify" as const,
+        name: "Material Design Icons",
+        style: "outline",
+        strokeWidth: 1.5,
+        source: { package: "@iconify-json/mdi", version: "1.2.3" },
+        license: "Apache-2.0",
+        licenseStatus: "allowed" as const,
+        match: ["kind: fill in both", "line: 1.5px and 1.5px"],
+      },
+    ],
+    icons: [...ICONS.file.icons, { name: "house", style: "outline", set: "mdi", file: "design/icons/mdi/outline/house.svg" }],
+  };
+
+  it("keeps a secondary icon on its own card with its own svg", () => {
+    const cards = iconCards({ file, svgs: { "house|regular": "<svg>a</svg>", "mdi:house|outline": "<svg>b</svg>" } });
+    expect(cards.map((c) => [c.name, c.set, c.styles[0]?.svg])).toEqual([
+      ["receipt-lines", undefined, null],
+      ["house", undefined, "<svg>a</svg>"],
+      ["mdi:house", "mdi", "<svg>b</svg>"],
+    ]);
+  });
+
+});
+
 describe("sizedSvg", () => {
   it("replaces the root size", () => {
     expect(sizedSvg('<svg width="24" height="24"><rect width="2" height="2"/></svg>', 16)).toBe(

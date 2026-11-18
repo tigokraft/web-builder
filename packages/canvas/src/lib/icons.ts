@@ -1,5 +1,5 @@
 import type { IconEntry, IconsFile, Review } from "@design-agent/rules";
-import { approvedCustomIcons, CUSTOM_REFERENCE_MIN } from "@design-agent/rules";
+import { approvedCustomIcons, CUSTOM_REFERENCE_MIN, iconEntryKey } from "@design-agent/rules";
 import type { CanvasIcons } from "./types";
 
 export interface IconCardStyle {
@@ -10,22 +10,25 @@ export interface IconCardStyle {
 }
 
 export interface IconCard {
+  /** The icon name, "set:name" for a secondary set. */
   name: string;
+  set?: string;
   custom: IconEntry["custom"];
   usage: string[];
   styles: IconCardStyle[];
 }
 
-/** One card per icon name: custom icons first, then library icons, each by name. */
+/** One card per icon name and set: custom icons first, then library icons, each by name. */
 export function iconCards(icons: CanvasIcons | null | undefined): IconCard[] {
   if (!icons) return [];
   const { file, svgs } = icons;
   const byName = new Map<string, IconCard>();
   for (const entry of file.icons) {
-    let card = byName.get(entry.name);
+    const name = entry.set ? `${entry.set}:${entry.name}` : entry.name;
+    let card = byName.get(name);
     if (!card) {
-      card = { name: entry.name, custom: undefined, usage: [], styles: [] };
-      byName.set(entry.name, card);
+      card = { name, ...(entry.set ? { set: entry.set } : {}), custom: undefined, usage: [], styles: [] };
+      byName.set(name, card);
     }
     if (entry.custom) card.custom = entry.custom;
     if (entry.usage && !card.usage.includes(entry.usage)) card.usage.push(entry.usage);
@@ -33,7 +36,7 @@ export function iconCards(icons: CanvasIcons | null | undefined): IconCard[] {
       style: entry.style,
       active: entry.style === file.activeStyle,
       file: entry.file,
-      svg: svgs[`${entry.name}|${entry.style}`] ?? null,
+      svg: svgs[iconEntryKey(entry)] ?? null,
     });
   }
   for (const card of byName.values()) card.styles.sort((a, b) => Number(a.active) - Number(b.active));

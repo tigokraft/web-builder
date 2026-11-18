@@ -13,6 +13,7 @@ import type {
 import {
   CommentAuthorSchema,
   CommentTargetSchema,
+  iconEntryKey,
   iconLicensePolicy,
   ReviewDecisionSchema,
   validateGuardrails,
@@ -377,7 +378,7 @@ export async function startHttpServer(
         const iconSvgs: Record<string, string> = {};
         for (const entry of iconsFile?.icons ?? []) {
           try {
-            iconSvgs[`${entry.name}|${entry.style}`] = await fsPromises.readFile(path.join(store.root, entry.file), "utf-8");
+            iconSvgs[iconEntryKey(entry)] = await fsPromises.readFile(path.join(store.root, entry.file), "utf-8");
           } catch {
             // a missing file shows as missing on the board
           }
