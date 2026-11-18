@@ -75,6 +75,8 @@ export type IconLibrary = z.infer<typeof IconLibrarySchema>;
 export const IconEntrySchema = z.object({
   name: z.string().min(1),
   style: z.string().min(1),
+  /** Secondary set the icon comes from; absent for the primary library and custom icons. */
+  set: IconLibraryIdSchema.optional(),
   /** Path from the project root, e.g. design/icons/outline/house.svg. */
   file: z.string().min(1),
   usage: z.string().optional(),
@@ -120,6 +122,30 @@ export type IconStyleSnapshot = z.infer<typeof IconStyleSnapshotSchema>;
 export const IconLicenseStatusSchema = z.enum(["allowed", "attribution", "approved"]);
 export type IconLicenseStatus = z.infer<typeof IconLicenseStatusSchema>;
 
+/** A set used beside the primary library for icons it lacks, accepted because its measured style matches. */
+export const IconSecondarySetSchema = z.object({
+  library: IconLibraryIdSchema,
+  origin: IconLibraryOriginSchema.optional(),
+  name: z.string().optional(),
+  style: z.string().min(1),
+  /** Line weight its icons are rendered at: the primary's when the stroke is adjustable, else its own. */
+  strokeWidth: z.number().positive(),
+  source: z.object({
+    package: z.string(),
+    version: z.string(),
+    tarball: z.string().url().optional(),
+    integrity: z.string().startsWith("sha512-").optional(),
+  }),
+  styles: z.record(z.string(), IconStyleSnapshotSchema).optional(),
+  license: z.string(),
+  licenseStatus: IconLicenseStatusSchema.optional(),
+  licenseUrl: z.string().optional(),
+  obligations: z.array(z.string()).optional(),
+  /** Each measurement compared with the primary style when the set was accepted. */
+  match: z.array(z.string()),
+});
+export type IconSecondarySet = z.infer<typeof IconSecondarySetSchema>;
+
 export const IconsFileSchema = z.object({
   version: z.literal(1),
   library: IconLibraryIdSchema,
@@ -150,6 +176,8 @@ export const IconsFileSchema = z.object({
   verdict: z.enum(["accept", "warn", "reject"]),
   reasons: z.array(z.string()),
   rationale: z.string().min(1),
+  /** Sets whose icons fill gaps in the primary library; each matched its measured style. */
+  secondary: z.array(IconSecondarySetSchema).optional(),
   icons: z.array(IconEntrySchema),
   setAt: z.string(),
 });
