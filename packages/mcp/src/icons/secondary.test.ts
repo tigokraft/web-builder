@@ -5,7 +5,7 @@ import type { IconSet } from "./adapters.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DesignStore } from "../storage.js";
 import { fakeLoadIconSet, lucideFixture, phosphorFixture } from "./fixtures.js";
-import { setIcons, type IconToolDeps } from "./tools.js";
+import { searchIcons, setIcons, type IconToolDeps } from "./tools.js";
 
 const STROKE = (d: string, width = 2) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
@@ -71,5 +71,16 @@ describe("secondary icon sets", () => {
     expect(!custom.ok && custom.error).toContain("cannot be a secondary set");
     const onCustom = await setIcons(deps, { library: "custom", secondary: ["tabler"], rationale: "x", brief: {} });
     expect(!onCustom.ok && onCustom.error).toContain("takes no secondary sets");
+  });
+
+  it("searches the primary and its secondary sets", async () => {
+    await setIcons(deps, { library: "lucide", secondary: ["tabler"], rationale: "x", brief: {} });
+    const out = await searchIcons(deps, { queries: ["rocket"] });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const results = out.data["results"] as Record<string, Record<string, Array<{ name: string }>>>;
+    expect(Object.keys(results)).toEqual(["lucide", "tabler"]);
+    expect(results["tabler"]?.["rocket"]?.[0]?.name).toBe("rocket");
+    expect(out.summary).toContain('add secondary matches as "set:name"');
   });
 });

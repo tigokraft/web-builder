@@ -430,7 +430,8 @@ function searchCustomSet(chosen: IconsFile, args: SearchIconsArgs): ToolOutcome 
 
 export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Promise<ToolOutcome> {
   const chosen = await deps.store.readIcons();
-  const ids = args.libraries && args.libraries.length > 0 ? args.libraries : chosen ? [chosen.library] : [];
+  const ids =
+    args.libraries && args.libraries.length > 0 ? args.libraries : chosen ? [chosen.library, ...(chosen.secondary ?? []).map((s) => s.library)] : [];
   if (ids.some((id) => id.trim().toLowerCase() === CUSTOM_SET_ID)) {
     if (chosen?.origin !== "custom") return fail("no custom set chosen.", 'Call icons_set with library "custom" first, or search library ids.');
     if (ids.length > 1) return fail("a custom set is searched on its own.", 'Search "custom" alone, and libraries in another call.');
@@ -449,11 +450,13 @@ export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Pr
   const results: Record<string, Record<string, IconMatch[]>> = {};
   const misses: string[] = [];
   for (const { library: lib, set } of libraries) {
-    const style = args.style ?? (chosen?.library === lib.id ? chosen.style : undefined);
+    const secondary = chosen?.secondary?.find((s) => s.library === lib.id);
+    const style = args.style ?? (chosen?.library === lib.id ? chosen.style : secondary?.style);
     const pool = style ? set.icons.filter((i) => i.svg[style] !== undefined) : set.icons;
     const perQuery: Record<string, IconMatch[]> = {};
     const svgStyle = style ?? lib.styles[0]?.id ?? "";
-    const strokeWidth = chosen?.library === lib.id ? chosen.strokeWidth : (getIconStyle(lib, svgStyle)?.strokeWidth ?? 1.5);
+    const strokeWidth =
+      chosen?.library === lib.id ? chosen.strokeWidth : secondary && secondary.style === svgStyle ? secondary.strokeWidth : (getIconStyle(lib, svgStyle)?.strokeWidth ?? 1.5);
     for (const q of args.queries) {
       const found = matchIcons(pool, q, limit);
       if (args.includeSvg) {
@@ -470,7 +473,7 @@ export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Pr
   const total = Object.values(results).reduce((n, r) => n + Object.values(r).reduce((m, l) => m + l.length, 0), 0);
   return {
     ok: true,
-    summary: `Found ${plural(total, "icon")} for ${plural(args.queries.length, "query")} in ${libraries.map((l) => l.library.id).join(", ")}.${misses.length > 0 ? ` No match: ${misses.join("; ")}.` : ""}`,
+    summary: `Found ${plural(total, "icon")} for ${plural(args.queries.length, "query")} in ${libraries.map((l) => l.library.id).join(", ")}.${misses.length > 0 ? ` No match: ${misses.join("; ")}.` : ""}${libraries.some((l) => chosen?.secondary?.some((s) => s.library === l.library.id)) ? ' Prefer the primary library; add secondary matches as "set:name".' : ""}`,
     data: { results, ...(misses.length > 0 ? { noMatch: misses } : {}) },
   };
 }
