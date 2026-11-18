@@ -260,6 +260,26 @@ Draw an icon the library lacks, after `icons_search` found no fit, or any icon o
 }
 ```
 
+## logos_search
+
+Search brand and tool logos in `simple-icons` (one colour) and `logos` (full colour), or the `sources` passed, by name, title and alias. Results carry `ref` (`source:name`), `title`, `variant` (`mark` or `wordmark`), `width`, `height`, `hex` and `license` with `licenseStatus`.
+
+```json
+{
+  "queries": ["stripe", "github", "slack"]
+}
+```
+
+## logos_add
+
+Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-icons`, then `logos`. Objects take `source`, `title` (the brand's spelling for `aria-label`) and `usage`. Returns each logo's `svg` to inline, with `hex` and `guidelines` when the source has them. Writes `design/logos/<source>/<name>.svg`, `design/logos.json` and `design/logos/credits.json`. A logo whose own license needs approval is refused until `await_review` gate `icon-license` approves it.
+
+```json
+{
+  "names": ["simple-icons:stripe", { "name": "logos:github-icon", "title": "GitHub", "usage": "integrations grid" }]
+}
+```
+
 ## tokens_set
 
 Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is approved. Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
