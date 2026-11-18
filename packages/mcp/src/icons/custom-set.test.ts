@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DesignStore } from "../storage.js";
 import { fakeLoadIconSet } from "./fixtures.js";
-import { createIcon, setIcons, type IconToolDeps } from "./tools.js";
+import { addIcons, createIcon, searchIcons, setIcons, type IconToolDeps } from "./tools.js";
 
 const square = (inset: number) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="${inset}" y="${inset}" width="${24 - 2 * inset}" height="${24 - 2 * inset}" rx="2"/><path d="M9 12h6"/></svg>`;
@@ -104,5 +104,23 @@ describe("custom icon sets", () => {
     const tooBig = await createIcon(deps, { name: "board", description: "A large square board with one line", queries: [], svg: square(1.5) });
     expect(tooBig.ok).toBe(false);
     if (!tooBig.ok) expect(tooBig.error).toContain("approved icons measure");
+  });
+
+  it("searches drawn icons without a coverage check, and has nothing to add", async () => {
+    await setIcons(deps, { library: "custom", rationale: "Own set.", brief: {} });
+    await createIcon(deps, { name: "receipt", description: "A paper receipt with three printed lines", queries: [], svg: RECEIPT.replace(/stroke-width="2"/, 'stroke-width="2"') });
+    const out = await searchIcons(deps, { queries: ["receipt", "paper", "rocket"] });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const results = (out.data["results"] as Record<string, Record<string, Array<{ name: string }>>>)["custom"];
+    expect(results?.["receipt"]?.[0]?.name).toBe("receipt");
+    expect(results?.["paper"]?.[0]?.name).toBe("receipt");
+    expect(out.data["toDraw"]).toEqual(["rocket"]);
+    expect(out.summary).toContain("Draw with icons_create: rocket.");
+    expect(out.data["noMatch"]).toBeUndefined();
+
+    const add = await addIcons(deps, [{ name: "house" }]);
+    expect(add.ok).toBe(false);
+    if (!add.ok) expect(add.instruction).toContain("icons_create");
   });
 });

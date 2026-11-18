@@ -385,9 +385,39 @@ export interface SearchIconsArgs {
   includeSvg?: boolean;
 }
 
+/**
+ * A custom set has no library to search: the search lists icons already drawn
+ * that match, so they are reused, and asks for no coverage.
+ */
+function searchCustomSet(chosen: IconsFile, args: SearchIconsArgs): ToolOutcome {
+  const drawn = new Map<string, IconRecord>();
+  for (const e of chosen.icons.filter((i) => i.custom)) {
+    const rec = drawn.get(e.name) ?? { name: e.name, tags: tokens(e.custom?.description ?? ""), svg: {} };
+    rec.svg[e.style] = e.file;
+    drawn.set(e.name, rec);
+  }
+  const results: Record<string, IconMatch[]> = {};
+  const toDraw: string[] = [];
+  for (const q of args.queries) {
+    results[q] = matchIcons([...drawn.values()], q, args.limit ?? 3);
+    if (results[q].length === 0) toDraw.push(q);
+  }
+  const name = chosen.name ?? "The custom set";
+  return {
+    ok: true,
+    summary: `${name} is a custom set with ${plural(drawn.size, "drawn icon")}; there is no library to search or cover.${toDraw.length < args.queries.length ? " Reuse the matches." : ""}${toDraw.length > 0 ? ` Draw with icons_create: ${toDraw.join(", ")}.` : ""}`,
+    data: { results: { [CUSTOM_SET_ID]: results }, ...(toDraw.length > 0 ? { toDraw } : {}) },
+  };
+}
+
 export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Promise<ToolOutcome> {
   const chosen = await deps.store.readIcons();
   const ids = args.libraries && args.libraries.length > 0 ? args.libraries : chosen ? [chosen.library] : [];
+  if (ids.some((id) => id.trim().toLowerCase() === CUSTOM_SET_ID)) {
+    if (chosen?.origin !== "custom") return fail("no custom set chosen.", 'Call icons_set with library "custom" first, or search library ids.');
+    if (ids.length > 1) return fail("a custom set is searched on its own.", 'Search "custom" alone, and libraries in another call.');
+    return searchCustomSet(chosen, args);
+  }
   if (ids.length === 0) {
     return fail("no icon library chosen yet.", 'Pass "libraries" (for example ["lucide", "tabler"]) or call icons_set first.');
   }
@@ -922,6 +952,12 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
   const file = await deps.store.readIcons();
   if (!file) return fail("no icon library chosen yet.", "Call icons_libraries, then icons_set.");
   if (requests.length === 0) return fail("no icon names given.", 'Pass names, for example ["house", "search"].');
+  if (file.origin === "custom") {
+    return fail(
+      `${file.name ?? "the custom set"} is a custom set; it has no library icons to add.`,
+      "Draw each icon with icons_create. An icon already drawn is in design/icons.json; inline its file."
+    );
+  }
   const resolved = await resolveLibrary(deps, file.library, pinnedFor(file, file.library));
   if (!("library" in resolved)) return resolved;
   const { library: lib, set } = resolved;
