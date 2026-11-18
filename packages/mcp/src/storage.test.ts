@@ -351,6 +351,21 @@ describe("DesignStore", () => {
     expect(validResult.components.ok).toBe(true);
   });
 
+  it("validate checks logos and asks marketing screens for a trademark line", async () => {
+    await store.writeGuardrails({ version: 1, layout: { profile: "marketing" } });
+    await store.upsertScreen({ id: "landing", name: "Landing", html: '<main><svg data-logo="simple-icons:stripe"></svg></main>', components: [] });
+    await store.upsertScreen({ id: "app", name: "App", html: '<main><svg data-logo="simple-icons:stripe"></svg></main>', components: [], profile: "dashboard" });
+    await store.writeLogos({
+      version: 1,
+      sources: { "simple-icons": { package: "simple-icons", version: "16.38.0", integrity: "sha512-x" } },
+      logos: [{ name: "stripe", source: "simple-icons", title: "Stripe", file: "design/logos/simple-icons/stripe.svg", width: 24, height: 24, license: "CC0-1.0", licenseStatus: "allowed", addedAt: "2026-11-18T00:00:00Z" }],
+      updatedAt: "2026-11-18T00:00:00Z",
+    });
+    const result = await store.validate();
+    expect(result.components.issues.filter((i) => i.rule.startsWith("logo-")).map((i) => [i.rule, i.path])).toEqual([["logo-trademark", "screens.landing"]]);
+    expect(deriveKind("logos.json")).toBe("icons");
+  });
+
   it("stage fonts with no tokens gives no missing-tokens issue", async () => {
     // Without project file
     const noProject = await store.validate();

@@ -29,6 +29,9 @@ import {
   FontsFileSchema,
   GuardrailsFileSchema,
   IconsFileSchema,
+  LogosFileSchema,
+  validateLogos,
+  type LogosFile,
   IconLicenseRequestSchema,
   InspirationSchema,
   ProjectFileSchema,
@@ -115,7 +118,7 @@ export function deriveKind(
   if (first === "critiques.json") return "critiques";
   if (first === "guardrails.json") return "guardrails";
   if (first === "fonts.json" || first === "fonts") return "fonts";
-  if (first === "icons.json" || first === "icons") return "icons";
+  if (first === "icons.json" || first === "icons" || first === "logos.json" || first === "logos") return "icons";
   if (first === "screens") return "screens";
   if (first === "inspiration") return "inspiration";
   if (first === "renders") return "renders";
@@ -127,7 +130,7 @@ export function deriveKind(
   if (normalized.endsWith("critiques.json")) return "critiques";
   if (normalized.endsWith("guardrails.json")) return "guardrails";
   if (normalized.endsWith("fonts.json")) return "fonts";
-  if (normalized.endsWith("icons.json")) return "icons";
+  if (normalized.endsWith("icons.json") || normalized.endsWith("logos.json")) return "icons";
   if (normalized.includes("screens/")) return "screens";
   if (normalized.includes("inspiration/")) return "inspiration";
   if (normalized.includes("renders/")) return "renders";
@@ -143,6 +146,7 @@ export function deriveKind(
       "guardrails.json",
       "fonts.json",
       "icons.json",
+      "logos.json",
     ].includes(first)
   ) {
     return "screens";
@@ -363,6 +367,20 @@ export class DesignStore {
     await writeAtomicJson(filePath, validated);
   }
 
+  async readLogos(): Promise<LogosFile | null> {
+    const filePath = path.join(this.designDir, "logos.json");
+    try {
+      return validateWithSchema(LogosFileSchema, JSON.parse(await fsPromises.readFile(filePath, "utf-8")));
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  async writeLogos(logos: LogosFile): Promise<void> {
+    await writeAtomicJson(path.join(this.designDir, "logos.json"), validateWithSchema(LogosFileSchema, logos));
+  }
+
   /** A pending request for the user to approve an icon set's license (design/icons/license-request.json). */
   async readIconLicenseRequest(): Promise<IconLicenseRequest | null> {
     const filePath = path.join(this.designDir, "icons", "license-request.json");
@@ -573,12 +591,23 @@ export class DesignStore {
 
     let componentsResult = validateComponents(components, tokens ?? {});
     const icons = await this.readIcons();
+    const screens = await this.readScreens();
     const iconIssues = validateIcons(
       [
         ...components.components.map((c) => ({ path: `components.${c.id}`, html: c.html })),
-        ...(await this.readScreens()).map((sc) => ({ path: `screens.${sc.id}`, html: sc.html })),
+        ...screens.map((sc) => ({ path: `screens.${sc.id}`, html: sc.html })),
       ],
       icons
+    );
+    const defaultProfile = (await this.readGuardrails())?.layout?.profile;
+    iconIssues.push(
+      ...validateLogos(
+        [
+          ...components.components.map((c) => ({ path: `components.${c.id}`, html: c.html })),
+          ...screens.map((sc) => ({ path: `screens.${sc.id}`, html: sc.html, marketing: (sc.profile ?? defaultProfile) === "marketing" })),
+        ],
+        await this.readLogos()
+      )
     );
     for (const entry of icons?.icons ?? []) {
       if (!entry.custom || !icons) continue;
