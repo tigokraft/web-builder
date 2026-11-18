@@ -6,6 +6,9 @@ import { DesignStore } from "../storage.js";
 import { fakeLoadIconSet } from "./fixtures.js";
 import { createIcon, setIcons, type IconToolDeps } from "./tools.js";
 
+const square = (inset: number) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="${inset}" y="${inset}" width="${24 - 2 * inset}" height="${24 - 2 * inset}" rx="2"/><path d="M9 12h6"/></svg>`;
+
 const RECEIPT =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>';
 
@@ -76,5 +79,30 @@ describe("custom icon sets", () => {
     const file = await store.readIcons();
     expect(file?.icons.map((e) => [e.name, e.style, e.file])).toEqual([["receipt", "outline", "design/icons/custom/outline/receipt.svg"]]);
     expect(await read("design/icons/custom/outline/receipt.svg")).toContain('stroke-width="2"');
+  });
+
+  it("draws without searching, against curated bands until 8 icons are approved", async () => {
+    expect((await setIcons(deps, { library: "custom", custom: { corners: "rounded" }, rationale: "Own set.", brief: {} })).ok).toBe(true);
+    const first = await createIcon(deps, { name: "receipt", description: "A paper receipt with three printed lines", queries: [], svg: RECEIPT });
+    expect(first.ok).toBe(true);
+    expect((await store.readIcons())?.icons[0]?.custom?.queries).toEqual(["receipt"]);
+
+    // Ink 4 to 20: a 16 unit side is under the curated 17.
+    const small = await createIcon(deps, { name: "panel", description: "A square panel with one line", queries: [], svg: square(5) });
+    expect(small.ok).toBe(false);
+    if (!small.ok) expect(small.error).toContain("curated stroke icons measure 20");
+
+    // Approved icons measuring 18 become the reference, so 16 now passes.
+    for (let i = 0; i < 8; i++) {
+      const out = await createIcon(deps, { name: `tile-${i}`, description: "A square tile with one line", queries: [], svg: square(4) });
+      expect(out.ok).toBe(true);
+    }
+    const comments = await store.readComments();
+    await store.writeComments({ ...comments, reviews: [{ id: "k1", gate: "kit", status: "submitted", requestedAt: "2026-11-18T00:00:00Z", submittedAt: "2026-11-18T01:00:00Z", decision: "approved" }] });
+    const next = await createIcon(deps, { name: "panel", description: "A square panel with one line", queries: [], svg: square(5) });
+    expect(next.ok).toBe(true);
+    const tooBig = await createIcon(deps, { name: "board", description: "A large square board with one line", queries: [], svg: square(1.5) });
+    expect(tooBig.ok).toBe(false);
+    if (!tooBig.ok) expect(tooBig.error).toContain("approved icons measure");
   });
 });

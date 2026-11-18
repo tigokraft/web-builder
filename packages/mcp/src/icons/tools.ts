@@ -4,7 +4,9 @@ import type { CustomSetSpec, FontClass, IconBrief, IconEntry, IconLibrary, IconL
 import {
   CUSTOM_ICON_NAME,
   CUSTOM_SET_ID,
+  approvedCustomIcons,
   customSetBands,
+  customSetReference,
   customSetSpec,
   customSetStyles,
   scoreCustomSet,
@@ -485,6 +487,23 @@ function round2(n: number): number {
 }
 
 type Metrics = NonNullable<NonNullable<IconEntry["custom"]>["metrics"]>;
+
+/** What a custom set's next icon is checked against: fixed bands, then the icons approved at the kit gate. */
+async function customSetReferenceFor(store: DesignStore, file: IconsFile, spec: CustomIconSpec): Promise<Reference> {
+  const approved = approvedCustomIcons(
+    file.icons.filter((e) => e.style === spec.style),
+    (await store.readComments()).reviews
+  );
+  const svgs: string[] = [];
+  for (const entry of approved) {
+    try {
+      svgs.push(customIconSource(await fsPromises.readFile(path.join(store.root, entry.file), "utf-8")));
+    } catch {
+      // a missing file does not count
+    }
+  }
+  return customSetReference(spec.kind, spec.strokeWidth, svgs);
+}
 
 /** The measurements stored with a custom icon for review, with the library's range. */
 function metricsOf(check: CustomIconCheck, reference: Reference | undefined): { metrics?: Metrics } {
@@ -990,9 +1009,15 @@ function slug(text: string): string {
 export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Promise<ToolOutcome> {
   const file = await deps.store.readIcons();
   if (!file) return fail("no icon library chosen yet.", "Call icons_libraries, then icons_set; custom icons follow the chosen style.");
-  const resolved = await resolveLibrary(deps, file.library, pinnedFor(file, file.library));
-  if (!("library" in resolved)) return resolved;
-  const { library: lib, set } = resolved;
+  // A custom set has no library: nothing to search first, and its own approved icons are the reference.
+  const customSet = file.origin === "custom";
+  let source: ResolvedLibrary | undefined;
+  if (!customSet) {
+    const resolved = await resolveLibrary(deps, file.library, pinnedFor(file, file.library));
+    if (!("library" in resolved)) return resolved;
+    source = resolved;
+  }
+  const setName = source?.library.name ?? file.name ?? "The custom set";
 
   const name = slug(args.name);
   if (!CUSTOM_ICON_NAME.test(name) || name.length > MAX_NAME) {
@@ -1008,45 +1033,51 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
   const base = customSpecFor(file, style);
   if (!base) {
     return fail(
-      `custom icons cannot use the ${lib.name} "${style}" style; only stroke and fill styles can be drawn to the rules.`,
+      `custom icons cannot use the ${setName} "${style}" style; only stroke and fill styles can be drawn to the rules.`,
       "Pick the closest library icon with icons_search, or choose a stroke or fill style with icons_set."
     );
   }
   if (args.description.trim().length < MIN_DESCRIPTION) {
     return fail("description is too short.", "Describe what the icon depicts and the metaphor, for example \"Document with a clock badge at the lower right: invoice past due\".");
   }
-  const queries = [...new Set(args.queries.map((q) => q.trim()).filter(Boolean))];
-  if (queries.length < MIN_QUERIES) {
+  const given = [...new Set(args.queries.map((q) => q.trim()).filter(Boolean))];
+  const queries = customSet && given.length === 0 ? [name] : given;
+  if (!customSet && queries.length < MIN_QUERIES) {
     return fail(
       `searched ${plural(queries.length, "term")}; custom icons need at least ${MIN_QUERIES}.`,
       `Call icons_search for the concept and at least one synonym or metaphor, then pass those terms as queries.`
     );
   }
 
-  const pool = set.icons.filter((i) => i.svg[style] !== undefined);
-  if (set.icons.some((i) => i.name === name)) {
-    return fail(`${lib.name} already has an icon named "${name}".`, `Call icons_add with "${name}" instead of drawing it.`);
-  }
   const searched: Record<string, string[]> = {};
-  for (const q of queries) {
-    const exact = pool.find((i) => i.name === slug(q));
-    if (exact) {
-      return fail(
-        `${lib.name} has "${exact.name}" in the ${style} style for the query "${q}".`,
-        `Call icons_add with "${exact.name}". Draw a custom icon only for a concept the library does not cover.`
-      );
+  if (source) {
+    const { library: lib, set } = source;
+    const pool = set.icons.filter((i) => i.svg[style] !== undefined);
+    if (set.icons.some((i) => i.name === name)) {
+      return fail(`${lib.name} already has an icon named "${name}".`, `Call icons_add with "${name}" instead of drawing it.`);
     }
-    searched[q] = matchIcons(pool, q, 3).map((m) => m.name);
-  }
-  if (args.basedOn !== undefined && !pool.some((i) => i.name === args.basedOn)) {
-    return fail(`basedOn "${args.basedOn}" is not a ${lib.name} ${style} icon.`, "Pass the exact name of the library icon the drawing extends, or leave basedOn out.");
+    for (const q of queries) {
+      const exact = pool.find((i) => i.name === slug(q));
+      if (exact) {
+        return fail(
+          `${lib.name} has "${exact.name}" in the ${style} style for the query "${q}".`,
+          `Call icons_add with "${exact.name}". Draw a custom icon only for a concept the library does not cover.`
+        );
+      }
+      searched[q] = matchIcons(pool, q, 3).map((m) => m.name);
+    }
+    if (args.basedOn !== undefined && !pool.some((i) => i.name === args.basedOn)) {
+      return fail(`basedOn "${args.basedOn}" is not a ${lib.name} ${style} icon.`, "Pass the exact name of the library icon the drawing extends, or leave basedOn out.");
+    }
+  } else if (args.basedOn !== undefined && !file.icons.some((e) => e.custom && e.name === args.basedOn)) {
+    return fail(`basedOn "${args.basedOn}" is not an icon in ${setName}.`, "Pass the name of a drawn icon the new one extends, or leave basedOn out.");
   }
   const existing = file.icons.find((e) => e.name === name && e.style === style);
   if (existing && !existing.custom) {
     return fail(`"${name}" is already a library icon in design/icons.json.`, "Pick another name for the custom icon.");
   }
 
-  const reference = libraryReference(lib, set, style);
+  const reference = source ? libraryReference(source.library, source.set, style) : await customSetReferenceFor(deps.store, file, base);
   const spec: CustomIconSpec = { ...base, ...(reference ? { reference } : {}) };
   const check = checkCustomIcon(args.svg, spec, name);
   if (!check.ok) {
@@ -1087,7 +1118,7 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
   const warnings = check.issues.filter((i) => i.severity === "warning");
   return {
     ok: true,
-    summary: `${existing ? "Redrew" : "Created"} custom icon "${name}" (${style}). It passed the ${lib.name} style rules${warnings.length > 0 ? ` with ${plural(warnings.length, "warning")}` : ""} and is flagged for review on the canvas Icons board. Inline the returned svg.`,
+    summary: `${existing ? "Redrew" : "Created"} custom icon "${name}" (${style}). It passed the ${setName} style rules${warnings.length > 0 ? ` with ${plural(warnings.length, "warning")}` : ""} and is flagged for review on the canvas Icons board. Inline the returned svg.`,
     data: {
       name,
       style,
