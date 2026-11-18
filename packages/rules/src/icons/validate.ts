@@ -9,12 +9,14 @@ export interface IconMarkup {
 }
 
 /**
- * Checks that every inline icon comes from the chosen library and was added
- * with icons_add. SVGs that are not icons carry data-allow-svg.
+ * Checks that every inline icon comes from the chosen library or one of its
+ * secondary sets and was added with icons_add. SVGs that are not icons carry
+ * data-allow-svg.
  */
 export function validateIcons(items: IconMarkup[], icons: IconsFile | null): Issue[] {
   const issues: Issue[] = [];
-  const added = new Set((icons?.icons ?? []).filter((i) => !i.custom).map((i) => i.name));
+  const added = new Set((icons?.icons ?? []).filter((i) => !i.custom).map((i) => `${i.set ?? icons?.library}:${i.name}`));
+  const secondary = new Set((icons?.secondary ?? []).map((s) => s.library));
   const custom = new Set((icons?.icons ?? []).filter((i) => i.custom).map((i) => i.name));
   let reportedUnset = false;
 
@@ -64,21 +66,26 @@ export function validateIcons(items: IconMarkup[], icons: IconsFile | null): Iss
             fix: `Draw it with icons_create as "${ref.name}", or use a library icon.`,
           });
         }
-      } else if (ref.library !== undefined && ref.library !== icons.library) {
+        continue;
+      }
+      const library = ref.library ?? icons.library;
+      if (library !== icons.library && !secondary.has(library)) {
+        const sets = [icons.library, ...secondary].join(", ");
         issues.push({
           rule: "icon-mixed-library",
           severity: "error",
           path: item.path,
-          message: `Icon "${ref.library}:${ref.name}" is not from the chosen library "${icons.library}".`,
-          fix: `Replace it with a ${icons.library} icon from icons_search and icons_add.`,
+          message: `Icon "${library}:${ref.name}" is not from the chosen library "${icons.library}"${secondary.size > 0 ? " or its secondary sets" : ""}.`,
+          fix: `Replace it with an icon from ${sets} via icons_search and icons_add, or list ${library} as a secondary set in icons_set if its style matches.`,
         });
-      } else if (!added.has(ref.name)) {
+      } else if (!added.has(`${library}:${ref.name}`)) {
+        const name = library === icons.library ? ref.name : `${library}:${ref.name}`;
         issues.push({
           rule: "icon-unknown",
           severity: "error",
           path: item.path,
-          message: `Icon "${ref.name}" is not in design/icons.json.`,
-          fix: `Call icons_add with "${ref.name}".`,
+          message: `Icon "${name}" is not in design/icons.json.`,
+          fix: `Call icons_add with "${name}".`,
         });
       }
     }
