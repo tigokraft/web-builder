@@ -22,7 +22,8 @@ function fail(error: string, instruction: string): Extract<ToolOutcome, { ok: fa
 }
 
 function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (n === 1) return `${n} ${word}`;
+  return `${n} ${/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`}`;
 }
 
 function sourcesOf(ids: string[] | undefined): LogoSource[] | Extract<ToolOutcome, { ok: false }> {
@@ -171,6 +172,8 @@ export async function addLogos(deps: LogoToolDeps, requests: AddLogoRequest[]): 
   const sources: LogosFile["sources"] = { ...(previous?.sources ?? {}) };
   const added: Array<Record<string, unknown>> = [];
   const passed = new Set<string>();
+  /** Logos waiting on the user's license decision; the rest of the batch still lands. */
+  const held: Array<{ name: string; error: string; instruction: string }> = [];
   const missing: Array<{ name: string; reason: string; suggestions: string[] }> = [];
   const now = (deps.now?.() ?? new Date()).toISOString();
 
@@ -226,7 +229,10 @@ export async function addLogos(deps: LogoToolDeps, requests: AddLogoRequest[]): 
       declinedFix: "Leave the logo out, try the other source, or name the brand in text.",
       pending: `the ${title} logo (${ref}) is licensed ${license.id}: ${policy.reason}. Using it needs the user's approval.`,
     });
-    if (!gate.ok) return gate;
+    if (!gate.ok) {
+      held.push({ name: ref, error: gate.error, instruction: gate.instruction });
+      continue;
+    }
     passed.add(request.package);
 
     const svg = renderLogo(source, logo, title);
@@ -264,6 +270,10 @@ export async function addLogos(deps: LogoToolDeps, requests: AddLogoRequest[]): 
     });
   }
 
+  if (added.length === 0 && held.length > 0) {
+    const first = held[0] as (typeof held)[number];
+    return fail(held.map((h) => h.error).join(" "), first.instruction);
+  }
   if (added.length === 0) {
     return fail(
       `no logos added: ${missing.map((m) => `${m.name} (${m.reason}${m.suggestions.length ? `; try ${m.suggestions.join(", ")}` : ""})`).join("; ")}.`,
@@ -284,7 +294,7 @@ export async function addLogos(deps: LogoToolDeps, requests: AddLogoRequest[]): 
 
   return {
     ok: true,
-    summary: `Added ${plural(added.length, "logo")}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => m.name).join(", ")}` : ""}. Inline the returned svg; keep its proportions and colours (a mono logo takes the text colour, or its brand hex). A marketing screen that shows logos needs a visible trademark line, for example: "${TRADEMARK_NOTE}"`,
-    data: { added, ...(missing.length > 0 ? { missing } : {}), credits: "design/logos/credits.json", total: file.logos.length },
+    summary: `Added ${plural(added.length, "logo")}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => m.name).join(", ")}` : ""}.${held.length > 0 ? ` Waiting for license approval: ${held.map((h) => h.error).join(" ")} ${held[0]?.instruction}` : ""} Inline the returned svg; keep its proportions and colours (a mono logo takes the text colour, or its brand hex). A marketing screen that shows logos needs a visible trademark line, for example: "${TRADEMARK_NOTE}"`,
+    data: { added, ...(missing.length > 0 ? { missing } : {}), ...(held.length > 0 ? { held: held.map((h) => ({ ref: h.name, reason: h.error })) } : {}), credits: "design/logos/credits.json", total: file.logos.length },
   };
 }

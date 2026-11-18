@@ -77,6 +77,13 @@ describe("logo tools", () => {
     const cc = await addLogos(deps, [{ name: "simple-icons:thirtysecondsofcode" }]);
     expect(cc.ok && (cc.data["added"] as Array<{ licenseStatus: string }>)[0]?.licenseStatus).toBe("attribution");
 
+    const mixed = await addLogos(deps, [{ name: "github" }, { name: "chia" }]);
+    expect(mixed.ok).toBe(true);
+    if (mixed.ok) {
+      expect(mixed.summary).toContain("Waiting for license approval: the Chia logo (simple-icons:chia) is licensed custom");
+      expect(mixed.data["held"]).toEqual([{ ref: "simple-icons:chia", reason: expect.stringContaining("the brand publishes its own terms") }]);
+    }
+    expect((await store.readLogos())?.logos.map((l) => l.name)).toEqual(["github", "thirtysecondsofcode"]);
     const custom = await addLogos(deps, [{ name: "chia" }]);
     expect(custom.ok).toBe(false);
     if (!custom.ok) expect(custom.error).toContain("the brand publishes its own terms");
