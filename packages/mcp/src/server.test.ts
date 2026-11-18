@@ -230,6 +230,32 @@ describe("design-agent MCP server", () => {
     }
   });
 
+  it("project_set stores, keeps, replaces and validates the brief", async () => {
+    const first = await client.callTool({
+      name: "project_set",
+      arguments: { name: "Cafe", platforms: ["web"], brief: { kind: "place", trade: "cafe", audience: "regulars" } },
+    });
+    expect(first.isError).toBeFalsy();
+    expect(JSON.stringify(first.content)).toContain("(brief: place)");
+    expect((await store.readProject())?.brief).toEqual({ kind: "place", trade: "cafe", audience: "regulars", facts: [], people: [] });
+
+    await client.callTool({ name: "project_set", arguments: { name: "Cafe 2", platforms: ["web"] } });
+    expect((await store.readProject())?.brief?.trade).toBe("cafe");
+
+    await client.callTool({
+      name: "project_set",
+      arguments: { name: "Cafe 2", platforms: ["web"], brief: { kind: "software", trade: "crm", audience: "teams", facts: ["Since 2019"], people: ["Ana"] } },
+    });
+    expect((await store.readProject())?.brief).toEqual({ kind: "software", trade: "crm", audience: "teams", facts: ["Since 2019"], people: ["Ana"] });
+
+    const bad = await client.callTool({
+      name: "project_set",
+      arguments: { name: "Cafe 2", platforms: ["web"], brief: { kind: "spaceship", trade: "x", audience: "y" } },
+    });
+    expect(bad.isError).toBe(true);
+    expect((await store.readProject())?.brief?.kind).toBe("software");
+  });
+
   it("project_set then tokens_set with a failing contrast pair returns errors", async () => {
     await client.callTool({
       name: "project_set",

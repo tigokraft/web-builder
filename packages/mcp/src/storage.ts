@@ -30,6 +30,7 @@ import {
   GuardrailsFileSchema,
   IconsFileSchema,
   LogosFileSchema,
+  validateLandingPlan,
   validateLogos,
   type LogosFile,
   IconLicenseRequestSchema,
@@ -636,6 +637,12 @@ export class DesignStore {
           ...screens.map((sc) => ({ path: `screens.${sc.id}`, html: sc.html, marketing: (sc.profile ?? defaultProfile) === "marketing" })),
         ],
         await this.readLogos()
+      )
+    );
+    iconIssues.push(
+      ...validateLandingPlan(
+        screens.map((sc) => ({ id: sc.id, html: sc.html, marketing: (sc.profile ?? defaultProfile) === "marketing" })),
+        project?.brief
       )
     );
     for (const entry of icons?.icons ?? []) {

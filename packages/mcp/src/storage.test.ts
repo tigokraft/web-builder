@@ -460,6 +460,27 @@ describe("DesignStore", () => {
     expect(deriveKind("logos.json")).toBe("icons");
   });
 
+  it("validate runs the landing-plan check on marketing screens as warnings", async () => {
+    await store.writeGuardrails({ version: 1, layout: { profile: "marketing" } });
+    await store.upsertScreen({ id: "landing", name: "Landing", html: "<main><section data-section=\"hero\"></section></main>", components: [] });
+    await store.upsertScreen({ id: "app", name: "App", html: "<main></main>", components: [], profile: "dashboard" });
+    const plan = (r: Awaited<ReturnType<typeof store.validate>>) => r.components.issues.filter((i) => i.rule === "landing-plan");
+
+    const noBrief = await store.validate();
+    expect(plan(noBrief).length).toBeGreaterThan(0);
+    expect(plan(noBrief).every((i) => i.severity === "warning" && i.path.includes("landing"))).toBe(true);
+    expect(noBrief.components.ok).toBe(true);
+
+    await store.writeProject({ name: "X", platforms: ["web"], stage: "brief", inspiration: [], brief: { kind: "software", trade: "crm", audience: "teams", facts: [], people: [] } });
+    await store.upsertScreen({
+      id: "landing",
+      name: "Landing",
+      html: ["hero", "product", "pricing", "close"].map((s) => `<section data-section="${s}"></section>`).join(""),
+      components: [],
+    });
+    expect(plan(await store.validate())).toEqual([]);
+  });
+
   it("stage fonts with no tokens gives no missing-tokens issue", async () => {
     // Without project file
     const noProject = await store.validate();
