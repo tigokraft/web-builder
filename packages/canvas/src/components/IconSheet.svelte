@@ -3,10 +3,13 @@
   import { specimenPalette } from "../lib/fonts";
   import { KEYLINE_GRID, LIVE_AREA, customSetSummary, iconCards, libraryLabel, licenseStatusLabel, secondarySets, sizedSvg, sourceLabel } from "../lib/icons";
   import { uploadIcons } from "../lib/api";
+  import { TRADEMARK_NOTE } from "@design-agent/rules";
+  import { licenseRequestSource, logoCards } from "../lib/logos";
   import { droppedIconFiles, isIconUploadFile, sampleSvg, skippedByReason, uploadLicenseLabel } from "../lib/icon-upload";
 
   let icons = $derived(store.state?.icons ?? null);
   let licenseRequest = $derived(store.state?.iconLicenseRequest ?? null);
+  let logos = $derived(logoCards(store.state?.logos));
   let cards = $derived(iconCards(icons));
   let customCards = $derived(cards.filter((c) => c.custom));
   let libraryCards = $derived(cards.filter((c) => !c.custom));
@@ -75,7 +78,7 @@
         <span class="verdict-badge verdict-warn">{licenseRequest.license}</span>
       </header>
       <p class="section-note">
-        The agent wants to use {licenseRequest.name} ({licenseRequest.library.startsWith("upload-") ? `your upload in ${licenseRequest.package}` : `Iconify ${licenseRequest.library} ${licenseRequest.version}`}), but {licenseRequest.reason}.
+        The agent wants to use {licenseRequest.name} ({licenseRequestSource(licenseRequest)}), but {licenseRequest.reason}.
         Approve or request changes in the review bar.
       </p>
       <ul class="obligations">
@@ -296,6 +299,38 @@
         {/if}
       </section>
     </div>
+  {/if}
+
+  {#if logos.length > 0}
+    <section class="icon-section" aria-labelledby="logos-title">
+      <header class="section-heading">
+        <h2 class="section-title" id="logos-title">Logos</h2>
+        <span class="section-note">{logos.length}</span>
+      </header>
+      <p class="section-note">{TRADEMARK_NOTE} Marketing screens that show these logos carry this line.</p>
+      <div class="logo-grid">
+        {#each logos as logo (logo.ref)}
+          <article class="logo-card" data-target-kind="icon" data-target-id={logo.ref}>
+            <div class="logo-tile" style="background:{palette[store.theme].bg};color:{palette[store.theme].fg}">
+              {#if logo.svg}{@html logo.svg}{:else}<span class="missing">missing</span>{/if}
+              {#if logo.hex && logo.svg}<span class="logo-brand" style="color:{logo.hex}">{@html logo.svg}</span>{/if}
+            </div>
+            <span class="icon-name">{logo.title}</span>
+            <dl class="facts compact-facts">
+              <div><dt>Ref</dt><dd>{logo.ref}</dd></div>
+              <div><dt>Source</dt><dd>{logo.source}</dd></div>
+              <div>
+                <dt>License</dt>
+                <dd>{#if logo.licenseUrl}<a class="license-link" href={logo.licenseUrl} target="_blank" rel="noreferrer">{logo.license}</a>{:else}{logo.license}{/if}</dd>
+              </div>
+              {#if logo.hex}<div><dt>Brand colour</dt><dd>{logo.hex}</dd></div>{/if}
+              {#if logo.usage}<div><dt>Used for</dt><dd>{logo.usage}</dd></div>{/if}
+            </dl>
+            {#if logo.guidelines}<a class="license-link" href={logo.guidelines} target="_blank" rel="noreferrer">Brand guidelines</a>{/if}
+          </article>
+        {/each}
+      </div>
+    </section>
   {/if}
 
   <section class="icon-section uploads-section" aria-labelledby="icon-uploads-title">
@@ -754,6 +789,36 @@
     flex-direction: column;
     gap: var(--ui-space-1);
     min-width: 0;
+  }
+
+  .logo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: var(--ui-space-4);
+  }
+
+  .logo-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-2);
+    min-width: 0;
+  }
+
+  .logo-tile {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-4);
+    padding: var(--ui-space-4);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-md, 6px);
+  }
+
+  .logo-brand {
+    display: inline-flex;
+  }
+
+  .compact-facts {
+    font-size: var(--ui-font-size-sm);
   }
 
   .empty-icons {
