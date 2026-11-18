@@ -1448,7 +1448,7 @@ export function createServer({
     {
       title: "Search Icons",
       description:
-        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Iconify set ids work the same way. Results carry name, styles, tags and category.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
+        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Iconify set ids work the same way. Results carry name, styles, tags and category. In a custom set (library "custom") it lists the icons already drawn and, under toDraw, the queries to draw with icons_create; no coverage is needed.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
       inputSchema: {
         query: z.string().min(1).optional().describe("One search query"),
         queries: z
@@ -1555,7 +1555,7 @@ export function createServer({
     {
       title: "Add Icons",
       description:
-        'Add icons from the chosen library by exact name (find names with icons_search). Each icon is written to design/icons/<style>/<name>.svg with currentColor, the chosen stroke width and data-icon="library:name", and added to design/icons/sprite.svg (symbol id icon-<name>, or icon-<name>-<style> for the active style). The result returns the svg markup to inline in component html. Unknown names come back with suggestions. validate reports inline icons that were not added or come from another library.\nExample: {"names": ["house", "magnifying-glass", {"name": "house", "style": "fill", "usage": "active tab"}]}',
+        'Add icons from the chosen library by exact name (find names with icons_search). Each icon is written to design/icons/<style>/<name>.svg with currentColor, the chosen stroke width and data-icon="library:name", and added to design/icons/sprite.svg (symbol id icon-<name>, or icon-<name>-<style> for the active style). The result returns the svg markup to inline in component html. Unknown names come back with suggestions. validate reports inline icons that were not added or come from another library. A custom set has no library icons: draw them with icons_create.\nExample: {"names": ["house", "magnifying-glass", {"name": "house", "style": "fill", "usage": "active tab"}]}',
       inputSchema: {
         names: z
           .preprocess(
