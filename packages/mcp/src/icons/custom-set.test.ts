@@ -1,0 +1,80 @@
+import * as fsPromises from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DesignStore } from "../storage.js";
+import { fakeLoadIconSet } from "./fixtures.js";
+import { createIcon, setIcons, type IconToolDeps } from "./tools.js";
+
+const RECEIPT =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>';
+
+describe("custom icon sets", () => {
+  let root: string;
+  let store: DesignStore;
+  let deps: IconToolDeps;
+
+  beforeEach(async () => {
+    root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "design-agent-custom-set-"));
+    store = new DesignStore(root);
+    deps = { store, loadSet: fakeLoadIconSet(), bodyWeight: async () => 500, now: () => new Date("2026-11-18T00:00:00Z") };
+  });
+  afterEach(async () => {
+    await fsPromises.rm(root, { recursive: true, force: true });
+  });
+
+  const read = (rel: string) => fsPromises.readFile(path.join(root, rel), "utf-8");
+
+  it("takes corners from guardrails and the line from the body font", async () => {
+    await store.writeGuardrails({ version: 1, radius: { maxPx: 0 } });
+    const out = await setIcons(deps, { library: "custom", rationale: "No library matches the square, technical brand.", brief: { activeState: true } });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.summary).toContain("a custom stroke set with sharp corners and a 2px line");
+    expect(out.summary).toContain("sharp corners from radius.maxPx 0px; 2px line for body text at 500");
+    expect(await store.readIcons()).toMatchObject({
+      library: "custom",
+      origin: "custom",
+      name: "Custom icons",
+      style: "outline",
+      activeStyle: "solid",
+      strokeWidth: 2,
+      licenseStatus: "allowed",
+      styles: { outline: { kind: "stroke", corners: "sharp", strokeWidth: 2, strokeAdjustable: true }, solid: { kind: "fill", corners: "sharp" } },
+      verdict: "accept",
+    });
+    expect(await read("design/icons/LICENSE.txt")).toContain("the project owns them");
+  });
+
+  it("keeps a spec the agent passes, caps included", async () => {
+    const out = await setIcons(deps, {
+      library: "custom",
+      name: "Acme",
+      custom: { kind: "stroke", strokeWidth: 1.5, corners: "sharp", caps: "square" },
+      rationale: "Brand set.",
+      brief: {},
+    });
+    expect(out.ok).toBe(true);
+    expect((await store.readIcons())?.styles?.["outline"]).toEqual({ kind: "stroke", corners: "sharp", strokeWidth: 1.5, strokeAdjustable: true, caps: "square" });
+  });
+
+  it("refuses styles the set does not have and specs that reject", async () => {
+    const style = await setIcons(deps, { library: "custom", style: "regular", rationale: "x", brief: {} });
+    expect(style.ok).toBe(false);
+    await store.writeGuardrails({ version: 1, radius: { maxPx: 12 } });
+    const rejected = await setIcons(deps, { library: "custom", custom: { corners: "sharp" }, strokeWidth: 3, rationale: "x", brief: { strokeWidth: 1.5 } });
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.error).toContain("reject");
+  });
+
+  it("carries custom icons over from a library and drops its library icons", async () => {
+    expect((await setIcons(deps, { library: "lucide", rationale: "x", brief: {} })).ok).toBe(true);
+    const drawn = await createIcon(deps, { name: "receipt", description: "A paper receipt with three printed lines", queries: ["receipt", "invoice"], svg: RECEIPT });
+    expect(drawn.ok).toBe(true);
+    const out = await setIcons(deps, { library: "custom", custom: { corners: "rounded" }, rationale: "Moving to an own set.", brief: {} });
+    expect(out.ok).toBe(true);
+    const file = await store.readIcons();
+    expect(file?.icons.map((e) => [e.name, e.style, e.file])).toEqual([["receipt", "outline", "design/icons/custom/outline/receipt.svg"]]);
+    expect(await read("design/icons/custom/outline/receipt.svg")).toContain('stroke-width="2"');
+  });
+});

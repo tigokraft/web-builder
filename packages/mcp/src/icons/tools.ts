@@ -1,8 +1,13 @@
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
-import type { FontClass, IconBrief, IconEntry, IconLibrary, IconLicenseRequest, IconsFile, IconStyleSnapshot } from "@design-agent/rules";
+import type { CustomSetSpec, FontClass, IconBrief, IconEntry, IconLibrary, IconLicenseRequest, IconsFile, IconStyleSnapshot } from "@design-agent/rules";
 import {
   CUSTOM_ICON_NAME,
+  CUSTOM_SET_ID,
+  customSetBands,
+  customSetSpec,
+  customSetStyles,
+  scoreCustomSet,
   buildSprite,
   checkCustomIcon,
   customIconSource,
@@ -35,6 +40,8 @@ export interface IconToolDeps {
   libraries?: IconLibraries;
   /** Classes of the selected heading and body fonts. */
   fontClasses?: () => Promise<FontClass[]>;
+  /** Weight body text is set in, for a custom set's default line. */
+  bodyWeight?: () => Promise<number | undefined>;
   now?: () => Date;
 }
 
@@ -428,6 +435,10 @@ export interface SetIconsArgs {
   sizes?: number[];
   rationale: string;
   brief: IconBrief;
+  /** library "custom": what the set is drawn to; gaps come from guardrails and the body font. */
+  custom?: Partial<CustomSetSpec>;
+  /** library "custom": the set's display name. */
+  name?: string;
 }
 
 function iconFile(store: DesignStore, style: string, name: string): string {
@@ -654,7 +665,94 @@ async function carryCustomIcons(
   return { kept, dropped };
 }
 
+/** A set drawn entirely with icons_create, to a spec instead of a library's style. */
+async function setCustomIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<ToolOutcome> {
+  const previous = await deps.store.readIcons();
+  const brief = await briefFromDesign(deps, args.brief);
+  const input: Partial<CustomSetSpec> = {
+    ...(args.custom ?? {}),
+    ...(args.strokeWidth !== undefined && args.custom?.strokeWidth === undefined ? { strokeWidth: args.strokeWidth } : {}),
+  };
+  const { spec, sources } = customSetSpec(input, brief, await deps.bodyWeight?.());
+  const { style, activeStyle, styles } = customSetStyles(spec, brief.activeState === true || args.activeStyle !== undefined);
+  if (args.style !== undefined && args.style !== style) {
+    return fail(`a custom ${spec.kind} set's style is "${style}", not "${args.style}".`, 'Leave style out, or set custom.kind to "fill" for a solid set.');
+  }
+  if (args.activeStyle !== undefined && args.activeStyle !== activeStyle) {
+    return fail(
+      activeStyle ? `a custom set's active style is "${activeStyle}", not "${args.activeStyle}".` : "a filled custom set has no separate active style.",
+      "Leave activeStyle out; activeState in the brief adds a filled active style to a stroke set."
+    );
+  }
+  const name = args.name?.trim() || "Custom icons";
+  const result = scoreCustomSet(spec, brief, name);
+  if (result.verdict === "reject") {
+    return fail(
+      `the custom spec scored ${result.score} (reject): ${result.reasons.join("; ")}.`,
+      "Leave corners and strokeWidth out so they follow the guardrails and body font, or change the brief."
+    );
+  }
+
+  const customSources = await readCustomSources(deps.store, previous);
+  const dropped = (previous?.icons ?? []).filter((e) => !e.custom).map((e) => iconLabel(e.name, e.style, previous?.style));
+  await resetIconsDir(deps.store, `${name}: drawn for this project with icons_create; the project owns them.\n`);
+  const choice = { library: CUSTOM_SET_ID, style, activeStyle, strokeWidth: spec.strokeWidth, styles };
+  // Carried icons meet the fixed bands; icons_create switches to approved icons once there are enough.
+  const carried = await carryCustomIcons(deps.store, previous, customSources, choice, (s) => {
+    const snap = styles[s];
+    return snap && (snap.kind === "stroke" || snap.kind === "fill") ? customSetBands(snap.kind, snap.strokeWidth) : undefined;
+  });
+
+  const file: IconsFile = {
+    version: 1,
+    library: CUSTOM_SET_ID,
+    origin: "custom",
+    name,
+    style,
+    ...(activeStyle ? { activeStyle } : {}),
+    strokeWidth: spec.strokeWidth,
+    sizes: args.sizes && args.sizes.length > 0 ? [...new Set(args.sizes)].sort((a, b) => a - b) : DEFAULT_SIZES,
+    source: { package: CUSTOM_SET_ID, version: "1" },
+    styles,
+    license: "Project-owned",
+    licenseStatus: "allowed",
+    score: result.score,
+    verdict: result.verdict,
+    reasons: [...result.reasons, ...sources],
+    rationale: args.rationale.trim(),
+    icons: carried.kept,
+    setAt: (deps.now?.() ?? new Date()).toISOString(),
+  };
+  await deps.store.writeIcons(file);
+  if (carried.kept.length > 0) await writeSprite(deps.store, file);
+  await deps.store.writeIconLicenseRequest(null);
+
+  const caps = spec.caps ? `, ${spec.caps} caps` : "";
+  const warn = result.verdict === "warn" ? ` Warning: scored ${result.score} (warn); say why in the rationale.` : "";
+  const dropNote =
+    (dropped.length > 0 ? ` Dropped ${plural(dropped.length, "library icon")}: ${dropped.join(", ")}; draw replacements with icons_create.` : "") +
+    (carried.dropped.length > 0 ? ` Dropped ${plural(carried.dropped.length, "custom icon")} that break the spec: ${carried.dropped.map((d) => d.name).join(", ")}; redraw them.` : "");
+  return {
+    ok: true,
+    summary: `Icons set: ${name}, a custom ${spec.kind} set with ${spec.corners} corners${caps} and a ${spec.strokeWidth}px line${activeStyle ? `, "${activeStyle}" for active states` : ""} (${sources.join("; ") || "as given"}). Score ${result.score} (${result.verdict}).${warn}${dropNote} Draw every icon with icons_create; until 8 are approved at the kit gate they are checked against curated ${spec.kind} icon bands.`,
+    data: {
+      library: CUSTOM_SET_ID,
+      spec,
+      style,
+      ...(activeStyle ? { activeStyle } : {}),
+      sizes: file.sizes,
+      score: result.score,
+      verdict: result.verdict,
+      reasons: file.reasons,
+      kept: carried.kept.map((k) => iconLabel(k.name, k.style, style)),
+      ...(dropped.length > 0 ? { dropped } : {}),
+      ...(carried.dropped.length > 0 ? { customDropped: carried.dropped } : {}),
+    },
+  };
+}
+
 export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<ToolOutcome> {
+  if (args.library.trim().toLowerCase() === CUSTOM_SET_ID) return setCustomIcons(deps, args);
   const previousFile = await deps.store.readIcons();
   const resolved = await resolveLibrary(deps, args.library, pinnedFor(previousFile, args.library));
   if (!("library" in resolved)) return resolved;

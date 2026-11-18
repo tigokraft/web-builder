@@ -26,7 +26,9 @@ import type {
 import {
   ComponentSchema,
   CritiqueSchema,
+  CustomSetSpecSchema,
   CustomizeOperationsSchema,
+  bodyTextWeight,
   FontClassSchema,
   FontRoleSchema,
   FontVoiceSchema,
@@ -1350,6 +1352,10 @@ export function createServer({
       }
       return classes;
     },
+    bodyWeight: async () => {
+      const fonts = await store.readFonts();
+      return fonts ? bodyTextWeight(fonts.selection.body.files) : undefined;
+    },
   };
   const iconBriefSchema = {
     voice: z
@@ -1488,9 +1494,9 @@ export function createServer({
     {
       title: "Set Icon Library",
       description:
-        'Save the icon choice to design/icons.json: library, style, optional activeStyle (a filled style for selected states), strokeWidth (applied only to styles drawn with real strokes), sizes, and a rationale naming the libraries compared and rejected. Requires the approved fonts gate. A reject score is refused. Changing library or style re-renders added icons that exist in the new style and drops the rest. Writes the library license to design/icons/LICENSE.txt. An Iconify set is pinned to its npm version and integrity in icons.json; a CC BY set also writes design/icons/credits.json; a set whose license is not used without asking (copyleft, share-alike, non-commercial, unknown) is refused until the user approves it at await_review gate "icon-license".\nExample: {"library": "phosphor", "style": "regular", "activeStyle": "fill", "sizes": [16, 20, 24], "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the body text.", "voice": ["friendly"], "activeState": true}',
+        'Save the icon choice to design/icons.json: library, style, optional activeStyle (a filled style for selected states), strokeWidth (applied only to styles drawn with real strokes), sizes, and a rationale naming the libraries compared and rejected. Requires the approved fonts gate. A reject score is refused. Changing library or style re-renders added icons that exist in the new style and drops the rest. Writes the library license to design/icons/LICENSE.txt. An Iconify set is pinned to its npm version and integrity in icons.json; a CC BY set also writes design/icons/credits.json; a set whose license is not used without asking (copyleft, share-alike, non-commercial, unknown) is refused until the user approves it at await_review gate "icon-license". library "custom" starts a set drawn entirely with icons_create: pass custom with kind, strokeWidth, corners and caps, or leave them out so corners follow guardrails radius.maxPx and the line follows the body font weight (1.5px at 400, 2px at 500 to 600).\nExample: {"library": "phosphor", "style": "regular", "activeStyle": "fill", "sizes": [16, 20, 24], "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the body text.", "voice": ["friendly"], "activeState": true}',
       inputSchema: {
-        library: z.string().min(1).describe("Curated id (neat, lucide, phosphor, hugeicons, iconoir, tabler, lineicons) an Iconify set id from icons_libraries with query (mdi, material-symbols, fluent...), or an uploaded set (upload-<name>)"),
+        library: z.string().min(1).describe('Curated id (neat, lucide, phosphor, hugeicons, iconoir, tabler, lineicons), an Iconify set id from icons_libraries with query (mdi, material-symbols, fluent...), an uploaded set (upload-<name>), or "custom" for a set drawn with icons_create'),
         style: z.string().optional().describe("Default style id; omitted picks the best for the brief"),
         activeStyle: z.string().optional().describe("Style for selected or active states"),
         sizes: z
@@ -1498,6 +1504,10 @@ export function createServer({
           .optional()
           .describe("Icon sizes in px used by the product (default 16, 20, 24)"),
         rationale: z.string().min(1).describe("What was compared and rejected, and why"),
+        custom: CustomSetSpecSchema.partial()
+          .optional()
+          .describe('library "custom" only: kind (stroke or fill), strokeWidth, corners (rounded or sharp), caps (butt or square, sharp sets). Gaps come from guardrails radius.maxPx and the body font weight'),
+        name: z.string().optional().describe('library "custom" only: display name of the set'),
         ...iconBriefSchema,
       },
     },
@@ -1527,6 +1537,8 @@ export function createServer({
             ...(args.activeStyle ? { activeStyle: args.activeStyle } : {}),
             ...(args.strokeWidth !== undefined ? { strokeWidth: args.strokeWidth } : {}),
             ...(args.sizes ? { sizes: args.sizes } : {}),
+            ...(args.custom ? { custom: args.custom } : {}),
+            ...(args.name !== undefined ? { name: args.name } : {}),
             rationale: args.rationale,
             brief: iconBrief(args),
           })
