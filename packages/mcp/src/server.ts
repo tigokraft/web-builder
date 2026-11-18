@@ -1448,7 +1448,7 @@ export function createServer({
     {
       title: "Search Icons",
       description:
-        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Iconify set ids work the same way. Results carry name, styles, tags and category. In a custom set (library "custom") it lists the icons already drawn and, under toDraw, the queries to draw with icons_create; no coverage is needed.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
+        'Search icons by name, tag and category in the chosen library and its secondary sets, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Iconify set ids work the same way. Results carry name, styles, tags and category. In a custom set (library "custom") it lists the icons already drawn and, under toDraw, the queries to draw with icons_create; no coverage is needed.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
       inputSchema: {
         query: z.string().min(1).optional().describe("One search query"),
         queries: z
