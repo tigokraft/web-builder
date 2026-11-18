@@ -115,7 +115,7 @@ Compose screens exclusively from approved kit components. Pass `screen.profile` 
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
 ### 9. Build
-Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Use the added icons from `design/icons/` (files or `sprite.svg`) or the library's framework package at the version in `design/icons.json`, and ship `design/icons/LICENSE.txt`. Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation.
+Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). Use the added icons from `design/icons/` (files or `sprite.svg`) or the library's framework package at the version in `design/icons.json`, and the logos from `design/logos/`. Ship `design/icons/LICENSE.txt` and put the entries of `design/icons/credits.json` and `design/logos/credits.json` in the product's credits. Implement components and screens in the project framework. Add preview routes so the canvas can iframe real components. Keep `validate` passing throughout implementation.
 - **Tools**: Call `export` with target format (`css`, `tailwind`, `swift`, `compose`). Call `validate`.
 - **Exit Condition**: UI implementation matches screens, preview routes load in canvas iframes, and `validate` passes.
 
@@ -174,6 +174,7 @@ Continue without the server only if the user says to. Then manage files and gate
   - `design/fonts.json`
   - `design/fonts/` (catalog downloads; `custom/` for customized fonts; `uploads/` and `uploads.json` for user fonts)
   - `design/icons.json` and `design/icons/` (one SVG per added icon, `custom/` for drawn icons, `sprite.svg`, the library license, `sources/` for uploaded sets)
+  - `design/logos.json` and `design/logos/` (one SVG per added logo, `credits.json`)
   - `design/tokens.json` (in W3C DTCG format)
   - `design/components.json`
   - `design/screens/`
