@@ -174,12 +174,33 @@ Custom icons are saved to `design/icons/custom/<style>/<name>.svg` with `data-ic
 
 `validate` checks components and screens:
 
-- `icon-mixed-library` (error): a `data-icon` from another library.
+- `icon-mixed-library` (error): a `data-icon` from a library that is neither the chosen one nor a listed secondary set.
 - `icon-unknown` (error): an icon that was not added with `icons_add`, or a `custom:` icon not created with `icons_create`.
 - `custom-icon-*` (error): a custom icon file that breaks a drawing rule.
 - `custom-icon-unlabeled` (error): a button or link whose only content is a custom icon.
 - `icons-not-set` (error): icons used before `icons_set`.
-- `icon-unregistered` (warning): an inline `<svg>` without `data-icon` or `data-allow-svg`.
+- `icon-unregistered` (warning): an inline `<svg>` without `data-icon`, `data-logo` or `data-allow-svg`.
+- `logo-unknown` (error): a `data-logo` that was not added with `logos_add`.
+- `logo-trademark` (error): a marketing screen (screen `profile`, else guardrails `layout.profile`) that shows logos without a visible line containing "trademark".
+
+## Logos
+
+Brand and tool logos are not icons: they are added one at a time with `logos_search` and `logos_add`, never drawn with `icons_create` and never imitated. Use them only for integrations, tools, payment methods and partners the product really works with.
+
+- Two CC0 sources, pinned on npm by version and integrity:
+  - `simple-icons` (Simple Icons): one-colour marks on the 24 grid, with the brand hex and a link to the brand's guidelines.
+  - `logos` (SVG Logos by Gil Barbara): full colour. Names ending in `-icon` are the mark alone; the rest include the wordmark.
+- Refs read `source:name` (`simple-icons:stripe`, `logos:github-icon`). A plain name is looked up in `simple-icons`, then `logos`.
+- A few Simple Icons marks carry a license of their own:
+  - CC BY marks are credited.
+  - GPL, share-alike, non-commercial and brand-specific terms go through `await_review` gate `icon-license`, one logo at a time.
+- Files go to `design/logos/<source>/<name>.svg`, the list to `design/logos.json`, and `design/logos/credits.json` records each logo's source, version, license, guidelines and the trademark note.
+- The returned `svg` carries `class="logo"`, `data-logo`, `role="img"` and `aria-label` with the brand name (pass `title` when the source spells it differently, for example `GitHub`).
+- Mono logos take `currentColor` and sit square at 24px; set `color` to the brand hex only where the brand's colour belongs.
+- Colour logos are 24px high at their own proportions. Size them by height, never stretch or recolour them, and keep clear space around them as each brand's guidelines ask.
+- Logos in a row share one height (marks) or one cap height (wordmarks), and one treatment: all mono or all colour.
+- A marketing screen that shows logos carries a visible trademark line, for example "All product names, logos and brands are trademarks of their respective owners. Their use does not imply endorsement."
+- `icons_set` refuses `simple-icons` and `logos` as icon libraries.
 
 ## Changing the choice
 
