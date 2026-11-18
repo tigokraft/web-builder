@@ -65,6 +65,8 @@ import { fetchFontSources, type FetchFontSources } from "./fonts/source.js";
 import { customizeFonts, uploadFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
 import { readUploads } from "./fonts/upload.js";
 import { createIconSource, type LoadIconSet } from "./icons/source.js";
+import { createLogoSource, type LoadLogoSet } from "./logos/source.js";
+import { addLogos, searchLogos } from "./logos/tools.js";
 import { addIcons, createIcon, listIconLibraries, searchIcons, setIcons, uploadIcons, type IconToolDeps } from "./icons/tools.js";
 import { fontsHash, guardrailsHash, iconLicenseHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
@@ -89,6 +91,7 @@ export interface ServerContext {
   downloadFonts?: DownloadFonts;
   fetchFontSources?: FetchFontSources;
   loadIconSet?: LoadIconSet;
+  loadLogoSet?: LoadLogoSet;
 }
 
 export function isRecord(val: unknown): val is Record<string, unknown> {
@@ -330,6 +333,7 @@ export function createServer({
   downloadFonts = downloadFontFamily,
   fetchFontSources: fetchSources = fetchFontSources,
   loadIconSet = createIconSource(),
+  loadLogoSet = createLogoSource(),
 }: ServerContext): McpServer {
   const catalogFamilies = (): FontRecord[] =>
     (fontCatalog ?? getFontCatalog()).families;
@@ -1643,6 +1647,97 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to create icon: ${message}`);
+      }
+    }
+  );
+
+  // Logos: brand and tool marks, never drawn, never counted as icons.
+  const logoToolDeps = { store, loadLogos: loadLogoSet };
+
+  server.registerTool(
+    "logos_search",
+    {
+      title: "Search Logos",
+      description:
+        'Search brand and tool logos by name, title and alias in Simple Icons (simple-icons: one-colour marks with the brand hex and guidelines) and SVG Logos by Gil Barbara (logos: full colour; names ending in -icon are the mark alone, others include the wordmark). Both are CC0 npm packages pinned by version and integrity; a few Simple Icons marks carry a license of their own (licenseStatus shows it). Use logos only for integrations, tools and partners the product really works with. Results carry ref ("source:name") to pass to logos_add, title, variant, width, height, hex and license.\nExample: {"queries": ["stripe", "github", "slack"]}',
+      inputSchema: {
+        query: z.string().min(1).optional().describe("One brand or tool name"),
+        queries: z
+          .preprocess(stringList, z.array(z.string().min(1)))
+          .optional()
+          .describe("Several brand or tool names"),
+        sources: z
+          .preprocess(stringList, z.array(z.enum(["simple-icons", "logos"])))
+          .optional()
+          .describe("simple-icons, logos, or both (default)"),
+        limit: z.number().int().positive().max(20).optional().describe("Results per query"),
+        includeSvg: z.boolean().optional().describe("Return each result's SVG"),
+      },
+    },
+    async (args) => {
+      try {
+        const queries = [...(args.query ? [args.query] : []), ...(args.queries ?? [])];
+        if (queries.length === 0) return formatError("Failed to search logos: pass query or queries.", [], 'Pass {"query": "stripe"}.');
+        return toolOutcome(
+          await searchLogos(logoToolDeps, {
+            queries,
+            ...(args.sources ? { sources: args.sources } : {}),
+            ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            ...(args.includeSvg ? { includeSvg: true } : {}),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to search logos: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "logos_add",
+    {
+      title: "Add Logos",
+      description:
+        'Add logos by ref from logos_search ("simple-icons:stripe", "logos:github-icon"); a plain name is looked up in simple-icons, then logos. Each is written to design/logos/<source>/<name>.svg, recorded in design/logos.json and design/logos/credits.json (source, version, license, guidelines, trademark note), and returned as svg markup with class="logo", data-logo="source:name", role="img" and aria-label (pass title when the brand spells its name differently). Mono logos take currentColor (set the brand hex as color when the brand needs it); colour logos keep their colours and proportions, 24px high. A logo whose own license is not used without asking goes through await_review gate "icon-license". validate reports logos that were not added, and marketing screens that show logos without a visible trademark line. Never draw a logo or a look-alike with icons_create.\nExample: {"names": ["simple-icons:stripe", {"name": "logos:github-icon", "title": "GitHub", "usage": "integrations grid"}]}',
+      inputSchema: {
+        names: z
+          .preprocess(
+            (v) => {
+              if (typeof v !== "string") return v;
+              const parsed = jsonList(v);
+              return typeof parsed === "string" ? stringList(parsed) : parsed;
+            },
+            z.array(
+              z.union([
+                z.string().min(1),
+                z.object({
+                  name: z.string().min(1),
+                  source: z.enum(["simple-icons", "logos"]).optional(),
+                  title: z.string().optional(),
+                  usage: z.string().optional(),
+                }),
+              ])
+            )
+          )
+          .describe('Logo refs or names, or {name, source, title, usage} objects'),
+      },
+    },
+    async (args) => {
+      try {
+        const requests = args.names.map((n) =>
+          typeof n === "string"
+            ? { name: n }
+            : {
+                name: n.name,
+                ...(n.source ? { source: n.source } : {}),
+                ...(n.title ? { title: n.title } : {}),
+                ...(n.usage ? { usage: n.usage } : {}),
+              }
+        );
+        return toolOutcome(await addLogos(logoToolDeps, requests));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to add logos: ${message}`);
       }
     }
   );
