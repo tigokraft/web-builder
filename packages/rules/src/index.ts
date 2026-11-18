@@ -26,3 +26,4 @@ export * from "./icons/license.js";
 export * from "./icons/measure.js";
 export * from "./icons/upload.js";
 export * from "./icons/custom-set.js";
+export * from "./icons/match.js";
