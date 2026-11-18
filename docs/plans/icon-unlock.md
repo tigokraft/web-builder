@@ -60,10 +60,14 @@ Each phase is one PR, merged before the next starts: they all touch `tools.ts`, 
   - `data-logo` reads `source:name`.
   - Logos with their own non-permissive license (225 in Simple Icons carry one) go through the `icon-license` gate one at a time; the rest of a batch is still added.
 
-### 6. Skill and an end-to-end run
+### 6. Skill and an end-to-end run (done 2026-11-18)
 
 - `skill/references/icons.md` and `tool-calls.md` updated in each phase; this phase rereads both end to end.
 - Run 8, three briefs: an Iconify set outside the 7 (Material Symbols Rounded), a fully custom set, an uploaded set with a secondary set.
+- As built:
+  - Reread: `icons.md` now opens with every kind of set, Licenses is its own section, and the change-of-library rules live once under "Changing the choice". `tool-calls.md` documents `secondary` on `icons_set` and `held` on `logos_add`.
+  - Run 8 (Sonnet, $5 cap each, run in parallel): Shiftly on Material Symbols outline-rounded with filled rounded for the active rail, plus three colour logos and a footer trademark line ($4.44, 20 min); Kiln on a custom sharp 1.5px set of 12 icons ($2.77, 12 min); Pawpoint on its uploaded set with Lucide as the secondary ($3.78, 16 min). All gates passed; Pawpoint needed one kit round.
+  - Fixed from the run: simple glyphs (check, close, plus, arrows, chevrons, dots) were refused on size, density and balance that every library's own glyphs fail, so the custom set drew a boxed check and an oversized close; `icons_create` refusals returned an empty `issues` list; `icons_add` now names the primary's icon when a secondary icon with the same name is added.
 
 ## Risks
 
