@@ -189,7 +189,7 @@ Add the user's own SVG set from `path`: a folder, a `.zip` or one `.svg`, relati
 
 ## icons_search
 
-Search the chosen library, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result. `includeSvg: true` adds each result's `svg` (at most 5 per query) as reference geometry for `icons_create`. In a custom set, results are the icons already drawn, and `toDraw` lists queries to draw with `icons_create`.
+Search the chosen library and its secondary sets, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result. `includeSvg: true` adds each result's `svg` (at most 5 per query) as reference geometry for `icons_create`. In a custom set, results are the icons already drawn, and `toDraw` lists queries to draw with `icons_create`.
 
 ```json
 {
@@ -225,13 +225,23 @@ A custom set, drawn entirely with `icons_create`. Leave out any part of `custom`
 }
 ```
 
-## icons_add
-
-Add icons by exact name from `icons_search`. Plain names use the chosen style; objects take `style` (the chosen style or `activeStyle`) and `usage`. Returns each icon's `svg` markup to inline, and `missing` names with `suggestions`. Writes `design/icons/<style>/<name>.svg` and `design/icons/sprite.svg`.
+A library with a secondary set for the icons it lacks. The set must measure like the default style; a refusal names each gap:
 
 ```json
 {
-  "names": ["house", "magnifying-glass", { "name": "house", "style": "fill", "usage": "active tab" }]
+  "library": "lucide",
+  "secondary": ["tabler"],
+  "rationale": "Lucide covers 24 of 28 concepts and matches the 500-weight body text. Tabler outline draws the same 2px round line and has the four missing ones."
+}
+```
+
+## icons_add
+
+Add icons by exact name from `icons_search`. Plain names use the chosen style; objects take `style` (the chosen style or `activeStyle`) and `usage`. `"set:name"` or `set` takes the icon from a secondary set. Returns each icon's `svg` markup to inline, and `missing` names with `suggestions` (secondary sets that have a missing name come first). Writes `design/icons/<style>/<name>.svg` (`design/icons/<set>/<style>/<name>.svg` for a secondary set) and `design/icons/sprite.svg`.
+
+```json
+{
+  "names": ["house", "magnifying-glass", { "name": "house", "style": "fill", "usage": "active tab" }, "tabler:rocket"]
 }
 ```
 
