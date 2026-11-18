@@ -20,6 +20,8 @@ export function targetForGate(
       return { view: "tokens", selection: null };
     case "kit":
       return { view: "kit", selection: null };
+    case "icon-license":
+      return { view: "icons", selection: null };
     case "screens": {
       const first = screens[0];
       return {

@@ -376,6 +376,7 @@ export async function startHttpServer(
           }
         }
         const icons = iconsFile ? { file: iconsFile, svgs: iconSvgs } : null;
+        const iconLicenseRequest = await store.readIconLicenseRequest();
 
         const renders = renderIndex.entries.map((entry) => {
           if (entry.file) {
@@ -425,6 +426,7 @@ export async function startHttpServer(
           fontsStatus,
           fontUploads,
           icons,
+          iconLicenseRequest,
           critiques,
           renders,
           currentHashes,

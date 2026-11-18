@@ -1,23 +1,25 @@
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
-import type { FontClass, IconBrief, IconEntry, IconLibrary, IconsFile } from "@design-agent/rules";
+import type { FontClass, IconBrief, IconEntry, IconLibrary, IconLicenseRequest, IconsFile, IconStyleSnapshot } from "@design-agent/rules";
 import {
   CUSTOM_ICON_NAME,
   buildSprite,
   checkCustomIcon,
   customIconSource,
   customSpecFor,
+  iconLicensePolicy,
   referenceStats,
-  getIconLibraries,
   getIconLibrary,
   getIconStyle,
   normalizeSvg,
   rankIconLibraries,
   scoreIconLibrary,
 } from "@design-agent/rules";
+import { iconLicenseHash } from "../guardrails-hash.js";
 import type { CustomIconCheck, CustomIconSpec, Issue } from "@design-agent/rules";
 import type { DesignStore } from "../storage.js";
 import type { IconRecord, IconSet } from "./adapters.js";
+import { createIconLibraries, IconLibraryError, type IconLibraries, type ResolvedLibrary } from "./libraries.js";
 import type { LoadIconSet } from "./source.js";
 
 export type ToolOutcome =
@@ -27,6 +29,8 @@ export type ToolOutcome =
 export interface IconToolDeps {
   store: DesignStore;
   loadSet: LoadIconSet;
+  /** Resolves curated libraries and Iconify sets; defaults to curated plus Iconify over loadSet. */
+  libraries?: IconLibraries;
   /** Classes of the selected heading and body fonts. */
   fontClasses?: () => Promise<FontClass[]>;
   now?: () => Date;
@@ -34,7 +38,7 @@ export interface IconToolDeps {
 
 const DEFAULT_SIZES = [16, 20, 24];
 
-function fail(error: string, instruction: string): ToolOutcome {
+function fail(error: string, instruction: string): Extract<ToolOutcome, { ok: false }> {
   return { ok: false, error, instruction };
 }
 
@@ -62,27 +66,96 @@ export async function briefFromDesign(deps: IconToolDeps, brief: IconBrief): Pro
   return out;
 }
 
+const librariesCache = new WeakMap<IconToolDeps, IconLibraries>();
+
+function librariesOf(deps: IconToolDeps): IconLibraries {
+  if (deps.libraries) return deps.libraries;
+  let libs = librariesCache.get(deps);
+  if (!libs) {
+    libs = createIconLibraries({ loadSet: deps.loadSet });
+    librariesCache.set(deps, libs);
+  }
+  return libs;
+}
+
+/** Resolves a library, turning a refusal into a tool error. */
+async function resolveLibrary(
+  deps: IconToolDeps,
+  id: string,
+  pinned?: IconsFile["source"]
+): Promise<ResolvedLibrary | Extract<ToolOutcome, { ok: false }>> {
+  try {
+    return await librariesOf(deps).resolve(id, pinned);
+  } catch (err: unknown) {
+    if (err instanceof IconLibraryError) return { ok: false, error: err.message, instruction: err.instruction };
+    throw err;
+  }
+}
+
+/** The pinned version icons.json locked, when the id names the chosen library. */
+function pinnedFor(file: IconsFile | null, id: string): IconsFile["source"] | undefined {
+  return file && file.library === id.trim().toLowerCase() && file.origin === "iconify" ? file.source : undefined;
+}
+
+function styleList(lib: IconLibrary): string[] {
+  return lib.styles.map(
+    (s) => `${s.id} (${s.kind}, ${s.corners}${s.cornersEstimated ? " est." : ""}, ${s.strokeWidth}px${s.strokeAdjustable ? "" : " fixed"}, ${s.count})`
+  );
+}
+
 // ---------- icons_libraries ----------
 
-export async function listIconLibraries(deps: IconToolDeps, brief: IconBrief, limit = 7): Promise<ToolOutcome> {
+const ICONIFY_MEASURED_MAX = 5;
+
+export async function listIconLibraries(deps: IconToolDeps, brief: IconBrief, limit = 7, query?: string): Promise<ToolOutcome> {
   const full = await briefFromDesign(deps, brief);
-  const ranked = rankIconLibraries(full).slice(0, limit);
-  const byId = new Map(getIconLibraries().map((l) => [l.id, l]));
-  const libraries = ranked.map((r) => {
-    const lib = byId.get(r.library) as IconLibrary;
+  if (query === undefined || query.trim() === "") {
+    const ranked = rankIconLibraries(full).slice(0, limit);
+    const libraries = ranked.map((r) => {
+        const lib = getIconLibrary(r.library);
+        return {
+          ...r,
+          license: lib?.license.id,
+          styles: lib ? styleList(lib) : [],
+          packages: lib?.packages,
+          notes: lib?.notes,
+        };
+      });
+    const top = ranked[0];
     return {
-      ...r,
+      ok: true,
+      summary: `Ranked ${plural(ranked.length, "curated icon library")}.${top ? ` Top: ${top.name} ${top.style} (${top.score}, ${top.verdict}).` : ""} Pass "query" to search about 280 more Iconify sets. Check coverage with icons_search before icons_set.`,
+      data: { brief: full, libraries },
+    };
+  }
+
+  const matches = await librariesOf(deps).search(query, Math.max(limit, ICONIFY_MEASURED_MAX * 4));
+  const measured = matches.slice(0, Math.min(limit, ICONIFY_MEASURED_MAX));
+  const libraries = [];
+  for (const m of measured) {
+    const resolved = await resolveLibrary(deps, m.prefix);
+    if (!("library" in resolved)) {
+      libraries.push({ library: m.prefix, name: m.name, error: resolved.error });
+      continue;
+    }
+    const lib = resolved.library;
+    const score = scoreIconLibrary(lib, full);
+    libraries.push({
+      ...score,
       license: lib.license.id,
-      styles: lib.styles.map((s) => `${s.id} (${s.kind}, ${s.corners}, ${s.strokeWidth}px, ${s.count})`),
+      licenseStatus: m.licenseStatus,
+      styles: styleList(lib),
       packages: lib.packages,
       notes: lib.notes,
-    };
-  });
-  const top = ranked[0];
+    });
+  }
+  libraries.sort((a, b) => ("score" in b ? b.score : -1) - ("score" in a ? a.score : -1));
+  const more = matches.slice(measured.length).map((m) => ({ library: m.prefix, name: m.name, total: m.total, license: m.license, licenseStatus: m.licenseStatus, ...(m.category ? { category: m.category } : {}) }));
+  const needsApproval = libraries.filter((l) => "licenseStatus" in l && l.licenseStatus === "approval").map((l) => l.library);
   return {
     ok: true,
-    summary: `Ranked ${plural(ranked.length, "icon library")}.${top ? ` Top: ${top.name} ${top.style} (${top.score}, ${top.verdict}).` : ""} Check coverage with icons_search before icons_set.`,
-    data: { brief: full, libraries },
+    summary: `Found ${plural(matches.length, "Iconify set")} for "${query}"; measured and scored ${plural(measured.length, "set")}.${needsApproval.length > 0 ? ` ${needsApproval.join(", ")} need the user's license approval (icons_set asks for it).` : ""} Pass a set id from "more" in another query to score it. Check coverage with icons_search before icons_set.`,
+    data: { brief: full, query, libraries, ...(more.length > 0 ? { more } : {}) },
   };
 }
 
@@ -203,24 +276,16 @@ export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Pr
   if (ids.length === 0) {
     return fail("no icon library chosen yet.", 'Pass "libraries" (for example ["lucide", "tabler"]) or call icons_set first.');
   }
-  const libraries: IconLibrary[] = [];
+  const libraries: ResolvedLibrary[] = [];
   for (const id of ids) {
-    const lib = getIconLibrary(id);
-    if (!lib) {
-      return fail(
-        `unknown icon library "${id}".`,
-        `Use one of: ${getIconLibraries()
-          .map((l) => l.id)
-          .join(", ")}.`
-      );
-    }
-    libraries.push(lib);
+    const resolved = await resolveLibrary(deps, id, pinnedFor(chosen, id));
+    if (!("library" in resolved)) return resolved;
+    libraries.push(resolved);
   }
   const limit = Math.min(args.limit ?? (args.queries.length > 1 ? 3 : 10), args.includeSvg ? 5 : 50);
   const results: Record<string, Record<string, IconMatch[]>> = {};
   const misses: string[] = [];
-  for (const lib of libraries) {
-    const set = await deps.loadSet(lib);
+  for (const { library: lib, set } of libraries) {
     const style = args.style ?? (chosen?.library === lib.id ? chosen.style : undefined);
     const pool = style ? set.icons.filter((i) => i.svg[style] !== undefined) : set.icons;
     const perQuery: Record<string, IconMatch[]> = {};
@@ -242,7 +307,7 @@ export async function searchIcons(deps: IconToolDeps, args: SearchIconsArgs): Pr
   const total = Object.values(results).reduce((n, r) => n + Object.values(r).reduce((m, l) => m + l.length, 0), 0);
   return {
     ok: true,
-    summary: `Found ${plural(total, "icon")} for ${plural(args.queries.length, "query")} in ${libraries.map((l) => l.id).join(", ")}.${misses.length > 0 ? ` No match: ${misses.join("; ")}.` : ""}`,
+    summary: `Found ${plural(total, "icon")} for ${plural(args.queries.length, "query")} in ${libraries.map((l) => l.library.id).join(", ")}.${misses.length > 0 ? ` No match: ${misses.join("; ")}.` : ""}`,
     data: { results, ...(misses.length > 0 ? { noMatch: misses } : {}) },
   };
 }
@@ -333,11 +398,14 @@ function renderIcon(lib: IconLibrary, rec: IconRecord, style: string, strokeWidt
   const raw = rec.svg[style];
   if (raw === undefined) throw new Error(`"${rec.name}" has no "${style}" style`);
   const meta = getIconStyle(lib, style);
+  const vb = raw.match(/viewBox="([^"]*)"/)?.[1]?.trim().split(/[\s,]+/).map(Number) ?? [];
+  const units = Math.max(vb[2] || 24, vb[3] || 24);
   return normalizeSvg(raw, {
     library: lib.id,
     name: rec.name,
     adjustable: meta?.strokeAdjustable ?? false,
     strokeWidth,
+    ...(lib.origin === "iconify" && units !== 24 ? { strokeScale: units / 24 } : {}),
   });
 }
 
@@ -351,16 +419,69 @@ async function writeSprite(store: DesignStore, file: IconsFile): Promise<void> {
   await fsPromises.writeFile(path.join(store.designDir, "icons", "sprite.svg"), buildSprite(entries), "utf-8");
 }
 
-export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<ToolOutcome> {
-  const lib = getIconLibrary(args.library);
-  if (!lib) {
+function snapshot(lib: IconLibrary, ids: Array<string | undefined>): Record<string, IconStyleSnapshot> {
+  const out: Record<string, IconStyleSnapshot> = {};
+  for (const id of ids) {
+    const s = id === undefined ? undefined : getIconStyle(lib, id);
+    if (!s) continue;
+    out[s.id] = {
+      kind: s.kind,
+      corners: s.corners,
+      strokeWidth: s.strokeWidth,
+      strokeAdjustable: s.strokeAdjustable,
+      ...(s.cornersEstimated ? { cornersEstimated: true } : {}),
+    };
+  }
+  return out;
+}
+
+type LicenseCheck =
+  | { ok: true; status: NonNullable<IconsFile["licenseStatus"]>; obligations: string[] }
+  | Extract<ToolOutcome, { ok: false }>;
+
+/**
+ * Iconify sets follow the license policy: permissive sets are used, CC BY with credits,
+ * anything else only after the user approves it at the icon-license gate.
+ */
+async function checkLicense(deps: IconToolDeps, lib: IconLibrary): Promise<LicenseCheck> {
+  if (lib.origin !== "iconify") return { ok: true, status: "allowed", obligations: [] };
+  const policy = iconLicensePolicy(lib.license.id, lib.license.id);
+  if (policy.status !== "approval") return { ok: true, status: policy.status, obligations: policy.obligations };
+
+  const request: IconLicenseRequest = {
+    library: lib.id,
+    name: lib.name,
+    package: lib.source.package,
+    version: lib.source.version,
+    license: lib.license.id,
+    ...(lib.license.url ? { licenseUrl: lib.license.url } : {}),
+    reason: policy.reason,
+    obligations: policy.obligations,
+    requestedAt: (deps.now?.() ?? new Date()).toISOString(),
+  };
+  const hash = iconLicenseHash(request);
+  const reviews = (await deps.store.readComments()).reviews;
+  const latest = [...reviews].reverse().find((r) => r.gate === "icon-license" && r.status === "submitted" && r.subjectHash === hash);
+  if (latest?.decision === "approved") return { ok: true, status: "approved", obligations: policy.obligations };
+  if (latest?.decision === "changes") {
     return fail(
-      `unknown icon library "${args.library}".`,
-      `Use one of: ${getIconLibraries()
-        .map((l) => l.id)
-        .join(", ")}.`
+      `the user declined the ${lib.license.id} license of ${lib.name} (${lib.id}).`,
+      "Pick another icon set: call icons_libraries, or ask in a canvas comment reply what the user wants instead."
     );
   }
+  const pending = await deps.store.readIconLicenseRequest();
+  if (!pending || iconLicenseHash(pending) !== hash) await deps.store.writeIconLicenseRequest(request);
+  return fail(
+    `${lib.name} (${lib.id}) is licensed ${lib.license.id}: ${policy.reason}. Using it needs the user's approval.`,
+    'Call await_review with gate "icon-license"; the request is on the canvas Icons board. Call icons_set again once it is approved, or pick another set.'
+  );
+}
+
+export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<ToolOutcome> {
+  const previousFile = await deps.store.readIcons();
+  const resolved = await resolveLibrary(deps, args.library, pinnedFor(previousFile, args.library));
+  if (!("library" in resolved)) return resolved;
+  const { library: lib, set } = resolved;
   for (const id of [args.style, args.activeStyle]) {
     if (id !== undefined && !getIconStyle(lib, id)) {
       return fail(`${lib.name} has no "${id}" style.`, `Use one of: ${lib.styles.map((s) => s.id).join(", ")}.`);
@@ -386,8 +507,9 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
       ? ` ${lib.name} ${style.id} has a fixed ${style.strokeWidth}px line; strokeWidth ${args.strokeWidth} was not applied.`
       : "";
 
-  const set = await deps.loadSet(lib);
-  const previous = await deps.store.readIcons();
+  const license = await checkLicense(deps, lib);
+  if (!license.ok) return license;
+  const previous = previousFile;
   const kept: IconEntry[] = [];
   const dropped: string[] = [];
   const customPrev = previous?.icons.filter((e) => e.custom) ?? [];
@@ -417,6 +539,10 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   await fsPromises.rm(iconsDir, { recursive: true, force: true });
   await fsPromises.mkdir(iconsDir, { recursive: true });
   await fsPromises.writeFile(path.join(iconsDir, "LICENSE.txt"), set.license || `${lib.name}: ${lib.license.id}\n`, "utf-8");
+  if (license.status === "attribution" || license.status === "approved") {
+    const credits = [{ set: lib.name, id: lib.id, license: lib.license.id, ...(lib.license.url ? { licenseUrl: lib.license.url } : {}), homepage: lib.homepage }];
+    await fsPromises.writeFile(path.join(iconsDir, "credits.json"), JSON.stringify(credits, null, 2) + "\n", "utf-8");
+  }
   const byName = new Map(set.icons.map((i) => [i.name, i]));
   for (const entry of kept) {
     const rec = byName.get(entry.name) as IconRecord;
@@ -426,7 +552,8 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   }
 
   // Custom icons follow the new choice only if they still pass its style rules.
-  const choice = { library: lib.id, style: style.id, activeStyle: result.activeStyle, strokeWidth };
+  const styles = snapshot(lib, [style.id, result.activeStyle]);
+  const choice = { library: lib.id, style: style.id, activeStyle: result.activeStyle, strokeWidth, styles };
   const customDropped: Array<{ name: string; reason: string }> = [];
   for (const entry of customPrev) {
     const wanted = entry.style === previous?.style ? style.id : entry.style === previous?.activeStyle ? result.activeStyle : undefined;
@@ -453,12 +580,22 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   const file: IconsFile = {
     version: 1,
     library: lib.id,
+    ...(lib.origin === "iconify" ? { origin: "iconify" as const } : {}),
+    name: lib.name,
     style: style.id,
     ...(result.activeStyle ? { activeStyle: result.activeStyle } : {}),
     strokeWidth,
     sizes: args.sizes && args.sizes.length > 0 ? [...new Set(args.sizes)].sort((a, b) => a - b) : DEFAULT_SIZES,
-    source: { package: lib.source.package, version: lib.source.version },
+    source: {
+      package: lib.source.package,
+      version: lib.source.version,
+      ...(lib.origin === "iconify" ? { tarball: lib.source.tarball, integrity: lib.source.integrity } : {}),
+    },
+    styles,
     license: lib.license.id,
+    licenseStatus: license.status,
+    ...(lib.license.url ? { licenseUrl: lib.license.url } : {}),
+    ...(license.obligations.length > 0 ? { obligations: license.obligations } : {}),
     score: result.score,
     verdict: result.verdict,
     reasons: result.reasons,
@@ -468,6 +605,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   };
   await deps.store.writeIcons(file);
   if (kept.length > 0) await writeSprite(deps.store, file);
+  if (lib.origin === "iconify") await deps.store.writeIconLicenseRequest(null);
 
   const warn = result.verdict === "warn" ? ` Warning: scored ${result.score} (warn); say why in the rationale.` : "";
   const dropNote =
@@ -487,7 +625,14 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
       score: result.score,
       verdict: result.verdict,
       reasons: result.reasons,
-      license: { id: lib.license.id, notes: lib.license.notes, file: "design/icons/LICENSE.txt" },
+      license: {
+        id: lib.license.id,
+        status: license.status,
+        notes: lib.license.notes,
+        file: "design/icons/LICENSE.txt",
+        ...(license.status === "attribution" || license.status === "approved" ? { credits: "design/icons/credits.json" } : {}),
+      },
+      ...(lib.origin === "iconify" ? { source: { package: lib.source.package, version: lib.source.version, pinned: true } } : {}),
       packages: lib.packages,
       kept: kept.map((k) => iconLabel(k.name, k.style, style.id)),
       ...(dropped.length > 0 ? { dropped } : {}),
@@ -512,11 +657,10 @@ function findIcon(set: IconSet, name: string): IconRecord | undefined {
 export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): Promise<ToolOutcome> {
   const file = await deps.store.readIcons();
   if (!file) return fail("no icon library chosen yet.", "Call icons_libraries, then icons_set.");
-  const lib = getIconLibrary(file.library);
-  if (!lib) return fail(`design/icons.json names unknown library "${file.library}".`, "Call icons_set again.");
   if (requests.length === 0) return fail("no icon names given.", 'Pass names, for example ["house", "search"].');
-
-  const set = await deps.loadSet(lib);
+  const resolved = await resolveLibrary(deps, file.library, pinnedFor(file, file.library));
+  if (!("library" in resolved)) return resolved;
+  const { library: lib, set } = resolved;
   const added: Array<{ name: string; style: string; file: string; svg: string }> = [];
   const missing: Array<{ name: string; style: string; reason: string; suggestions: string[] }> = [];
   const entries = new Map(file.icons.map((e) => [`${e.name}|${e.style}`, e]));
@@ -601,8 +745,9 @@ function slug(text: string): string {
 export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Promise<ToolOutcome> {
   const file = await deps.store.readIcons();
   if (!file) return fail("no icon library chosen yet.", "Call icons_libraries, then icons_set; custom icons follow the chosen style.");
-  const lib = getIconLibrary(file.library);
-  if (!lib) return fail(`design/icons.json names unknown library "${file.library}".`, "Call icons_set again.");
+  const resolved = await resolveLibrary(deps, file.library, pinnedFor(file, file.library));
+  if (!("library" in resolved)) return resolved;
+  const { library: lib, set } = resolved;
 
   const name = slug(args.name);
   if (!CUSTOM_ICON_NAME.test(name) || name.length > MAX_NAME) {
@@ -633,7 +778,6 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
     );
   }
 
-  const set = await deps.loadSet(lib);
   const pool = set.icons.filter((i) => i.svg[style] !== undefined);
   if (set.icons.some((i) => i.name === name)) {
     return fail(`${lib.name} already has an icon named "${name}".`, `Call icons_add with "${name}" instead of drawing it.`);

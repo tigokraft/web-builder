@@ -1,16 +1,16 @@
 import { z } from "zod";
 import { FontVoiceSchema } from "../fonts/schema.js";
 
-export const IconLibraryIdSchema = z.enum([
-  "neat",
-  "lucide",
-  "phosphor",
-  "hugeicons",
-  "iconoir",
-  "tabler",
-  "lineicons",
-]);
+/** Curated libraries, scored by default; any other id is an Iconify prefix. */
+export const CURATED_ICON_LIBRARY_IDS = ["neat", "lucide", "phosphor", "hugeicons", "iconoir", "tabler", "lineicons"] as const;
+
+/** A curated library id or an Iconify collection prefix (lowercase words and digits joined by hyphens). */
+export const IconLibraryIdSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "lowercase words joined by hyphens");
 export type IconLibraryId = z.infer<typeof IconLibraryIdSchema>;
+
+/** Where a library comes from: the curated catalog or an Iconify collection. */
+export const IconLibraryOriginSchema = z.enum(["curated", "iconify"]);
+export type IconLibraryOrigin = z.infer<typeof IconLibraryOriginSchema>;
 
 /** How a style draws: open strokes, solid fills, two tones, or a bulk (tinted fill with a solid detail). */
 export const IconStyleKindSchema = z.enum(["stroke", "fill", "duotone", "bulk"]);
@@ -37,11 +37,15 @@ export const IconStyleSchema = z.object({
   /** Whether the stroke width can be changed without redrawing (true SVG strokes). */
   strokeAdjustable: z.boolean(),
   count: z.number().int().nonnegative(),
+  /** Corners measured from outlines rather than read from stroke caps and joins. */
+  cornersEstimated: z.boolean().optional(),
 });
 export type IconStyle = z.infer<typeof IconStyleSchema>;
 
 export const IconLibrarySchema = z.object({
   id: IconLibraryIdSchema,
+  /** Absent for curated libraries. */
+  origin: IconLibraryOriginSchema.optional(),
   name: z.string().min(1),
   homepage: z.string().url(),
   license: z.object({
@@ -49,6 +53,7 @@ export const IconLibrarySchema = z.object({
     /** Free for commercial use in a product. */
     commercial: z.boolean(),
     notes: z.string(),
+    url: z.string().optional(),
   }),
   source: z.object({
     package: z.string().min(1),
@@ -58,7 +63,8 @@ export const IconLibrarySchema = z.object({
   }),
   grid: z.number().int().positive(),
   styles: z.array(IconStyleSchema).min(1),
-  voice: z.array(FontVoiceSchema).min(1),
+  /** Curated libraries carry voice tags; measured Iconify sets have none. */
+  voice: z.array(FontVoiceSchema),
   packages: z.partialRecord(IconFrameworkSchema, z.string().min(1)),
   notes: z.string(),
 });
@@ -98,17 +104,45 @@ export const IconEntrySchema = z.object({
 });
 export type IconEntry = z.infer<typeof IconEntrySchema>;
 
+/** What a chosen style draws like, kept in icons.json so checks work without the library. */
+export const IconStyleSnapshotSchema = IconStyleSchema.pick({
+  kind: true,
+  corners: true,
+  strokeWidth: true,
+  strokeAdjustable: true,
+  cornersEstimated: true,
+});
+export type IconStyleSnapshot = z.infer<typeof IconStyleSnapshotSchema>;
+
+export const IconLicenseStatusSchema = z.enum(["allowed", "attribution", "approved"]);
+export type IconLicenseStatus = z.infer<typeof IconLicenseStatusSchema>;
+
 export const IconsFileSchema = z.object({
   version: z.literal(1),
   library: IconLibraryIdSchema,
+  origin: IconLibraryOriginSchema.optional(),
+  /** Display name of the library. */
+  name: z.string().optional(),
   /** Default style for every icon. */
   style: z.string().min(1),
   /** Style for selected or active states (filled tab bar icons), when the product needs one. */
   activeStyle: z.string().min(1).optional(),
   strokeWidth: z.number().positive(),
   sizes: z.array(z.number().int().positive()).min(1),
-  source: z.object({ package: z.string(), version: z.string() }),
+  /** Iconify sets are pinned by tarball and integrity when chosen and checked on every load. */
+  source: z.object({
+    package: z.string(),
+    version: z.string(),
+    tarball: z.string().url().optional(),
+    integrity: z.string().startsWith("sha512-").optional(),
+  }),
+  /** The default and active styles as measured or catalogued when chosen. */
+  styles: z.record(z.string(), IconStyleSnapshotSchema).optional(),
   license: z.string(),
+  licenseStatus: IconLicenseStatusSchema.optional(),
+  licenseUrl: z.string().optional(),
+  /** What the license asks of the product, such as credits. */
+  obligations: z.array(z.string()).optional(),
   score: z.number(),
   verdict: z.enum(["accept", "warn", "reject"]),
   reasons: z.array(z.string()),
@@ -117,3 +151,17 @@ export const IconsFileSchema = z.object({
   setAt: z.string(),
 });
 export type IconsFile = z.infer<typeof IconsFileSchema>;
+
+/** A license that needs the user's approval before icons_set uses the set. */
+export const IconLicenseRequestSchema = z.object({
+  library: IconLibraryIdSchema,
+  name: z.string(),
+  package: z.string(),
+  version: z.string(),
+  license: z.string(),
+  licenseUrl: z.string().optional(),
+  reason: z.string(),
+  obligations: z.array(z.string()),
+  requestedAt: z.string(),
+});
+export type IconLicenseRequest = z.infer<typeof IconLicenseRequestSchema>;

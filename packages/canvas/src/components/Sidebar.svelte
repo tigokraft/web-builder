@@ -176,6 +176,9 @@
         onclick={openIcons}
       >
         <span class="section-title">Icons</span>
+        {#if store.state?.iconLicenseRequest}
+          <span class="status-tag is-pending" title="An icon set license waits for your approval">license</span>
+        {/if}
         {#if customIconCount > 0}
           <span class="status-tag is-pending" title="Custom icons to review">
             {customIconCount} custom

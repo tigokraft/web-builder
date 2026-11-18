@@ -132,7 +132,7 @@ function libraryParts(library: IconLibrary, brief: IconBrief): Part[] {
   if (overlap.length > 0) {
     const pts = Math.min(15, overlap.length * 5);
     parts.push({ points: pts, reason: `voice ${overlap.join(", ")}: +${pts}` });
-  } else if (explicit.size > 0) {
+  } else if (explicit.size > 0 && library.voice.length > 0) {
     parts.push({ points: -5, reason: `voice does not match ${[...explicit].join(", ")}: -5` });
   }
 

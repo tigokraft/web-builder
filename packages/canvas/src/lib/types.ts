@@ -237,6 +237,8 @@ export interface CanvasState {
   fontsStatus?: FontsStatus;
   fontUploads?: import("@design-agent/rules").UploadRecord[];
   icons?: CanvasIcons | null;
+  /** An icon set license waiting for the user's approval at the icon-license gate. */
+  iconLicenseRequest?: import("@design-agent/rules").IconLicenseRequest | null;
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;

@@ -64,7 +64,7 @@ import { customizeFonts, uploadFonts, type FontToolDeps, type ToolOutcome } from
 import { readUploads } from "./fonts/upload.js";
 import { createIconSource, type LoadIconSet } from "./icons/source.js";
 import { addIcons, createIcon, listIconLibraries, searchIcons, setIcons, type IconToolDeps } from "./icons/tools.js";
-import { fontsHash, guardrailsHash, stableStringify } from "./guardrails-hash.js";
+import { fontsHash, guardrailsHash, iconLicenseHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
 import { findUnansweredComments } from "./unanswered.js";
 import {
@@ -1390,15 +1390,16 @@ export function createServer({
     {
       title: "Rank Icon Libraries",
       description:
-        'Rank the icon libraries (Neat Icons, Lucide, Phosphor, Hugeicons, Iconoir, Tabler Icons, Lineicons) for the brief. Each result has the best style, score (0 to 100), verdict (accept at 70 or above, warn at 50 to 69, reject below 50), reasons, styles, license and framework packages. Corners default from guardrails radius.maxPx and voice is also read from the approved font classes. Call at the icons stage, after the fonts gate.\nExample: {"voice": ["calm", "technical"], "activeState": true, "framework": "react"}',
+        'Rank icon libraries for the brief. Without query: the seven curated libraries (Neat Icons, Lucide, Phosphor, Hugeicons, Iconoir, Tabler Icons, Lineicons). With query: searches about 280 Iconify sets by id, name, category, author or license, downloads the top matches (up to 5), measures their styles (kind, line weight, corners) and scores them; the rest come back under "more". Each result has the best style, score (0 to 100), verdict (accept at 70 or above, warn at 50 to 69, reject below 50), reasons, styles, license and packages; Iconify results add licenseStatus (allowed, attribution, or approval: the user must approve the license). Corners default from guardrails radius.maxPx and voice is also read from the approved font classes. Call at the icons stage, after the fonts gate.\nExample: {"query": "material", "voice": ["calm", "technical"], "activeState": true, "framework": "react"}',
       inputSchema: {
         ...iconBriefSchema,
-        limit: z.number().int().positive().max(7).optional().describe("Number of libraries to return (default 7)"),
+        limit: z.number().int().positive().max(7).optional().describe("Number of libraries to return (default 7; at most 5 Iconify sets are measured)"),
+        query: z.string().optional().describe("Search Iconify sets, e.g. \"material\", \"fluent\", \"mdi\", \"CC-BY\""),
       },
     },
     async (args) => {
       try {
-        return toolOutcome(await listIconLibraries(iconToolDeps, iconBrief(args), args.limit ?? 7));
+        return toolOutcome(await listIconLibraries(iconToolDeps, iconBrief(args), args.limit ?? 7, args.query));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to rank icon libraries: ${message}`);
@@ -1411,7 +1412,7 @@ export function createServer({
     {
       title: "Search Icons",
       description:
-        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Results carry name, styles, tags and category.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
+        'Search icons by name, tag and category in the chosen library, or in the libraries passed. Pass several queries to check that a library covers every icon the product needs (3 results each by default). includeSvg returns the markup of each result to study before drawing a custom icon. The first call for a library downloads its pinned npm package (checked against its integrity hash) and caches it. Iconify set ids work the same way. Results carry name, styles, tags and category.\nExample: {"queries": ["home", "search", "settings", "notification"], "libraries": ["lucide", "phosphor"]}',
       inputSchema: {
         query: z.string().min(1).optional().describe("One search query"),
         queries: z
@@ -1457,9 +1458,9 @@ export function createServer({
     {
       title: "Set Icon Library",
       description:
-        'Save the icon choice to design/icons.json: library, style, optional activeStyle (a filled style for selected states), strokeWidth (applied only to styles drawn with real strokes), sizes, and a rationale naming the libraries compared and rejected. Requires the approved fonts gate. A reject score is refused. Changing library or style re-renders added icons that exist in the new style and drops the rest. Writes the library license to design/icons/LICENSE.txt.\nExample: {"library": "phosphor", "style": "regular", "activeStyle": "fill", "sizes": [16, 20, 24], "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the body text.", "voice": ["friendly"], "activeState": true}',
+        'Save the icon choice to design/icons.json: library, style, optional activeStyle (a filled style for selected states), strokeWidth (applied only to styles drawn with real strokes), sizes, and a rationale naming the libraries compared and rejected. Requires the approved fonts gate. A reject score is refused. Changing library or style re-renders added icons that exist in the new style and drops the rest. Writes the library license to design/icons/LICENSE.txt. An Iconify set is pinned to its npm version and integrity in icons.json; a CC BY set also writes design/icons/credits.json; a set whose license is not used without asking (copyleft, share-alike, non-commercial, unknown) is refused until the user approves it at await_review gate "icon-license".\nExample: {"library": "phosphor", "style": "regular", "activeStyle": "fill", "sizes": [16, 20, 24], "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the body text.", "voice": ["friendly"], "activeState": true}',
       inputSchema: {
-        library: z.string().min(1).describe("Library id: neat, lucide, phosphor, hugeicons, iconoir, tabler, lineicons"),
+        library: z.string().min(1).describe("Curated id (neat, lucide, phosphor, hugeicons, iconoir, tabler, lineicons) or an Iconify set id from icons_libraries with query (mdi, material-symbols, fluent...)"),
         style: z.string().optional().describe("Default style id; omitted picks the best for the brief"),
         activeStyle: z.string().optional().describe("Style for selected or active states"),
         sizes: z
@@ -2113,10 +2114,10 @@ export function createServer({
     {
       title: "Await Review",
       description:
-        'Request and await human review at a design gate (guardrails, fonts, tokens, kit, screens, in that order). Call at the end of the guardrails, fonts, tokens, kit, or screens stage.\nExample: {"gate": "guardrails"}',
+        'Request and await human review at a design gate (guardrails, fonts, tokens, kit, screens, in that order). Call at the end of the guardrails, fonts, tokens, kit, or screens stage. Gate "icon-license" is not a stage: call it when icons_set says an icon set\'s license needs the user\'s approval.\nExample: {"gate": "guardrails"}',
       inputSchema: {
         gate: ReviewGateSchema.describe(
-          "Review gate: guardrails, fonts, tokens, kit, or screens"
+          "Review gate: guardrails, fonts, tokens, kit, screens, or icon-license"
         ),
         timeoutSeconds: z
           .number()
@@ -2168,6 +2169,18 @@ export function createServer({
             );
           }
           subjectHash = fontsHash(fontsFile);
+        }
+
+        if (args.gate === "icon-license") {
+          const request = await store.readIconLicenseRequest();
+          if (!request) {
+            return formatError(
+              'Cannot open review gate "icon-license": no license request is pending. Call icons_set with the set; it asks for approval when the license needs it.',
+              [],
+              "Call icons_set first."
+            );
+          }
+          subjectHash = iconLicenseHash(request);
         }
 
         const validation = await store.validate();

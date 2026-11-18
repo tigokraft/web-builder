@@ -323,6 +323,8 @@ export const ReviewGateSchema = z.enum([
   "tokens",
   "kit",
   "screens",
+  // Not a stage: the user approves an icon set whose license is not used without asking.
+  "icon-license",
 ]);
 export type ReviewGate = z.infer<typeof ReviewGateSchema>;
 

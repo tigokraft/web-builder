@@ -1,7 +1,7 @@
 import type { Issue } from "../schema.js";
 import { DRAWABLE, analyzeInk, inkParts, measureIcon, measurePath, parseSvg, type IconMeasure, type InkAnalysis, type Pt } from "./geometry.js";
 import { getIconLibrary, getIconStyle } from "./catalog.js";
-import type { IconCorners, IconLibraryId } from "./schema.js";
+import type { IconCorners, IconLibraryId, IconStyleSnapshot } from "./schema.js";
 
 /** The style a custom icon must match: the chosen library style at the chosen line weight. */
 export interface CustomIconSpec {
@@ -334,19 +334,29 @@ function checkPixels(svg: string, spec: CustomIconSpec, warn: Report): void {
   }
 }
 
-/** The style rules for a custom icon in one of the chosen styles; null for styles custom icons cannot use. */
+/**
+ * The style rules for a custom icon in one of the chosen styles; null for styles custom
+ * icons cannot use. Reads the style from the choice's snapshot (any library), else from
+ * the curated catalog (icons.json files written before snapshots existed).
+ */
 export function customSpecFor(
-  choice: { library: IconLibraryId; style: string; activeStyle?: string | undefined; strokeWidth: number },
+  choice: {
+    library: IconLibraryId;
+    style: string;
+    activeStyle?: string | undefined;
+    strokeWidth: number;
+    styles?: Record<string, IconStyleSnapshot> | undefined;
+  },
   styleId: string,
   reference?: CustomIconSpec["reference"]
 ): CustomIconSpec | null {
-  const library = getIconLibrary(choice.library);
-  const style = library ? getIconStyle(library, styleId) : undefined;
-  if (!library || !style || (style.kind !== "stroke" && style.kind !== "fill")) return null;
   if (styleId !== choice.style && styleId !== choice.activeStyle) return null;
+  const curated = getIconLibrary(choice.library);
+  const style = choice.styles?.[styleId] ?? (curated ? getIconStyle(curated, styleId) : undefined);
+  if (!style || (style.kind !== "stroke" && style.kind !== "fill")) return null;
   return {
-    library: library.id,
-    style: style.id,
+    library: choice.library,
+    style: styleId,
     kind: style.kind,
     corners: style.corners,
     strokeWidth: styleId === choice.style && style.strokeAdjustable ? choice.strokeWidth : style.strokeWidth,

@@ -201,6 +201,8 @@ export interface PathStats {
   numbers: string[];
   /** The path flattened to polylines, one per subpath. */
   subpaths: Subpath[];
+  /** Start-to-end distance of each drawn segment, in path units, and whether it is a curve or arc. */
+  chords: Array<{ curve: boolean; length: number }>;
 }
 
 const CURVE_STEPS = 12;
@@ -250,6 +252,7 @@ export function measurePath(d: string): PathStats {
   let lastCtrl: [number, number] | null = null;
   let lastQ: [number, number] | null = null;
   let segments = 0;
+  const chords: PathStats["chords"] = [];
   const subpaths: Subpath[] = [];
   let current: Subpath | null = null;
   const push = (...pts: Pt[]) => {
@@ -271,6 +274,7 @@ export function measurePath(d: string): PathStats {
     const rel = cmd === cmd.toLowerCase();
     const C = cmd.toUpperCase();
     if (C === "Z") {
+      chords.push({ curve: false, length: Math.hypot(sx - x, sy - y) });
       if (current) {
         (current as Subpath).closed = true;
         push([sx, sy]);
@@ -298,6 +302,8 @@ export function measurePath(d: string): PathStats {
       continue;
     }
     segments++;
+    const px = x;
+    const py = y;
     if (C === "L") {
       x = (rel ? x : 0) + next();
       y = (rel ? y : 0) + next();
@@ -373,8 +379,9 @@ export function measurePath(d: string): PathStats {
     } else {
       break;
     }
+    chords.push({ curve: C !== "L" && C !== "H" && C !== "V", length: Math.hypot(x - px, y - py) });
   }
-  return { box, segments, numbers, subpaths };
+  return { box, segments, numbers, subpaths, chords };
 }
 
 /** Geometry box of one drawable element, before stroke. */
@@ -842,4 +849,138 @@ export function referenceStats(svgs: string[], sample = 160): ReferenceStats | n
       : {}),
     sampled: extents.length,
   };
+}
+
+/** A raster of the ink on the 24 unit grid: 1 where the icon paints. */
+export interface InkMask {
+  size: number;
+  step: number;
+  data: Uint8Array;
+}
+
+function fillPart(part: InkPart, step: number, size: number, data: Uint8Array): void {
+  const edges: Array<[number, number, number, number]> = [];
+  for (const sp of part.subpaths) {
+    const pts = sp.points;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i] as Pt;
+      const b = pts[(i + 1) % pts.length] as Pt;
+      if (a[1] !== b[1]) edges.push([a[0], a[1], b[0], b[1]]);
+    }
+  }
+  for (let row = 0; row < size; row++) {
+    const y = (row + 0.5) * step;
+    if (y < part.box.minY || y > part.box.maxY) continue;
+    const xs: Array<[number, number]> = [];
+    for (const [ax, ay, bx, by] of edges) {
+      if ((ay <= y && by > y) || (by <= y && ay > y)) xs.push([ax + ((y - ay) * (bx - ax)) / (by - ay), by > ay ? 1 : -1]);
+    }
+    xs.sort((p, q) => p[0] - q[0]);
+    let winding = 0;
+    for (let k = 0; k + 1 < xs.length; k++) {
+      const [x0, dir] = xs[k] as [number, number];
+      const x1 = (xs[k + 1] as [number, number])[0];
+      winding += dir;
+      if (part.evenodd ? k % 2 === 1 : winding === 0) continue;
+      const from = Math.max(0, Math.ceil(x0 / step - 0.5));
+      const to = Math.min(size - 1, Math.floor(x1 / step - 0.5));
+      for (let col = from; col <= to; col++) data[row * size + col] = 1;
+    }
+  }
+}
+
+function strokePart(part: InkPart, step: number, size: number, data: Uint8Array): void {
+  const r = part.stroke / 2;
+  const r2 = r * r;
+  for (const sp of part.subpaths) {
+    const pts = sp.points;
+    const n = sp.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < Math.max(n, pts.length === 1 ? 1 : 0); i++) {
+      const p = pts[i] as Pt;
+      const q = (pts[(i + 1) % pts.length] ?? p) as Pt;
+      const c0 = Math.max(0, Math.floor((Math.min(p[0], q[0]) - r) / step));
+      const c1 = Math.min(size - 1, Math.ceil((Math.max(p[0], q[0]) + r) / step));
+      const r0 = Math.max(0, Math.floor((Math.min(p[1], q[1]) - r) / step));
+      const r1 = Math.min(size - 1, Math.ceil((Math.max(p[1], q[1]) + r) / step));
+      for (let row = r0; row <= r1; row++) {
+        const y = (row + 0.5) * step;
+        for (let col = c0; col <= c1; col++) {
+          if (segDistSq((col + 0.5) * step, y, p[0], p[1], q[0], q[1]) <= r2) data[row * size + col] = 1;
+        }
+      }
+    }
+  }
+}
+
+/** Rasterizes the ink with scanline fills and stroke stamping (nonzero or evenodd, round stroke ends). */
+export function inkMask(svg: string, step = 0.125): InkMask {
+  const size = Math.round(24 / step);
+  const data = new Uint8Array(size * size);
+  for (const part of inkParts(svg)) {
+    if (part.filled) fillPart(part, step, size, data);
+    if (part.stroke > 0) strokePart(part, step, size, data);
+  }
+  return { size, step, data };
+}
+
+/**
+ * Typical line thickness of the ink on the 24 unit grid, whether drawn with strokes or
+ * as filled outlines: twice the distance from the medial axis to the nearest edge,
+ * as a median over the axis. Solid glyphs measure thick; line icons measure their weight.
+ */
+export function lineWeight(svg: string, step = 0.125): number | null {
+  const { size, data } = inkMask(svg, step);
+  const d = new Float64Array(size * size);
+  for (let i = 0; i < d.length; i++) d[i] = data[i] ? 1e9 : 0;
+  const D = Math.SQRT2;
+  const at = (x: number, y: number): number => (x < 0 || y < 0 || x >= size || y >= size ? 0 : (d[y * size + x] as number));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      if (d[i] === 0) continue;
+      d[i] = Math.min(d[i] as number, at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + D, at(x + 1, y - 1) + D);
+    }
+  }
+  for (let y = size - 1; y >= 0; y--) {
+    for (let x = size - 1; x >= 0; x--) {
+      const i = y * size + x;
+      if (d[i] === 0) continue;
+      d[i] = Math.min(d[i] as number, at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + D, at(x - 1, y + 1) + D);
+    }
+  }
+  const widths: number[] = [];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const v = d[y * size + x] as number;
+      if (v === 0) continue;
+      let max = true;
+      for (let dy = -1; dy <= 1 && max; dy++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, y + dy) > v) { max = false; break; }
+      if (max) widths.push((2 * v - 1) * step);
+    }
+  }
+  if (widths.length === 0) return null;
+  widths.sort((a, b) => a - b);
+  return widths[Math.floor(widths.length / 2)] ?? null;
+}
+
+/**
+ * Counts path segments about one line weight long, the size of a line end or an outer
+ * corner: curves there mean rounded ends and corners, straight ones square ends.
+ */
+export function endShapes(svg: string, weight: number): { curves: number; lines: number } {
+  const parsed = parseSvg(svg);
+  const vb = (parsed.root["viewBox"] ?? "0 0 24 24").trim().split(/[\s,]+/).map(Number);
+  const scale = 24 / Math.max(vb[2] || 24, vb[3] || 24);
+  let curves = 0;
+  let lines = 0;
+  for (const el of parsed.elements) {
+    if (el.hidden || el.tag !== "path") continue;
+    for (const c of measurePath(el.attrs["d"] ?? "").chords) {
+      const len = c.length * scale;
+      if (len < weight * 0.35 || len > weight * 1.3) continue;
+      if (c.curve) curves++;
+      else lines++;
+    }
+  }
+  return { curves, lines };
 }

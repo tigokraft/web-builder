@@ -1,9 +1,10 @@
 <script lang="ts">
   import { store } from "../lib/canvas-state.svelte";
   import { specimenPalette } from "../lib/fonts";
-  import { KEYLINE_GRID, LIVE_AREA, iconCards, libraryLabel, sizedSvg } from "../lib/icons";
+  import { KEYLINE_GRID, LIVE_AREA, iconCards, libraryLabel, licenseStatusLabel, sizedSvg, sourceLabel } from "../lib/icons";
 
   let icons = $derived(store.state?.icons ?? null);
+  let licenseRequest = $derived(store.state?.iconLicenseRequest ?? null);
   let cards = $derived(iconCards(icons));
   let customCards = $derived(cards.filter((c) => c.custom));
   let libraryCards = $derived(cards.filter((c) => !c.custom));
@@ -25,6 +26,24 @@
 </script>
 
 <div class="icon-sheet-wrapper">
+  {#if licenseRequest}
+    <section class="icon-section license-request" aria-labelledby="license-request-title">
+      <header class="section-heading">
+        <h2 class="section-title" id="license-request-title">License approval: {licenseRequest.name}</h2>
+        <span class="verdict-badge verdict-warn">{licenseRequest.license}</span>
+      </header>
+      <p class="section-note">
+        The agent wants to use {licenseRequest.name} (Iconify {licenseRequest.library} {licenseRequest.version}), but {licenseRequest.reason}.
+        Approve or request changes in the review bar.
+      </p>
+      <ul class="obligations">
+        {#each licenseRequest.obligations as obligation (obligation)}<li>{obligation}</li>{/each}
+      </ul>
+      {#if licenseRequest.licenseUrl}
+        <a class="license-link" href={licenseRequest.licenseUrl} target="_blank" rel="noreferrer">Read the license</a>
+      {/if}
+    </section>
+  {/if}
   {#if !icons}
     <div class="empty-icons">
       <p class="empty-text">No icons yet. The agent picks a library after the fonts gate.</p>
@@ -42,9 +61,20 @@
           {#if file.activeStyle}<div><dt>Active</dt><dd>{file.activeStyle}</dd></div>{/if}
           <div><dt>Line</dt><dd>{file.strokeWidth}px</dd></div>
           <div><dt>Sizes</dt><dd>{file.sizes.join(", ")}px</dd></div>
-          <div><dt>License</dt><dd>{file.license}</dd></div>
+          <div><dt>Source</dt><dd>{sourceLabel(file)}</dd></div>
+          <div>
+            <dt>License</dt>
+            <dd>
+              {#if file.licenseUrl}<a class="license-link" href={file.licenseUrl} target="_blank" rel="noreferrer">{file.license}</a>{:else}{file.license}{/if}{#if licenseStatusLabel(file)}, {licenseStatusLabel(file)}{/if}
+            </dd>
+          </div>
           <div><dt>Icons</dt><dd>{libraryCards.length} library, {customCards.length} custom</dd></div>
         </dl>
+        {#if file.obligations && file.obligations.length > 0}
+          <ul class="obligations">
+            {#each file.obligations as obligation (obligation)}<li>{obligation}</li>{/each}
+          </ul>
+        {/if}
         <p class="rationale">{file.rationale}</p>
       </section>
 
@@ -211,6 +241,25 @@
     font-size: var(--ui-font-size-base);
     font-weight: 600;
     color: var(--ui-text);
+  }
+
+  .license-request {
+    border-color: var(--ui-warning);
+    margin-bottom: var(--ui-space-4);
+  }
+
+  .obligations {
+    margin: 0;
+    padding-left: var(--ui-space-4);
+    font-size: var(--ui-font-size-sm);
+    color: var(--ui-text);
+  }
+
+  .license-link {
+    font-size: var(--ui-font-size-sm);
+    color: var(--ui-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .section-note,

@@ -26,6 +26,8 @@
         return "Kit";
       case "screens":
         return "Screens";
+      case "icon-license":
+        return "Icon set license";
       default:
         return gate.charAt(0).toUpperCase() + gate.slice(1);
     }

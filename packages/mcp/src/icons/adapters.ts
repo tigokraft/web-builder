@@ -1,4 +1,4 @@
-import { type IconLibraryId, renderNodes, type SvgNode, svgDocument } from "@design-agent/rules";
+import { type IconLibrary, type IconLibraryId, renderNodes, type SvgNode, svgDocument } from "@design-agent/rules";
 
 /** One icon as its package ships it: raw SVG per style. */
 export interface IconRecord {
@@ -13,12 +13,16 @@ export interface IconSet {
   version: string;
   license: string;
   icons: IconRecord[];
+  /** Iconify sets: the library with its measured styles. */
+  meta?: IconLibrary;
+  /** Iconify sets: the measurement version the meta was made with. */
+  measuredWith?: number;
 }
 
 export interface IconAdapter {
   /** Which tarball paths the adapter reads. */
   keep: (path: string) => boolean;
-  build: (files: Map<string, Uint8Array>) => { license: string; icons: IconRecord[] };
+  build: (files: Map<string, Uint8Array>) => { license: string; icons: IconRecord[]; library?: IconLibrary };
 }
 
 const text = (files: Map<string, Uint8Array>, path: string): string | undefined => {
@@ -241,7 +245,8 @@ const neat: IconAdapter = {
   },
 };
 
-export const ICON_ADAPTERS: Record<IconLibraryId, IconAdapter> = {
+/** Adapters for the curated libraries, by id. */
+export const ICON_ADAPTERS: Record<string, IconAdapter> = {
   neat,
   lucide,
   phosphor,

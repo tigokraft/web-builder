@@ -224,6 +224,7 @@ export function getIconStyle(library: IconLibrary, styleId: string): IconLibrary
   return library.styles.find((s) => s.id === styleId.trim().toLowerCase());
 }
 
-export function isIconLibraryId(id: string): id is IconLibraryId {
+/** True for the ids of the curated libraries; every other valid id is an Iconify prefix. */
+export function isCuratedIconLibrary(id: string): id is IconLibraryId {
   return getIconLibraries().some((l) => l.id === id);
 }

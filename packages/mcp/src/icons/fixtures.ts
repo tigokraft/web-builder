@@ -2,7 +2,9 @@ import * as crypto from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { IconLibrary } from "@design-agent/rules";
 import type { IconSet } from "./adapters.js";
-import type { LoadIconSet } from "./source.js";
+import type { IconifyInfo, PinnedPackage } from "./iconify.js";
+import { createIconLibraries } from "./libraries.js";
+import { createIconSource, type LoadIconSet } from "./source.js";
 
 const STROKE = (d: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
@@ -95,3 +97,74 @@ export function makeTarGz(files: Record<string, string | Uint8Array>): Uint8Arra
 export function integrityOf(bytes: Uint8Array): string {
   return `sha512-${crypto.createHash("sha512").update(bytes).digest("base64")}`;
 }
+
+/** A 1.5 thick bar drawn as a filled outline on Phosphor's 256 grid (16 units = 1.5 on the 24 grid), round ends. */
+function bar256(y: number): string {
+  return `<path fill="currentColor" d="M40 ${y}h176a8 8 0 0 1 0 16H40a8 8 0 0 1 0-16z"/>`;
+}
+
+/**
+ * An @iconify-json package: 24 icons in a default line style, a bold style and a solid fill
+ * style, on a 256 grid like Phosphor's. `extra` adds raw entries to icons.json.
+ */
+export function makeIconifyTarGz(
+  prefix: string,
+  license: { title: string; spdx?: string; url?: string },
+  extra: Record<string, { body: string }> = {}
+): Uint8Array {
+  const icons: Record<string, { body: string }> = {};
+  for (let i = 0; i < 24; i++) {
+    const name = `glyph-${String.fromCharCode(97 + i)}`;
+    const y = 40 + i * 6;
+    icons[name] = { body: `${bar256(y)}${bar256(y + 60)}` };
+    icons[`${name}-bold`] = { body: `<path fill="currentColor" d="M40 ${y}h176a12 12 0 0 1 0 24H40a12 12 0 0 1 0-24z"/>` };
+    icons[`${name}-fill`] = { body: `<circle fill="currentColor" cx="128" cy="128" r="100"/>` };
+  }
+  Object.assign(icons, extra);
+  const info = { prefix, name: `Demo ${prefix}`, total: Object.keys(icons).length, author: { name: "Demo Author", url: "https://example.com/demo" }, license, height: 256, category: "UI Other", palette: false };
+  return makeTarGz({
+    "icons.json": JSON.stringify({ prefix, icons, width: 256, height: 256 }),
+    "info.json": JSON.stringify(info),
+    "metadata.json": JSON.stringify({ categories: { Shapes: ["glyph-a", "glyph-a-bold"] } }),
+  });
+}
+
+export const DEMO_INDEX: Record<string, IconifyInfo> = {
+  demo: { name: "Demo Icons", total: 72, license: { title: "MIT", spdx: "MIT" }, category: "UI 24px", height: 256 },
+  gpl: { name: "Copyleft Icons", total: 72, license: { title: "GPL 3.0", spdx: "GPL-3.0" }, category: "UI Other" },
+  credit: { name: "Credit Icons", total: 72, license: { title: "CC BY 4.0", spdx: "CC-BY-4.0" }, category: "UI Other" },
+  emoji: { name: "Emoji", total: 3000, license: { title: "MIT", spdx: "MIT" }, category: "Emoji", palette: true },
+  lucide: { name: "Lucide", total: 2000, license: { title: "ISC", spdx: "ISC" }, category: "UI 24px" },
+};
+
+/** An Iconify world for tests: a registry with one version per prefix and a fetch that serves its tarballs. */
+export function fakeIconify(cacheDir: string) {
+  const tarballs = new Map<string, Uint8Array>();
+  const packages = new Map<string, PinnedPackage>();
+  for (const [prefix, info] of Object.entries(DEMO_INDEX)) {
+    if (info.palette || prefix === "lucide") continue;
+    const tgz = makeIconifyTarGz(prefix, { title: info.license?.title ?? "MIT", ...(info.license?.spdx ? { spdx: info.license.spdx } : {}) });
+    const tarball = `https://registry.npmjs.org/@iconify-json/${prefix}/-/${prefix}-1.0.0.tgz`;
+    tarballs.set(tarball, tgz);
+    packages.set(prefix, { version: "1.0.0", tarball, integrity: integrityOf(tgz) });
+  }
+  const fetched: string[] = [];
+  const fetch = (async (url: string | URL | Request) => {
+    fetched.push(String(url));
+    const bytes = tarballs.get(String(url));
+    return new Response(bytes ? Buffer.from(bytes) : null, { status: bytes ? 200 : 404 });
+  }) as typeof globalThis.fetch;
+  const latestCalls: string[] = [];
+  const libraries = createIconLibraries({
+    loadSet: async (library) => (library.origin === "iconify" ? createIconSource({ fetch, cacheDir })(library) : fakeLoadIconSet()(library)),
+    loadIndex: async () => DEMO_INDEX,
+    latest: async (prefix) => {
+      latestCalls.push(prefix);
+      const pkg = packages.get(prefix);
+      if (!pkg) throw new Error(`no package ${prefix}`);
+      return pkg;
+    },
+  });
+  return { libraries, fetched, latestCalls, packages };
+}
+

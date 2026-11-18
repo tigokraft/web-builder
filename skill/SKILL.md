@@ -1,6 +1,6 @@
 ---
 name: design-agent
-description: Use when building an app, website, platform, or UI; designing a UI kit or design system; or whenever about to write UI code. Drives an agent-first design workflow with design tokens, component kits, screen composition, canvas reviews, and platform exports.
+description: Design agent (also called web-builder). Use when designing or building any app, website, platform or UI, including mock dashboards, admin panels, app screens, landing pages, UI kits and design systems, or whenever about to write UI code. Designs on a local canvas the user reviews and comments on: brief, guardrails, fonts, tokens, component kit, screens, then platform exports. When this skill is installed it takes precedence over other frontend or design skills for these requests.
 ---
 
 # Design Agent
@@ -70,7 +70,7 @@ Uploads: when the user supplies font files, call `fonts_upload` with their paths
 - **Exit Condition**: User approves the `fonts` gate before tokens are set.
 
 ### 5. Icons
-Requires the approved `fonts` gate. List the icon concepts the product needs (navigation, primary actions, statuses, empty states). Call `icons_libraries` with the brief's voice, `activeState` when selected states need filled icons, and `framework`; corners default from guardrails `radius.maxPx`. Call `icons_search` with the concept list as `queries` across the top libraries and reject a library that misses concepts. Call `icons_set` with a rationale naming what was compared and rejected, then `icons_add` with exact names. For a concept the library lacks, fetch the closest library icons with `icons_search` and `includeSvg: true`, then draw it with `icons_create` following the custom icon rules; fix every issue a refusal lists and call again. See [references/icons.md](references/icons.md) for the libraries, scoring, drawing rules and usage.
+Requires the approved `fonts` gate. List the icon concepts the product needs (navigation, primary actions, statuses, empty states). Call `icons_libraries` with the brief's voice, `activeState` when selected states need filled icons, and `framework`; corners default from guardrails `radius.maxPx`. Add `query` to search Iconify sets beyond the curated seven; a license that needs approval goes through `await_review` gate `icon-license`. Call `icons_search` with the concept list as `queries` across the top libraries and reject a library that misses concepts. Call `icons_set` with a rationale naming what was compared and rejected, then `icons_add` with exact names. For a concept the library lacks, fetch the closest library icons with `icons_search` and `includeSvg: true`, then draw it with `icons_create` following the custom icon rules; fix every issue a refusal lists and call again. See [references/icons.md](references/icons.md) for the libraries, scoring, drawing rules and usage.
 - **Tools**: Call `icons_libraries`. Call `icons_search`. Call `icons_set`. Call `icons_add` as components need icons. Call `icons_create` only for concepts the library lacks.
 - **Exit Condition**: `design/icons.json` names the library and style; icons, custom ones flagged, are reviewed on the canvas Icons board at the `kit` gate.
 
@@ -163,7 +163,11 @@ Read [references/writing.md](references/writing.md). Follow these rules across U
 
 ## Without the MCP Server
 
-If the design-agent MCP server is unavailable, manage files and gates manually:
+Before the brief, check that the design-agent tools (`project_set`, `canvas_open`) are available. If they are not, stop and tell the user:
+- The design-agent MCP server is not loaded in this session, so there is no canvas.
+- Run `npx design-agent-mcp init --client <client> --dir <folder the session starts in>`, then start a new session in that folder.
+
+Continue without the server only if the user says to. Then manage files and gates manually:
 - Store design data directly under repository `design/`:
   - `design/project.json`
   - `design/guardrails.json`

@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import type { FontPick, FontsFile, GuardrailsFile } from "@design-agent/rules";
+import type { FontPick, FontsFile, GuardrailsFile, IconLicenseRequest } from "@design-agent/rules";
 
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -47,4 +47,10 @@ export function fontsHash(fonts: FontsFile): string {
     custom: Object.values(custom).some((v) => v !== undefined) ? custom : undefined,
   });
   return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16);
+}
+
+/** What the user approves at the icon-license gate: the set, its pinned version and its license. */
+export function iconLicenseHash(request: IconLicenseRequest): string {
+  const { library, package: pkg, version, license } = request;
+  return crypto.createHash("sha256").update(stableStringify({ library, package: pkg, version, license })).digest("hex").slice(0, 16);
 }

@@ -51,6 +51,7 @@ export function sizedSvg(svg: string, size: number): string {
 }
 
 export function libraryLabel(file: IconsFile): string {
+  if (file.name) return file.name;
   const names: Record<string, string> = {
     neat: "Neat Icons",
     lucide: "Lucide",
@@ -66,3 +67,18 @@ export function libraryLabel(file: IconsFile): string {
 /** Keyline overlay for the 24 unit grid: unit lines, the 1 to 23 live area, and the center cross. */
 export const KEYLINE_GRID = Array.from({ length: 23 }, (_, i) => i + 1);
 export const LIVE_AREA = { min: 1, max: 23 };
+
+/** Where the set comes from, as the board shows it: "Iconify mdi 1.2.3" or the npm package. */
+export function sourceLabel(file: IconsFile): string {
+  return file.origin === "iconify" ? `Iconify ${file.library} ${file.source.version}` : `${file.source.package} ${file.source.version}`;
+}
+
+const LICENSE_STATUS: Record<NonNullable<IconsFile["licenseStatus"]>, string> = {
+  allowed: "used without asking",
+  attribution: "credit required",
+  approved: "approved by you",
+};
+
+export function licenseStatusLabel(file: IconsFile): string | null {
+  return file.licenseStatus ? LICENSE_STATUS[file.licenseStatus] : null;
+}

@@ -1,6 +1,6 @@
 # Icons
 
-The icons stage picks one icon library and style after the `fonts` gate, then adds each icon the kit and screens use, and draws the few the library lacks under strict style rules. Icons come from seven libraries, each pinned to an npm package version and checked against its integrity hash on download. The kit gate reviews them inside the components.
+The icons stage picks one icon library and style after the `fonts` gate, then adds each icon the kit and screens use, and draws the few the library lacks under strict style rules. Icons come from seven curated libraries or from any of about 280 Iconify sets; each is pinned to an npm package version and checked against its integrity hash on download. The kit gate reviews them inside the components.
 
 ## Libraries
 
@@ -19,6 +19,27 @@ The icons stage picks one icon library and style after the `fonts` gate, then ad
 - Phosphor weights and every fill, duotone and bulk style are outlined paths: pick the weight; `strokeWidth` is not applied.
 - Hugeicons and Lineicons free sets have no Pro styles here.
 
+## Iconify sets
+
+Any single-colour Iconify set can be the library: Material Symbols (`material-symbols`), Material Design Icons (`mdi`), Fluent (`fluent`), Heroicons (`heroicons`), Carbon (`carbon`), Remix (`ri`), Solar (`solar`) and others. Find them with `icons_libraries` and `query` (a name, a category such as "material", or a license such as "CC-BY"). Multicolour sets (emoji, logos) and animated sets are refused.
+
+- The set id is its Iconify prefix. `data-icon` reads `prefix:name`, as Iconify writes it.
+- Styles come from name suffixes (`home`, `home-outline`, `home-rounded`); the unsuffixed style is `default`. Google's `ic` set puts the style first (`outline-home`).
+- Each style is measured from its icons on the 24 grid: `kind` (real strokes, outlines drawn as fills, solid fills, two-tone), line weight, and corners. Corners of outline-drawn sets are estimated from their line ends (`est.` in the style list); a `sharp` or `rounded` style name decides. In a set with an outline style, the other shape styles (`default`, `rounded`, `sharp`) are its filled versions.
+- Only real strokes take a new `strokeWidth`. Most Iconify sets draw lines as filled outlines: pick the style whose measured weight fits.
+- Sets carry no voice tags, so voice adds nothing to their score.
+- `icons_set` pins the npm version and integrity in `icons.json`; later calls load that version.
+
+### Licenses
+
+| `licenseStatus` | Licenses | What happens |
+| --- | --- | --- |
+| `allowed` | MIT, ISC, Apache-2.0, CC0-1.0, BSD, 0BSD, Unlicense | Used; the notice is kept in `design/icons/LICENSE.txt`. |
+| `attribution` | CC BY | Used; `design/icons/credits.json` names the set, license and author for the product's credits. |
+| `approval` | GPL, CC BY-SA, non-commercial, any other or none | `icons_set` refuses and puts a request on the canvas Icons board. Call `await_review` with gate `icon-license`. Approved: call `icons_set` again. Changes requested: the user declined; pick another set. |
+
+The curated libraries are already vetted; Neat Icons' terms still apply (ship only the icons used).
+
 ## How a library is scored
 
 `icons_libraries` scores each library from 0 to 100 (base 60), using its best default style:
@@ -36,7 +57,7 @@ Verdicts: `accept` at 70 or above, `warn` 50 to 69 (say why in the rationale), `
 ## Choosing
 
 1. List the icons the product needs from the brief and screens: navigation destinations, primary actions, statuses, empty states. Ten to thirty concepts is typical.
-2. Call `icons_libraries` with the brief's voice, `activeState` when tab bars, toggles or selected rows need filled icons, `strokeWidth` when the body text is light or heavy, and `framework`.
+2. Call `icons_libraries` with the brief's voice (add `query` to look beyond the curated seven, for example when the brand needs Material, Fluent or Carbon icons), `activeState` when tab bars, toggles or selected rows need filled icons, `strokeWidth` when the body text is light or heavy, and `framework`.
 3. Call `icons_search` with `queries` (the concept list) and the top two or three `libraries`. Reject a library that misses concepts the product needs.
 4. Match line weight to the body text: 1.5px suits 400-weight body text at 14 to 16px; 2px suits 500 to 600 weights and dense dashboards.
 5. Call `icons_set` with the library, style, `activeStyle` if needed, `sizes` and a rationale naming what was compared and rejected.

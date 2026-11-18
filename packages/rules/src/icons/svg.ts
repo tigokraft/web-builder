@@ -56,6 +56,8 @@ export interface NormalizeOptions {
   strokeWidth?: number;
   adjustable: boolean;
   size?: number;
+  /** Path units per unit of the 24 grid, for sets drawn on another grid (Phosphor in Iconify: 256 / 24). */
+  strokeScale?: number;
 }
 
 const ROOT_KEEP = new Set([
@@ -112,7 +114,10 @@ export function normalizeSvg(svg: string, options: NormalizeOptions): string {
   if (!open || close < 0) throw new Error(`"${options.name}" is not an SVG document`);
   let inner = s.slice((open.index ?? 0) + open[0].length, close);
 
-  const width = options.adjustable && options.strokeWidth !== undefined ? String(options.strokeWidth) : undefined;
+  const width =
+    options.adjustable && options.strokeWidth !== undefined
+      ? String(Math.round(options.strokeWidth * (options.strokeScale ?? 1) * 1000) / 1000)
+      : undefined;
   inner = inner
     .replace(/\{color\}/g, "currentColor")
     .replace(/\{strokeWidth\}/g, width ?? "1.5")

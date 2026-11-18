@@ -3,7 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DesignStore } from "../storage.js";
-import { fakeLoadIconSet, lucideFixture, phosphorFixture } from "./fixtures.js";
+import { iconLicenseHash } from "../guardrails-hash.js";
+import { fakeIconify, fakeLoadIconSet, lucideFixture, phosphorFixture } from "./fixtures.js";
 import { addIcons, createIcon, listIconLibraries, matchIcons, searchIcons, setIcons, type IconToolDeps } from "./tools.js";
 
 describe("icon tools", () => {
@@ -29,7 +30,7 @@ describe("icon tools", () => {
     if (!out.ok) return;
     expect(out.data["brief"]).toMatchObject({ radiusPx: 0 });
     expect((out.data["libraries"] as Array<{ library: string }>)[0]?.library).toBe("neat");
-    expect(out.summary).toContain("Ranked 7 icon libraries.");
+    expect(out.summary).toContain("Ranked 7 curated icon libraries.");
   });
 
   it("matches by name, then tags", () => {
@@ -277,5 +278,102 @@ describe("icons_create", () => {
     if (!out.ok) return;
     const results = out.data["results"] as Record<string, Record<string, Array<{ svg?: string }>>>;
     expect(results["lucide"]?.["house"]?.[0]?.svg).toContain('data-icon="lucide:house"');
+  });
+});
+
+describe("icon tools with Iconify sets", () => {
+  let root: string;
+  let cacheDir: string;
+  let store: DesignStore;
+  let deps: IconToolDeps;
+  let world: ReturnType<typeof fakeIconify>;
+
+  beforeEach(async () => {
+    root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "design-agent-iconify-tools-"));
+    cacheDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "design-agent-iconify-cache-"));
+    store = new DesignStore(root);
+    world = fakeIconify(cacheDir);
+    deps = { store, loadSet: fakeLoadIconSet(), libraries: world.libraries, now: () => new Date("2026-11-18T00:00:00Z") };
+  });
+  afterEach(async () => {
+    await fsPromises.rm(root, { recursive: true, force: true });
+    await fsPromises.rm(cacheDir, { recursive: true, force: true });
+  });
+
+  const read = (rel: string) => fsPromises.readFile(path.join(root, rel), "utf-8");
+  const set = (library: string) => setIcons(deps, { library, rationale: "Compared demo with lucide.", brief: {} });
+
+  it("searches, measures and scores Iconify sets for a query", async () => {
+    const out = await listIconLibraries(deps, { strokeWidth: 1.5 }, 7, "icons");
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const libs = out.data["libraries"] as Array<{ library: string; style: string; licenseStatus: string; styles: string[] }>;
+    expect(libs.map((l) => l.library).sort()).toEqual(["credit", "demo", "gpl"]);
+    const demo = libs.find((l) => l.library === "demo");
+    expect(demo?.style).toBe("default");
+    expect(demo?.styles[0]).toContain("1.5px fixed");
+    expect(out.summary).toContain("gpl need the user's license approval");
+  });
+
+  it("pins the set, snapshots its styles and adds icons from it", async () => {
+    const out = await set("demo");
+    expect(out.ok).toBe(true);
+    const file = await store.readIcons();
+    expect(file).toMatchObject({
+      library: "demo",
+      origin: "iconify",
+      name: "Demo demo",
+      licenseStatus: "allowed",
+      source: { package: "@iconify-json/demo", version: "1.0.0", integrity: world.packages.get("demo")?.integrity },
+      styles: { default: { kind: "stroke", strokeWidth: 1.5, strokeAdjustable: false } },
+    });
+    expect(await read("design/icons/LICENSE.txt")).toContain("MIT");
+
+    const added = await addIcons(deps, [{ name: "glyph-a" }]);
+    expect(added.ok).toBe(true);
+    expect(await read("design/icons/default/glyph-a.svg")).toContain('data-icon="demo:glyph-a"');
+    // Later calls load the pinned version, never the registry's latest.
+    expect(world.latestCalls).toEqual(["demo"]);
+  });
+
+  it("writes credits for CC BY sets", async () => {
+    expect((await set("credit")).ok).toBe(true);
+    expect((await store.readIcons())?.licenseStatus).toBe("attribution");
+    expect(JSON.parse(await read("design/icons/credits.json"))).toEqual([expect.objectContaining({ id: "credit", license: "CC-BY-4.0" })]);
+  });
+
+  it("asks for approval of other licenses and uses the set once approved", async () => {
+    const refused = await set("gpl");
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.instruction).toContain('gate "icon-license"');
+    const request = await store.readIconLicenseRequest();
+    expect(request).toMatchObject({ library: "gpl", license: "GPL-3.0", version: "1.0.0" });
+
+    const comments = await store.readComments();
+    const review = { id: "r1", gate: "icon-license" as const, status: "submitted" as const, requestedAt: "2026-11-18T00:00:00Z", decision: "approved" as const, subjectHash: iconLicenseHash(request!) };
+    await store.writeComments({ ...comments, reviews: [...comments.reviews, review] });
+
+    const approved = await set("gpl");
+    expect(approved.ok).toBe(true);
+    expect((await store.readIcons())?.licenseStatus).toBe("approved");
+    expect(await store.readIconLicenseRequest()).toBeNull();
+  });
+
+  it("refuses a set whose license the user declined", async () => {
+    await set("gpl");
+    const request = await store.readIconLicenseRequest();
+    const comments = await store.readComments();
+    const review = { id: "r1", gate: "icon-license" as const, status: "submitted" as const, requestedAt: "2026-11-18T00:00:00Z", decision: "changes" as const, subjectHash: iconLicenseHash(request!) };
+    await store.writeComments({ ...comments, reviews: [review] });
+    const out = await set("gpl");
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.error).toContain("declined");
+  });
+
+  it("refuses unknown sets with the way to find one", async () => {
+    const out = await set("nope");
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.instruction).toContain('"query"');
   });
 });

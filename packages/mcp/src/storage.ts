@@ -12,6 +12,7 @@ import type {
   FontsFile,
   GuardrailsFile,
   IconsFile,
+  IconLicenseRequest,
   Inspiration,
   Platform,
   ProjectFile,
@@ -28,6 +29,7 @@ import {
   FontsFileSchema,
   GuardrailsFileSchema,
   IconsFileSchema,
+  IconLicenseRequestSchema,
   InspirationSchema,
   ProjectFileSchema,
   TokensFileSchema,
@@ -359,6 +361,26 @@ export class DesignStore {
     const validated = validateWithSchema(IconsFileSchema, icons);
     const filePath = path.join(this.designDir, "icons.json");
     await writeAtomicJson(filePath, validated);
+  }
+
+  /** A pending request for the user to approve an icon set's license (design/icons/license-request.json). */
+  async readIconLicenseRequest(): Promise<IconLicenseRequest | null> {
+    const filePath = path.join(this.designDir, "icons", "license-request.json");
+    try {
+      return validateWithSchema(IconLicenseRequestSchema, JSON.parse(await fsPromises.readFile(filePath, "utf-8")));
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  async writeIconLicenseRequest(request: IconLicenseRequest | null): Promise<void> {
+    const filePath = path.join(this.designDir, "icons", "license-request.json");
+    if (request === null) {
+      await fsPromises.rm(filePath, { force: true });
+      return;
+    }
+    await writeAtomicJson(filePath, validateWithSchema(IconLicenseRequestSchema, request));
   }
 
   async readCritiques(): Promise<CritiquesFile> {

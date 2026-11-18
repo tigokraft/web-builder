@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { IconLibrary } from "@design-agent/rules";
 import { ICON_ADAPTERS, type IconSet } from "./adapters.js";
+import { ICONIFY_MEASURE_VERSION, iconifyAdapter } from "./iconify.js";
 import { readTarGz } from "./tar.js";
 
 export type LoadIconSet = (library: IconLibrary) => Promise<IconSet>;
@@ -31,17 +32,16 @@ export function checkIntegrity(bytes: Uint8Array, integrity: string): boolean {
 
 const RETRY_BASE_MS = 500;
 
-/**
- * Loads a library's icons: from the cache when present, otherwise by
- * downloading the pinned npm tarball, checking its integrity and parsing it.
- */
-export function createIconSource(deps: IconSourceDeps = {}): LoadIconSet {
+function cacheKey(library: IconLibrary): string {
+  return `${library.origin === "iconify" ? "iconify-" : ""}${library.id}@${library.source.version}`;
+}
+
+/** Fetches a URL's bytes with a timeout, retrying network errors and 5xx/408/429 with backoff. */
+export function createDownloader(deps: IconSourceDeps = {}): (url: string) => Promise<Uint8Array> {
   const attempts = deps.attempts ?? 3;
   const timeoutMs = deps.timeoutMs ?? 60_000;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const memory = new Map<string, Promise<IconSet>>();
-
-  async function download(url: string): Promise<Uint8Array> {
+  return async function download(url: string): Promise<Uint8Array> {
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
@@ -60,14 +60,26 @@ export function createIconSource(deps: IconSourceDeps = {}): LoadIconSet {
     }
     const reason = lastError instanceof Error ? lastError.message : String(lastError);
     throw new Error(`download failed: ${url} (${reason})`);
-  }
+  };
+}
+
+/**
+ * Loads a library's icons: from the cache when present, otherwise by
+ * downloading the pinned npm tarball, checking its integrity and parsing it.
+ * Iconify sets are measured once here and cached with their measured styles.
+ */
+export function createIconSource(deps: IconSourceDeps = {}): LoadIconSet {
+  const download = createDownloader(deps);
+  const memory = new Map<string, Promise<IconSet>>();
 
   async function load(library: IconLibrary): Promise<IconSet> {
     const cacheDir = deps.cacheDir ?? defaultIconCacheDir();
-    const cacheFile = path.join(cacheDir, `${library.id}@${library.source.version}.json`);
+    const cacheFile = path.join(cacheDir, `${cacheKey(library)}.json`);
     try {
       const cached = JSON.parse(await fsPromises.readFile(cacheFile, "utf-8")) as IconSet;
-      if (cached.library === library.id && cached.version === library.source.version && cached.icons.length > 0) return cached;
+      const iconify = library.origin === "iconify";
+      const fresh = !iconify || (cached.meta !== undefined && cached.measuredWith === ICONIFY_MEASURE_VERSION);
+      if (cached.library === library.id && cached.version === library.source.version && cached.icons.length > 0 && fresh) return cached;
     } catch {
       // not cached yet
     }
@@ -76,10 +88,17 @@ export function createIconSource(deps: IconSourceDeps = {}): LoadIconSet {
     if (!checkIntegrity(bytes, library.source.integrity)) {
       throw new Error(`integrity check failed for ${library.source.package}@${library.source.version}`);
     }
-    const adapter = ICON_ADAPTERS[library.id];
-    const { license, icons } = adapter.build(readTarGz(bytes, adapter.keep));
+    const adapter = library.origin === "iconify" ? iconifyAdapter(library) : ICON_ADAPTERS[library.id];
+    if (!adapter) throw new Error(`no adapter for icon library "${library.id}"`);
+    const { license, icons, library: meta } = adapter.build(readTarGz(bytes, adapter.keep));
     if (icons.length === 0) throw new Error(`no icons found in ${library.source.package}@${library.source.version}`);
-    const set: IconSet = { library: library.id, version: library.source.version, license, icons };
+    const set: IconSet = {
+      library: library.id,
+      version: library.source.version,
+      license,
+      icons,
+      ...(meta ? { meta, measuredWith: ICONIFY_MEASURE_VERSION } : {}),
+    };
 
     await fsPromises.mkdir(cacheDir, { recursive: true });
     const tmp = path.join(cacheDir, `.tmp.${crypto.randomUUID()}`);
@@ -89,7 +108,7 @@ export function createIconSource(deps: IconSourceDeps = {}): LoadIconSet {
   }
 
   return (library) => {
-    const key = `${library.id}@${library.source.version}`;
+    const key = cacheKey(library);
     let pending = memory.get(key);
     if (!pending) {
       pending = load(library);
