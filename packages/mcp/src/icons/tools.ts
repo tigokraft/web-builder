@@ -38,7 +38,7 @@ import {
   rankIconLibraries,
   scoreIconLibrary,
 } from "@design-agent/rules";
-import { iconLicenseHash } from "../guardrails-hash.js";
+import { licenseGate, type LicenseGate } from "./license-gate.js";
 import type { CustomIconCheck, CustomIconSpec, Issue } from "@design-agent/rules";
 import type { DesignStore } from "../storage.js";
 import type { IconRecord, IconSet } from "./adapters.js";
@@ -658,9 +658,7 @@ function snapshot(lib: IconLibrary, ids: Array<string | undefined>): Record<stri
   return out;
 }
 
-type LicenseCheck =
-  | { ok: true; status: NonNullable<IconsFile["licenseStatus"]>; obligations: string[] }
-  | Extract<ToolOutcome, { ok: false }>;
+type LicenseCheck = LicenseGate;
 
 /**
  * Iconify and uploaded sets follow the license policy: permissive sets are used, CC BY with credits,
@@ -669,8 +667,6 @@ type LicenseCheck =
 async function checkLicense(deps: IconToolDeps, lib: IconLibrary): Promise<LicenseCheck> {
   if (lib.origin !== "iconify" && lib.origin !== "upload") return { ok: true, status: "allowed", obligations: [] };
   const policy = iconLicensePolicy(lib.license.id, lib.license.id);
-  if (policy.status !== "approval") return { ok: true, status: policy.status, obligations: policy.obligations };
-
   const request: IconLicenseRequest = {
     library: lib.id,
     name: lib.name,
@@ -682,22 +678,11 @@ async function checkLicense(deps: IconToolDeps, lib: IconLibrary): Promise<Licen
     obligations: policy.obligations,
     requestedAt: (deps.now?.() ?? new Date()).toISOString(),
   };
-  const hash = iconLicenseHash(request);
-  const reviews = (await deps.store.readComments()).reviews;
-  const latest = [...reviews].reverse().find((r) => r.gate === "icon-license" && r.status === "submitted" && r.subjectHash === hash);
-  if (latest?.decision === "approved") return { ok: true, status: "approved", obligations: policy.obligations };
-  if (latest?.decision === "changes") {
-    return fail(
-      `the user declined the ${lib.license.id} license of ${lib.name} (${lib.id}).`,
-      "Pick another icon set: call icons_libraries, or ask in a canvas comment reply what the user wants instead."
-    );
-  }
-  const pending = await deps.store.readIconLicenseRequest();
-  if (!pending || iconLicenseHash(pending) !== hash) await deps.store.writeIconLicenseRequest(request);
-  return fail(
-    `${lib.name} (${lib.id}) is licensed ${lib.license.id}: ${policy.reason}. Using it needs the user's approval.`,
-    'Call await_review with gate "icon-license"; the request is on the canvas Icons board. Call icons_set again once it is approved, or pick another set.'
-  );
+  return licenseGate(deps.store, policy, request, {
+    declined: `the user declined the ${lib.license.id} license of ${lib.name} (${lib.id}).`,
+    declinedFix: "Pick another icon set: call icons_libraries, or ask in a canvas comment reply what the user wants instead.",
+    pending: `${lib.name} (${lib.id}) is licensed ${lib.license.id}: ${policy.reason}. Using it needs the user's approval.`,
+  });
 }
 
 /** Reads the previous choice's custom icons before design/icons is cleared. */
