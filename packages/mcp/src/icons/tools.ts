@@ -1159,6 +1159,8 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
   const { library: lib, set } = resolved;
   const added: Array<{ name: string; style: string; set?: string; file: string; svg: string }> = [];
   const missing: Array<{ name: string; style: string; reason: string; suggestions: string[] }> = [];
+  /** Secondary icons added although the primary has the same name. */
+  const primaryHas: Array<{ added: string; primary: string }> = [];
   const entryKey = (e: Pick<IconEntry, "name" | "style" | "set">) => `${e.set ?? ""}:${e.name}|${e.style}`;
   const entries = new Map(file.icons.map((e) => [entryKey(e), e]));
   const loaded = new Map<string, ResolvedLibrary | Extract<ToolOutcome, { ok: false }>>();
@@ -1217,6 +1219,8 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
       const entry: IconEntry = { name: rec.name, style, set: sec.library, file: rel, ...(request.usage ? { usage: request.usage } : {}) };
       entries.set(entryKey(entry), entry);
       added.push({ name: rec.name, style, set: sec.library, file: rel, svg });
+      const own = findIcon(set, rec.name);
+      if (own && own.svg[file.style] !== undefined) primaryHas.push({ added: `${sec.library}:${rec.name}`, primary: own.name });
       continue;
     }
     const req = { ...request, name: target.name };
@@ -1269,10 +1273,11 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
 
   return {
     ok: true,
-    summary: `Added ${plural(added.length, "icon")} from ${[...new Set(added.map((a) => (a.set ? (file.secondary?.find((x) => x.library === a.set)?.name ?? a.set) : lib.name)))].join(", ")}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => iconLabel(m.name, m.style, file.style)).join(", ")}` : ""}. Inline the returned svg in component html and size it with a size.icon token.`,
+    summary: `Added ${plural(added.length, "icon")} from ${[...new Set(added.map((a) => (a.set ? (file.secondary?.find((x) => x.library === a.set)?.name ?? a.set) : lib.name)))].join(", ")}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => iconLabel(m.name, m.style, file.style)).join(", ")}` : ""}.${primaryHas.length > 0 ? ` ${lib.name} has ${primaryHas.map((p) => `"${p.primary}"`).join(", ")} too: the primary stays the default for every concept it covers, so use ${primaryHas.length === 1 ? "it" : "those"} instead of ${primaryHas.map((p) => p.added).join(", ")}.` : ""} Inline the returned svg in component html and size it with a size.icon token.`,
     data: {
       added,
       ...(missing.length > 0 ? { missing } : {}),
+      ...(primaryHas.length > 0 ? { primaryHas } : {}),
       sprite: "design/icons/sprite.svg",
       total: next.icons.length,
     },

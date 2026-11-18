@@ -18,6 +18,7 @@ const tablerFixture: IconSet = {
     { name: "rocket", tags: ["launch", "space"], svg: { outline: STROKE("M4 13l9-9 7 7-9 9z", 1.5) } },
     { name: "home", tags: ["house"], svg: { outline: STROKE("M3 10l9-7 9 7v11H3z", 1.5) } },
     { name: "zoom", tags: ["search"], svg: { outline: STROKE("M11 11m-8 0a8 8 0 1 0 16 0", 1.5) } },
+    { name: "bell", tags: ["notification"], svg: { outline: STROKE("M6 8a6 6 0 0 1 12 0", 1.5) } },
   ],
 };
 
@@ -100,6 +101,15 @@ describe("secondary icon sets", () => {
     const sprite = await fsPromises.readFile(path.join(root, "design/icons/sprite.svg"), "utf-8");
     expect(sprite).toContain('id="icon-tabler-rocket"');
     expect(sprite).toContain('id="icon-house"');
+  });
+
+  it("points to the primary's icon when a secondary icon has the same name", async () => {
+    await setIcons(deps, { library: "lucide", secondary: ["tabler"], rationale: "x", brief: {} });
+    const out = await addIcons(deps, [{ name: "tabler:bell" }, { name: "tabler:rocket" }]);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.data["primaryHas"]).toEqual([{ added: "tabler:bell", primary: "bell" }]);
+    expect(out.summary).toContain('Lucide has "bell" too');
   });
 
   it("keeps secondary icons while the set stays listed and drops them when it does not", async () => {
