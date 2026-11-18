@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasIcons } from "./types";
-import { customCount, customSetSummary, iconCards, sizedSvg } from "./icons";
+import { customCount, customSetSummary, iconCards, secondarySets, sizedSvg } from "./icons";
 
 const ICONS: CanvasIcons = {
   file: {
@@ -71,6 +71,18 @@ describe("secondary sets", () => {
     ]);
   });
 
+  it("lists each set with its source, license and match", () => {
+    expect(secondarySets(file)).toEqual([
+      {
+        library: "mdi",
+        label: "Material Design Icons outline, 1.5px line",
+        source: "Iconify mdi 1.2.3",
+        license: "Apache-2.0, used without asking",
+        match: ["kind: fill in both", "line: 1.5px and 1.5px"],
+      },
+    ]);
+    expect(secondarySets(ICONS.file)).toEqual([]);
+  });
 });
 
 describe("sizedSvg", () => {

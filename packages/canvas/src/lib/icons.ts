@@ -1,4 +1,4 @@
-import type { IconEntry, IconsFile, Review } from "@design-agent/rules";
+import type { IconEntry, IconSecondarySet, IconsFile, Review } from "@design-agent/rules";
 import { approvedCustomIcons, CUSTOM_REFERENCE_MIN, iconEntryKey } from "@design-agent/rules";
 import type { CanvasIcons } from "./types";
 
@@ -85,8 +85,34 @@ const LICENSE_STATUS: Record<NonNullable<IconsFile["licenseStatus"]>, string> = 
   approved: "approved by you",
 };
 
-export function licenseStatusLabel(file: IconsFile): string | null {
+export function licenseStatusLabel(file: Pick<IconsFile, "licenseStatus">): string | null {
   return file.licenseStatus ? LICENSE_STATUS[file.licenseStatus] : null;
+}
+
+export interface SecondarySetSummary {
+  library: string;
+  /** "Tabler Icons outline, 2px line" */
+  label: string;
+  source: string;
+  license: string;
+  licenseUrl?: string;
+  /** Each measure compared with the primary style when the set was accepted. */
+  match: string[];
+}
+
+/** The secondary sets beside the primary, as the board lists them. */
+export function secondarySets(file: IconsFile): SecondarySetSummary[] {
+  return (file.secondary ?? []).map((s: IconSecondarySet) => {
+    const status = licenseStatusLabel(s);
+    return {
+      library: s.library,
+      label: `${s.name ?? s.library} ${s.style}, ${s.strokeWidth}px line`,
+      source: s.origin === "iconify" ? `Iconify ${s.library} ${s.source.version}` : s.origin === "upload" ? `Your upload, ${s.source.package}` : `${s.source.package} ${s.source.version}`,
+      license: status ? `${s.license}, ${status}` : s.license,
+      ...(s.licenseUrl ? { licenseUrl: s.licenseUrl } : {}),
+      match: s.match,
+    };
+  });
 }
 
 export interface CustomSetSummary {

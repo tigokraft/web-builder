@@ -1,7 +1,7 @@
 <script lang="ts">
   import { store } from "../lib/canvas-state.svelte";
   import { specimenPalette } from "../lib/fonts";
-  import { KEYLINE_GRID, LIVE_AREA, customSetSummary, iconCards, libraryLabel, licenseStatusLabel, sizedSvg, sourceLabel } from "../lib/icons";
+  import { KEYLINE_GRID, LIVE_AREA, customSetSummary, iconCards, libraryLabel, licenseStatusLabel, secondarySets, sizedSvg, sourceLabel } from "../lib/icons";
   import { uploadIcons } from "../lib/api";
   import { droppedIconFiles, isIconUploadFile, sampleSvg, skippedByReason, uploadLicenseLabel } from "../lib/icon-upload";
 
@@ -10,6 +10,7 @@
   let cards = $derived(iconCards(icons));
   let customCards = $derived(cards.filter((c) => c.custom));
   let libraryCards = $derived(cards.filter((c) => !c.custom));
+  let secondaryCount = $derived(libraryCards.filter((c) => c.set).length);
   let context = $derived(libraryCards.slice(0, 4));
   let palette = $derived(specimenPalette(store.state?.tokens));
   let sizes = $derived(icons?.file.sizes ?? [16, 20, 24]);
@@ -114,7 +115,7 @@
               {#if file.licenseUrl}<a class="license-link" href={file.licenseUrl} target="_blank" rel="noreferrer">{file.license}</a>{:else}{file.license}{/if}{#if licenseStatusLabel(file)}, {licenseStatusLabel(file)}{/if}
             </dd>
           </div>
-          <div><dt>Icons</dt><dd>{libraryCards.length} library, {customCards.length} custom</dd></div>
+          <div><dt>Icons</dt><dd>{libraryCards.length} library{#if secondaryCount > 0} ({secondaryCount} from secondary sets){/if}, {customCards.length} custom</dd></div>
         </dl>
         {#if file.obligations && file.obligations.length > 0}
           <ul class="obligations">
@@ -122,6 +123,18 @@
           </ul>
         {/if}
         <p class="rationale">{file.rationale}</p>
+        {#each secondarySets(file) as sec (sec.library)}
+          <div class="secondary-set">
+            <h3 class="secondary-title">Secondary: {sec.label}</h3>
+            <p class="section-note">
+              {sec.source}; {#if sec.licenseUrl}<a class="license-link" href={sec.licenseUrl} target="_blank" rel="noreferrer">{sec.license}</a>{:else}{sec.license}{/if}.
+              Used only for icons {libraryLabel(file)} lacks, added as {sec.library}:name.
+            </p>
+            <ul class="match-list">
+              {#each sec.match as line (line)}<li>{line}</li>{/each}
+            </ul>
+          </div>
+        {/each}
       </section>
 
       {#if customSet && customCards.length > 0}
@@ -488,6 +501,28 @@
   .license-request {
     border-color: var(--ui-warning);
     margin-bottom: var(--ui-space-4);
+  }
+
+  .secondary-set {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-2);
+    padding-top: var(--ui-space-3);
+    border-top: 1px solid var(--ui-border);
+  }
+
+  .secondary-title {
+    margin: 0;
+    font-size: var(--ui-font-size-sm);
+    font-weight: 600;
+    color: var(--ui-text);
+  }
+
+  .match-list {
+    margin: 0;
+    padding-left: var(--ui-space-4);
+    font-size: var(--ui-font-size-sm);
+    color: var(--ui-text-muted);
   }
 
   .obligations {
