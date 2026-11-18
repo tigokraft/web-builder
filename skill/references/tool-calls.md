@@ -189,7 +189,7 @@ Add the user's own SVG set from `path`: a folder, a `.zip` or one `.svg`, relati
 
 ## icons_search
 
-Search the chosen library, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result. `includeSvg: true` adds each result's `svg` (at most 5 per query) as reference geometry for `icons_create`.
+Search the chosen library, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result. `includeSvg: true` adds each result's `svg` (at most 5 per query) as reference geometry for `icons_create`. In a custom set, results are the icons already drawn, and `toDraw` lists queries to draw with `icons_create`.
 
 ```json
 {
@@ -200,7 +200,7 @@ Search the chosen library, or the `libraries` passed, by name, tag and category.
 
 ## icons_set
 
-Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate. `style` defaults to the best style for the brief; `activeStyle` is a filled style for selected states; `strokeWidth` applies only to real strokes; `sizes` default to 16, 20, 24. Takes the same brief parameters as `icons_libraries`. A `reject` score is refused. `library` is a curated id, an Iconify set id (`mdi`, `material-symbols`, `ph`) or an uploaded set (`upload-acme`); an Iconify set is pinned to its npm version and integrity in `icons.json`. A set with `licenseStatus` `approval` is refused and a request is written to the canvas: call `await_review` with gate `icon-license`, then `icons_set` again.
+Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate. `style` defaults to the best style for the brief; `activeStyle` is a filled style for selected states; `strokeWidth` applies only to real strokes; `sizes` default to 16, 20, 24. Takes the same brief parameters as `icons_libraries`. A `reject` score is refused. `library` is a curated id, an Iconify set id (`mdi`, `material-symbols`, `ph`), an uploaded set (`upload-acme`) or `custom` for a set drawn with `icons_create`, with an optional `custom` spec and `name`; an Iconify set is pinned to its npm version and integrity in `icons.json`. A set with `licenseStatus` `approval` is refused and a request is written to the canvas: call `await_review` with gate `icon-license`, then `icons_set` again.
 
 ```json
 {
@@ -209,6 +209,18 @@ Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate.
   "activeStyle": "fill",
   "sizes": [16, 20, 24],
   "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the 400-weight body text.",
+  "activeState": true
+}
+```
+
+A custom set, drawn entirely with `icons_create`. Leave out any part of `custom` to take it from guardrails and the body font:
+
+```json
+{
+  "library": "custom",
+  "name": "Acme",
+  "custom": { "kind": "stroke", "corners": "sharp", "caps": "square" },
+  "rationale": "No library has the square, technical line of the Acme brand. Compared Tabler and Carbon: both round their line ends.",
   "activeState": true
 }
 ```
@@ -225,7 +237,7 @@ Add icons by exact name from `icons_search`. Plain names use the chosen style; o
 
 ## icons_create
 
-Draw an icon the library lacks, after `icons_search` found no fit. `queries` lists at least 2 terms searched; `style` defaults to the chosen style (or pass the active style); `basedOn` names the library icon the drawing extends. The SVG must pass every custom icon rule ([icons.md](icons.md#drawing-custom-icons)); a refusal lists each issue with its fix. Returns `svg` to inline, `measure` (ink box, extent, library median) and `searched` (top library results per query).
+Draw an icon the library lacks, after `icons_search` found no fit, or any icon of a custom set. `queries` lists at least 2 terms searched (not needed in a custom set); `style` defaults to the chosen style (or pass the active style); `basedOn` names the library icon the drawing extends. The SVG must pass every custom icon rule ([icons.md](icons.md#drawing-custom-icons)); a refusal lists each issue with its fix. Returns `svg` to inline, `measure` (ink box, extent, library median) and `searched` (top library results per query).
 
 ```json
 {

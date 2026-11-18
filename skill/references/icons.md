@@ -40,6 +40,17 @@ When the user has an icon set of their own (a brand set, a set exported from Fig
 - The license comes from a `LICENSE` file, `package.json` or an SPDX header and follows the table below. None found is `unknown`: `icons_set` asks the user to approve it.
 - Uploading again with the same id adds and replaces icons; `replace: true` starts over.
 
+## Custom sets
+
+When no library fits the product (a strong brand, an unusual domain, a look none of the sets has), draw the whole set: `icons_set` with `library: "custom"`. Every icon is then drawn with `icons_create` to the rules below.
+
+- The spec: `kind` (`stroke` or `fill`), `strokeWidth`, `corners`, and for sharp sets `caps` (`butt` or `square`). Leave out what the brand does not dictate: corners follow guardrails `radius.maxPx` (2px or less is sharp), and the line follows the body font weight (1.25px under 350, 1.5px at 400, 2px at 500 to 600, 2.5px above).
+- `activeState` in the brief adds a filled `solid` style for selected states, drawn to the same corners.
+- Size, weight and detail are checked against fixed bands measured from the curated libraries (median size 20; stroke coverage from 0.09 × line to 0.14 + 0.24 × line; fill coverage 18% to 92%). Once 8 icons of a style were drawn before an approved `kit` review, those icons set the size; weight and detail follow them from 20 approved icons.
+- `icons_search` lists the icons already drawn that match, and the concepts still to draw; no coverage check or second query is needed. `icons_add` is refused: there is no library.
+- Draw the set together: the Icons board shows every icon side by side on the keyline grid. Hold one metaphor family and the same level of detail across the set.
+- Changing to a library later keeps custom icons that pass its style; switching to `custom` from a library drops the library icons.
+
 ### Licenses
 
 | `licenseStatus` | Licenses | What happens |
@@ -90,6 +101,8 @@ On iOS-only native targets the platform default is SF Symbols (see `apple-hig.md
 Draw an icon with `icons_create` only when the library has no icon for the concept. A custom icon must be indistinguishable in style from the library icons next to it: same grid, line, corners, size, weight and level of detail. The rules below come from published icon guidelines (Lucide, Tabler, Material, IBM Carbon, Microsoft Fluent, Apple, Font Awesome, Shopify Polaris, Nielsen Norman Group, WCAG; see Sources) and are calibrated against the libraries' own icons. The server measures each rule and refuses a drawing that breaks one, listing every issue with its fix.
 
 ### When to draw
+
+In a custom set every icon is drawn, so steps 1, 2 and 5 do not apply.
 
 1. Search first: call `icons_search` with the concept and at least one synonym or metaphor (`invoice overdue`, `late payment`, `bill clock`). Pass those terms as `queries`; fewer than 2 is refused, and a term that names a library icon exactly is refused with that icon's name.
 2. Prefer a library icon with an adequate metaphor over a custom one. Draw only when no result reads as the concept at 16px.
