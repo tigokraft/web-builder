@@ -1,7 +1,7 @@
 <script lang="ts">
   import { store } from "../lib/canvas-state.svelte";
   import { specimenPalette } from "../lib/fonts";
-  import { KEYLINE_GRID, LIVE_AREA, iconCards, libraryLabel, licenseStatusLabel, sizedSvg, sourceLabel } from "../lib/icons";
+  import { KEYLINE_GRID, LIVE_AREA, customSetSummary, iconCards, libraryLabel, licenseStatusLabel, sizedSvg, sourceLabel } from "../lib/icons";
   import { uploadIcons } from "../lib/api";
   import { droppedIconFiles, isIconUploadFile, sampleSvg, skippedByReason, uploadLicenseLabel } from "../lib/icon-upload";
 
@@ -14,6 +14,8 @@
   let palette = $derived(specimenPalette(store.state?.tokens));
   let sizes = $derived(icons?.file.sizes ?? [16, 20, 24]);
   let showGrid = $state(true);
+  let customSet = $derived(icons ? customSetSummary(icons.file, store.state?.comments.reviews ?? []) : null);
+  const OVERVIEW = 72;
 
   const PREVIEW = 120;
   const SCALE = PREVIEW / 24;
@@ -100,7 +102,12 @@
           {#if file.activeStyle}<div><dt>Active</dt><dd>{file.activeStyle}</dd></div>{/if}
           <div><dt>Line</dt><dd>{file.strokeWidth}px</dd></div>
           <div><dt>Sizes</dt><dd>{file.sizes.join(", ")}px</dd></div>
-          <div><dt>Source</dt><dd>{sourceLabel(file)}</dd></div>
+          {#if customSet}
+            <div><dt>Spec</dt><dd>{customSet.spec}</dd></div>
+            <div><dt>Checked against</dt><dd>{customSet.reference}</dd></div>
+          {:else}
+            <div><dt>Source</dt><dd>{sourceLabel(file)}</dd></div>
+          {/if}
           <div>
             <dt>License</dt>
             <dd>
@@ -117,6 +124,43 @@
         <p class="rationale">{file.rationale}</p>
       </section>
 
+      {#if customSet && customCards.length > 0}
+        <section class="icon-section" aria-labelledby="set-overview-title">
+          <header class="section-heading">
+            <h2 class="section-title" id="set-overview-title">The whole set</h2>
+            <span class="section-note">{customCards.length} icons on the keyline grid</span>
+          </header>
+          <p class="section-note">
+            Review the set side by side: matching size, weight, corners and spacing matter more than any one icon.
+          </p>
+          {#each [file.style, ...(file.activeStyle ? [file.activeStyle] : [])] as styleId (styleId)}
+            <h3 class="overview-label">{styleId}{styleId === file.activeStyle ? " (active states)" : ""}</h3>
+            <div class="overview-grid" style="background:{palette.light.bg};color:{palette.light.fg}">
+              {#each customCards as card (card.name)}
+                {@const s = card.styles.find((x) => x.style === styleId)}
+                {#if s?.svg}
+                  <figure class="overview-tile" data-target-kind="icon" data-target-id={card.name}>
+                    <div class="keyline" style="width:{OVERVIEW}px;height:{OVERVIEW}px">
+                      {#if showGrid}
+                        <svg class="grid" viewBox="0 0 24 24" width={OVERVIEW} height={OVERVIEW} aria-hidden="true">
+                          {#each KEYLINE_GRID as n (n)}
+                            <line x1={n} y1="0" x2={n} y2="24" />
+                            <line x1="0" y1={n} x2="24" y2={n} />
+                          {/each}
+                          <rect class="live" x={LIVE_AREA.min} y={LIVE_AREA.min} width={LIVE_AREA.max - LIVE_AREA.min} height={LIVE_AREA.max - LIVE_AREA.min} />
+                        </svg>
+                      {/if}
+                      <span class="keyline-icon">{@html sizedSvg(s.svg, OVERVIEW)}</span>
+                    </div>
+                    <figcaption style="color:{palette.light.muted}">{card.name}</figcaption>
+                  </figure>
+                {/if}
+              {/each}
+            </div>
+          {/each}
+        </section>
+      {/if}
+
       {#if customCards.length > 0}
         <section class="icon-section">
           <header class="section-heading">
@@ -127,7 +171,11 @@
             </label>
           </header>
           <p class="section-note">
-            Drawn by the agent and checked against the {libraryLabel(file)} style rules. Compare each with the library icons beside it before approving the kit.
+            {#if customSet}
+              Drawn by the agent to the {libraryLabel(file)} spec. Compare each with the rest of the set before approving the kit.
+            {:else}
+              Drawn by the agent and checked against the {libraryLabel(file)} style rules. Compare each with the library icons beside it before approving the kit.
+            {/if}
           </p>
           {#each customCards as card (card.name)}
             <article class="custom-card" data-target-kind="icon" data-target-id={card.name}>
@@ -579,6 +627,30 @@
 
   .grid .center {
     stroke-opacity: 0.6;
+  }
+
+  .overview-label {
+    margin: 0;
+    font-size: var(--ui-font-size-sm);
+    font-weight: 500;
+    color: var(--ui-text-muted);
+  }
+
+  .overview-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-3);
+    border-radius: var(--ui-radius-sm);
+  }
+
+  .overview-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ui-space-1);
+    margin: 0;
+    font-size: var(--ui-font-size-xs);
   }
 
   .keyline-icon {

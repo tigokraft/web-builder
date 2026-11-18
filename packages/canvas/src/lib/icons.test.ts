@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasIcons } from "./types";
-import { customCount, iconCards, sizedSvg } from "./icons";
+import { customCount, customSetSummary, iconCards, sizedSvg } from "./icons";
 
 const ICONS: CanvasIcons = {
   file: {
@@ -48,5 +48,29 @@ describe("sizedSvg", () => {
     expect(sizedSvg('<svg width="24" height="24"><rect width="2" height="2"/></svg>', 16)).toBe(
       '<svg width="16" height="16"><rect width="2" height="2"/></svg>'
     );
+  });
+});
+
+describe("customSetSummary", () => {
+  const custom = (name: string) => ({ name, style: "outline", file: `design/icons/custom/outline/${name}.svg`, custom: { description: "d", queries: [name], createdAt: "2026-11-18T00:00:00Z" } });
+  const file = {
+    ...ICONS.file,
+    library: "custom",
+    origin: "custom" as const,
+    style: "outline",
+    strokeWidth: 2,
+    styles: { outline: { kind: "stroke" as const, corners: "sharp" as const, strokeWidth: 2, strokeAdjustable: true, caps: "square" as const } },
+    icons: Array.from({ length: 8 }, (_, i) => custom(`icon-${i}`)),
+  };
+  const kit = { id: "k", gate: "kit" as const, status: "submitted" as const, requestedAt: "2026-11-18T00:00:00Z", submittedAt: "2026-11-18T01:00:00Z", decision: "approved" as const };
+
+  it("names the spec and the reference", () => {
+    expect(customSetSummary(file, [])).toEqual({
+      spec: "Stroke, sharp corners, square caps, 2px line",
+      approved: 0,
+      reference: "curated stroke icon bands until 8 are approved at the kit gate (0 so far)",
+    });
+    expect(customSetSummary(file, [kit])?.reference).toBe("your 8 approved icons");
+    expect(customSetSummary(ICONS.file, [])).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
-import type { IconEntry, IconsFile } from "@design-agent/rules";
+import type { IconEntry, IconsFile, Review } from "@design-agent/rules";
+import { approvedCustomIcons, CUSTOM_REFERENCE_MIN } from "@design-agent/rules";
 import type { CanvasIcons } from "./types";
 
 export interface IconCardStyle {
@@ -83,4 +84,31 @@ const LICENSE_STATUS: Record<NonNullable<IconsFile["licenseStatus"]>, string> = 
 
 export function licenseStatusLabel(file: IconsFile): string | null {
   return file.licenseStatus ? LICENSE_STATUS[file.licenseStatus] : null;
+}
+
+export interface CustomSetSummary {
+  /** "Stroke, sharp corners, square caps, 2px line" */
+  spec: string;
+  approved: number;
+  /** What the next icon is checked against. */
+  reference: string;
+}
+
+/** The spec of a custom set and what its icons are measured against; null for library sets. */
+export function customSetSummary(file: IconsFile, reviews: Review[]): CustomSetSummary | null {
+  if (file.origin !== "custom") return null;
+  const base = file.styles?.[file.style];
+  if (!base) return null;
+  const spec = [
+    base.kind === "stroke" ? "Stroke" : "Filled",
+    `${base.corners} corners`,
+    ...(base.caps ? [`${base.caps} caps`] : []),
+    `${file.strokeWidth}px line`,
+  ].join(", ");
+  const approved = approvedCustomIcons(file.icons.filter((e) => e.style === file.style), reviews).length;
+  const reference =
+    approved >= CUSTOM_REFERENCE_MIN
+      ? `your ${approved} approved icons`
+      : `curated ${base.kind === "stroke" ? "stroke" : "filled"} icon bands until ${CUSTOM_REFERENCE_MIN} are approved at the kit gate (${approved} so far)`;
+  return { spec, approved, reference };
 }
