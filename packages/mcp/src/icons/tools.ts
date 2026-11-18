@@ -33,6 +33,7 @@ import {
   referenceStats,
   getIconLibrary,
   getIconStyle,
+  getLogoSource,
   normalizeSvg,
   ICON_UPLOAD_PREFIX,
   rankIconLibraries,
@@ -906,7 +907,17 @@ async function setCustomIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<T
   };
 }
 
+/** Logo sets are not icon libraries: they are added one logo at a time with logos_add. */
+function refuseLogoSets(ids: string[]): Extract<ToolOutcome, { ok: false }> | undefined {
+  const logo = ids.find((id) => getLogoSource(id) !== undefined);
+  return logo === undefined
+    ? undefined
+    : fail(`${logo} holds brand logos, not icons.`, "Pick an icon library, and add logos with logos_search and logos_add.");
+}
+
 export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<ToolOutcome> {
+  const logoSet = refuseLogoSets([args.library, ...(args.secondary ?? []).map((r) => (typeof r === "string" ? r : r.library))]);
+  if (logoSet) return logoSet;
   if (args.library.trim().toLowerCase() === CUSTOM_SET_ID) return setCustomIcons(deps, args);
   const previousFile = await deps.store.readIcons();
   const resolved = await resolveLibrary(deps, args.library, pinnedFor(previousFile, args.library));

@@ -69,6 +69,10 @@ describe("secondary icon sets", () => {
     expect(!same.ok && same.error).toContain("is the primary library");
     const custom = await setIcons(deps, { library: "lucide", secondary: ["custom"], rationale: "x", brief: {} });
     expect(!custom.ok && custom.error).toContain("cannot be a secondary set");
+    const logos = await setIcons(deps, { library: "simple-icons", rationale: "x", brief: {} });
+    expect(!logos.ok && logos.error).toContain("simple-icons holds brand logos, not icons");
+    const logoSecondary = await setIcons(deps, { library: "lucide", secondary: ["logos"], rationale: "x", brief: {} });
+    expect(!logoSecondary.ok && logoSecondary.instruction).toContain("logos_add");
     const onCustom = await setIcons(deps, { library: "custom", secondary: ["tabler"], rationale: "x", brief: {} });
     expect(!onCustom.ok && onCustom.error).toContain("takes no secondary sets");
   });
