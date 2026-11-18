@@ -1,6 +1,9 @@
 import { z } from "zod";
+import type { Review } from "../schema.js";
 import { verdictFor, wantedCorners, type IconBrief, type IconLibraryScore } from "./choose.js";
-import { IconCornersSchema, type IconStyleSnapshot } from "./schema.js";
+import type { CustomIconSpec } from "./custom.js";
+import { referenceStats } from "./geometry.js";
+import { IconCornersSchema, type IconEntry, type IconStyleSnapshot } from "./schema.js";
 
 /** The library id of a set drawn entirely with icons_create. */
 export const CUSTOM_SET_ID = "custom";
@@ -135,5 +138,53 @@ export function scoreCustomSet(spec: CustomSetSpec, brief: IconBrief, name = "Cu
     score,
     verdict: verdictFor(score),
     reasons,
+  };
+}
+
+type Reference = NonNullable<CustomIconSpec["reference"]>;
+
+/** Approved custom icons it takes before they, not the fixed bands, set the size the next ones are checked against. */
+export const CUSTOM_REFERENCE_MIN = 8;
+
+/**
+ * Size, weight and detail bands measured once from the seven curated libraries'
+ * stroke and fill styles (2026-11-18). Median size is about 20 units for both;
+ * stroke coverage grows with line weight (0.75px Phosphor thin to 2.25px bold),
+ * so its band follows the set's line.
+ */
+export function customSetBands(kind: "stroke" | "fill", strokeWidth: number): Reference {
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  return kind === "stroke"
+    ? { extent: 20, coverage: { min: round(0.09 * strokeWidth), max: round(0.14 + 0.24 * strokeWidth) }, segments: 40, label: "curated stroke icons" }
+    : { extent: 20, coverage: { min: 0.18, max: 0.92 }, segments: 48, label: "curated filled icons" };
+}
+
+/** Custom icons drawn before the latest approved kit review, unchanged since: the ones the user has seen and approved. */
+export function approvedCustomIcons(icons: IconEntry[], reviews: Review[]): IconEntry[] {
+  const approvedAt = reviews
+    .filter((r) => r.gate === "kit" && r.status === "submitted" && r.decision === "approved" && r.submittedAt)
+    .map((r) => r.submittedAt as string)
+    .sort()
+    .pop();
+  if (!approvedAt) return [];
+  return icons.filter((e) => e.custom && e.custom.createdAt <= approvedAt);
+}
+
+/**
+ * What a custom set's icons are checked against: the fixed bands until
+ * CUSTOM_REFERENCE_MIN icons of the style are approved, then those icons. Size
+ * comes from the approved icons at 8; weight and detail need 20 for a band,
+ * and keep the fixed band until then.
+ */
+export function customSetReference(kind: "stroke" | "fill", strokeWidth: number, approvedSvgs: string[]): Reference {
+  const bands = customSetBands(kind, strokeWidth);
+  if (approvedSvgs.length < CUSTOM_REFERENCE_MIN) return bands;
+  const stats = referenceStats(approvedSvgs);
+  if (!stats) return bands;
+  return {
+    extent: stats.extent,
+    ...(stats.coverage ? { coverage: stats.coverage } : bands.coverage ? { coverage: bands.coverage } : {}),
+    ...(stats.segments !== undefined ? { segments: stats.segments } : bands.segments !== undefined ? { segments: bands.segments } : {}),
+    label: `your ${approvedSvgs.length} approved icons`,
   };
 }

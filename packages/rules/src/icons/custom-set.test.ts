@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { bodyTextWeight, customSetSpec, customSetStyles, scoreCustomSet, strokeForWeight } from "./custom-set.js";
+import { approvedCustomIcons, bodyTextWeight, customSetBands, customSetReference, customSetSpec, customSetStyles, scoreCustomSet, strokeForWeight } from "./custom-set.js";
+import { checkCustomIcon } from "./custom.js";
+import type { IconEntry } from "./schema.js";
 
 describe("custom set spec", () => {
   it("reads the body text weight from font files", () => {
@@ -37,5 +39,30 @@ describe("custom set spec", () => {
     const spec = { kind: "stroke" as const, strokeWidth: 1.5, corners: "rounded" as const };
     expect(scoreCustomSet(spec, { radiusPx: 8, activeState: true })).toMatchObject({ score: 78, verdict: "accept", style: "outline", activeStyle: "solid" });
     expect(scoreCustomSet(spec, { radiusPx: 0, strokeWidth: 2 })).toMatchObject({ score: 25, verdict: "reject" });
+  });
+});
+
+describe("custom set reference", () => {
+  const entry = (name: string, createdAt: string): IconEntry => ({ name, style: "outline", file: `x/${name}.svg`, custom: { description: "d", queries: ["q"], createdAt } });
+  const kit = (submittedAt: string, decision: "approved" | "changes") => ({ id: submittedAt, gate: "kit" as const, status: "submitted" as const, requestedAt: submittedAt, submittedAt, decision });
+
+  it("follows the line weight for stroke sets", () => {
+    expect(customSetBands("stroke", 2)).toEqual({ extent: 20, coverage: { min: 0.18, max: 0.62 }, segments: 40, label: "curated stroke icons" });
+    expect(customSetBands("fill", 2).coverage).toEqual({ min: 0.18, max: 0.92 });
+  });
+
+  it("counts icons drawn before the latest approved kit review", () => {
+    const icons = [entry("a", "2026-11-01T00:00:00Z"), entry("b", "2026-11-05T00:00:00Z"), { name: "house", style: "outline", file: "x" }];
+    expect(approvedCustomIcons(icons, [kit("2026-11-03T00:00:00Z", "approved"), kit("2026-11-06T00:00:00Z", "changes")]).map((e) => e.name)).toEqual(["a"]);
+    expect(approvedCustomIcons(icons, [])).toEqual([]);
+  });
+
+  it("switches to the approved icons at 8", () => {
+    const svg = (inset: number) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="${inset}" y="${inset}" width="${24 - 2 * inset}" height="${24 - 2 * inset}" rx="2"/></svg>`;
+    expect(customSetReference("stroke", 2, Array(7).fill(svg(4))).label).toBe("curated stroke icons");
+    const ref = customSetReference("stroke", 2, Array(8).fill(svg(5)));
+    expect(ref).toMatchObject({ extent: 16, label: "your 8 approved icons", coverage: { min: 0.18, max: 0.62 } });
+    const big = checkCustomIcon(svg(2), { library: "custom", style: "outline", kind: "stroke", corners: "rounded", strokeWidth: 2, reference: ref });
+    expect(big.issues.find((i) => i.rule === "custom-icon-optical-size")?.message).toContain("your 8 approved icons measure 16");
   });
 });

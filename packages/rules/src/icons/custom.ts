@@ -20,6 +20,8 @@ export interface CustomIconSpec {
     coverage?: { min: number; max: number };
     /** 95th percentile path segment count. */
     segments?: number;
+    /** What the numbers were measured from, for messages; defaults to "<library> icons". */
+    label?: string;
   };
 }
 
@@ -215,7 +217,7 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
   if (segments > segmentLimit) {
     error(
       "complexity",
-      `${segments} path segments; limit ${segmentLimit}${spec.reference?.segments !== undefined ? ` (more detail than 95% of ${spec.library} icons)` : ""}.`,
+      `${segments} path segments; limit ${segmentLimit}${spec.reference?.segments !== undefined ? ` (more detail than 95% of ${referenceName(spec)})` : ""}.`,
       "Drop detail that is not needed to recognize the icon at 16px."
     );
   }
@@ -243,7 +245,7 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
       if (measure.extent < min - 1e-6 || measure.extent > max + 1e-6) {
         error(
           "optical-size",
-          `Largest side is ${fmt(measure.extent)}; ${spec.library} icons measure ${fmt(ref)} (median), so it must be ${fmt(min)} to ${fmt(max)}.`,
+          `Largest side is ${fmt(measure.extent)}; ${referenceName(spec)} measure ${fmt(ref)} (median), so it must be ${fmt(min)} to ${fmt(max)}.`,
           `Scale the drawing so its largest side is ${fmt(min)} to ${fmt(max)}.`
         );
       }
@@ -262,6 +264,10 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
 }
 
 type Report = (rule: string, message: string, fix: string) => void;
+
+function referenceName(spec: CustomIconSpec): string {
+  return spec.reference?.label ?? `${spec.library} icons`;
+}
 
 function partLabel(id: string): string {
   const [el, sub] = id.split(".");
@@ -297,7 +303,7 @@ function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report): void {
       const light = ink.coverage < band.min;
       error(
         "density",
-        `Ink covers ${pct(ink.coverage)} of its box; ${spec.library} icons cover ${pct(band.min)} to ${pct(band.max)}, so it reads ${light ? "lighter" : "heavier"} than the set.`,
+        `Ink covers ${pct(ink.coverage)} of its box; ${referenceName(spec)} cover ${pct(band.min)} to ${pct(band.max)}, so it reads ${light ? "lighter" : "heavier"} than the set.`,
         light ? "Fill the live area with the main shape or add a defining detail." : "Remove inner detail, merge parallel lines, or enlarge counters."
       );
     }
