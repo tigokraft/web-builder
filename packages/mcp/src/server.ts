@@ -2029,6 +2029,57 @@ export function createServer({
   );
 
   server.registerTool(
+    "screen_remove",
+    {
+      title: "Remove Screen",
+      description:
+        'Remove a screen by ID with its critiques. Call during the screens stage. Refused while the screen has unresolved comments in an open screens review.\nExample: {"id": "probe"}',
+      inputSchema: {
+        id: z.string().describe("Screen ID to remove"),
+      },
+    },
+    async (args) => {
+      try {
+        const commentsFile = await store.readComments();
+        const hasOpenScreensReview = commentsFile.reviews.some(
+          (r) => r.gate === "screens" && r.status === "pending"
+        );
+        if (hasOpenScreensReview) {
+          const unresolved = commentsFile.comments.filter(
+            (c) =>
+              c.target.kind === "screen" &&
+              c.target.id === args.id &&
+              !c.resolved
+          );
+          if (unresolved.length > 0) {
+            const count = unresolved.length;
+            return formatError(
+              `Cannot remove screen "${args.id}": ${count} unresolved comment${count === 1 ? "" : "s"} in open screens review. Answer or resolve them first.`,
+              [],
+              "Answer or resolve them first."
+            );
+          }
+        }
+
+        const removed = await store.removeScreen(args.id);
+        if (!removed) {
+          return formatError(
+            `Cannot remove screen "${args.id}": no screen has that id.`
+          );
+        }
+
+        return formatResult(`Screen "${args.id}" removed.`, {
+          id: args.id,
+          removed: true,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to remove screen: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
     "validate",
     {
       title: "Validate Design System",

@@ -287,6 +287,35 @@ export class DesignStore {
     return validated;
   }
 
+  async removeScreen(id: string): Promise<boolean> {
+    validateWithSchema(ScreenSchema.shape.id, id);
+    if (!id || id === "." || id.includes("/") || id.includes("\\") || id.includes("..")) {
+      throw new Error(`Invalid screen ID: "${id}"`);
+    }
+    const screensDir = path.join(this.designDir, "screens");
+    const filePath = path.join(screensDir, `${id}.json`);
+    try {
+      await fsPromises.unlink(filePath);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return false;
+      }
+      throw err;
+    }
+
+    const critiquesFile = await this.readCritiques();
+    const remainingCritiques = critiquesFile.critiques.filter(
+      (c) => !(c.target.kind === "screen" && c.target.id === id)
+    );
+    if (remainingCritiques.length !== critiquesFile.critiques.length) {
+      await this.writeCritiques({
+        ...critiquesFile,
+        critiques: remainingCritiques,
+      });
+    }
+    return true;
+  }
+
   async readComments(): Promise<CommentsFile> {
     const filePath = path.join(this.designDir, "comments.json");
     try {
