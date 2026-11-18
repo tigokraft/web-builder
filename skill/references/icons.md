@@ -61,6 +61,18 @@ When no library fits the product (a strong brand, an unusual domain, a look none
 
 The curated libraries are already vetted; Neat Icons' terms still apply (ship only the icons used).
 
+## Secondary sets
+
+When the chosen library lacks several concepts the product needs, list a second set that draws the same way: `icons_set` with `secondary: ["tabler"]` (or `{"library": "mdi", "style": "outline"}`). Its icons fill the gaps; the primary stays the default for every concept it covers. For one or two missing concepts, drawing them with `icons_create` is still the better fit.
+
+- A secondary set is accepted only when one of its styles of the same kind measures like the primary's default style: same corners, line ends (`stroke-linecap`) and joins, line within 0.25px, median optical size within 1.5 units, and density bands that overlap. Without `style`, the closest style of that kind is tried. A refusal names each measure and its gap, for example `line: lucide outline 2px, phosphor regular 1.5px, 0.5px apart (limit 0.25)`.
+- An adjustable secondary stroke is drawn at the primary's line, and measured at that line.
+- Each set passes the same license policy; `approval` sets go through the `icon-license` gate one at a time. Its notice is kept in `design/icons/<set>/LICENSE.txt` and credits join `credits.json`.
+- `icons.json` lists each set under `secondary` with the measures it matched on; the Icons board shows them.
+- Secondary sets give only their matched style: no active style. A custom set takes no secondary sets.
+- `icons_search` searches the primary and its secondary sets by default. `icons_add` takes `"set:name"` (or `{"name": ..., "set": ...}`); a name the primary lacks lists the secondary sets that have it.
+- Calling `icons_set` again keeps secondary icons while their set stays listed and drops them when it does not.
+
 ## How a library is scored
 
 `icons_libraries` scores each library from 0 to 100 (base 60), using its best default style:
@@ -83,18 +95,19 @@ Verdicts: `accept` at 70 or above, `warn` 50 to 69 (say why in the rationale), `
 4. Match line weight to the body text: 1.5px suits 400-weight body text at 14 to 16px; 2px suits 500 to 600 weights and dense dashboards.
 5. Call `icons_set` with the library, style, `activeStyle` if needed, `sizes` and a rationale naming what was compared and rejected.
 6. Call `icons_add` with the exact names from `icons_search`. Pass `{"name": ..., "style": activeStyle}` for active versions.
+7. When several concepts are missing, list a secondary set that matches the style (see [Secondary sets](#secondary-sets)) and add those icons as `"set:name"`.
 
 On iOS-only native targets the platform default is SF Symbols (see `apple-hig.md`); use a library when the product ships on several platforms or the brand needs one look everywhere.
 
 ## Using icons
 
-- Inline the `svg` that `icons_add` returns in component html. It carries `class="icon"`, `data-icon="library:name"`, `aria-hidden="true"` and `currentColor`, so the icon takes the text color of its container.
+- Inline the `svg` that `icons_add` returns in component html. It carries `class="icon"`, `data-icon="library:name"` (the secondary set's id for its icons), `aria-hidden="true"` and `currentColor`, so the icon takes the text color of its container.
 - Size icons with tokens (`size.icon.sm`, `size.icon.md`, `size.icon.lg`) set to the chosen `sizes`; never scale a 24px-grid icon to an off-grid size such as 18px.
 - An icon-only button needs an accessible name on the button (`aria-label`), not on the SVG.
 - Keep the icon-to-label gap constant and center icons on the label's cap height (see `layout-color-shape.md`).
 - Use `activeStyle` only for selected or active states, never as decoration.
 - SVGs that are not icons (charts, spinners, illustrations) carry `data-allow-svg`.
-- `design/icons/sprite.svg` holds every added icon as `<symbol id="icon-NAME">` (`icon-NAME-STYLE` for the active style) for the build stage: `<svg class="icon"><use href="#icon-NAME"/></svg>`. Framework packages for each library are listed in the `icons_set` result.
+- `design/icons/sprite.svg` holds every added icon as `<symbol id="icon-NAME">` (`icon-NAME-STYLE` for the active style, `icon-SET-NAME` for a secondary set) for the build stage: `<svg class="icon"><use href="#icon-NAME"/></svg>`. Framework packages for each library are listed in the `icons_set` result.
 
 ## Drawing custom icons
 
