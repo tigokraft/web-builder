@@ -241,6 +241,8 @@ export interface CanvasState {
   iconLicenseRequest?: import("@design-agent/rules").IconLicenseRequest | null;
   /** The user's own icon sets in design/icons/sources, with a few icons to show. */
   iconUploads?: IconUploadSummary[];
+  /** Brand and tool logos added with logos_add. */
+  logos?: CanvasLogos | null;
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;
@@ -268,6 +270,12 @@ export interface ChangeEventData {
 export interface CanvasIcons {
   file: import("@design-agent/rules").IconsFile;
   /** SVG markup keyed by "name|style". */
+  svgs: Record<string, string>;
+}
+
+export interface CanvasLogos {
+  file: import("@design-agent/rules").LogosFile;
+  /** SVG markup keyed by "source:name". */
   svgs: Record<string, string>;
 }
 

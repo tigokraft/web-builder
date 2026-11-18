@@ -15,6 +15,7 @@ import {
   CommentTargetSchema,
   iconEntryKey,
   iconLicensePolicy,
+  logoRef,
   ReviewDecisionSchema,
   validateGuardrails,
 } from "@design-agent/rules";
@@ -385,6 +386,16 @@ export async function startHttpServer(
         }
         const icons = iconsFile ? { file: iconsFile, svgs: iconSvgs } : null;
         const iconLicenseRequest = await store.readIconLicenseRequest();
+        const logosFile = await store.readLogos();
+        const logoSvgs: Record<string, string> = {};
+        for (const entry of logosFile?.logos ?? []) {
+          try {
+            logoSvgs[logoRef(entry)] = await fsPromises.readFile(path.join(store.root, entry.file), "utf-8");
+          } catch {
+            // a missing file shows as missing on the board
+          }
+        }
+        const logos = logosFile ? { file: logosFile, svgs: logoSvgs } : null;
         const iconUploads = [];
         for (const upload of await listIconUploads(store)) {
           const style = upload.styles[0]?.id ?? "default";
@@ -460,6 +471,7 @@ export async function startHttpServer(
           icons,
           iconLicenseRequest,
           iconUploads,
+          logos,
           critiques,
           renders,
           currentHashes,
