@@ -115,7 +115,7 @@
               {#if file.licenseUrl}<a class="license-link" href={file.licenseUrl} target="_blank" rel="noreferrer">{file.license}</a>{:else}{file.license}{/if}{#if licenseStatusLabel(file)}, {licenseStatusLabel(file)}{/if}
             </dd>
           </div>
-          <div><dt>Icons</dt><dd>{libraryCards.length} library{#if secondaryCount > 0} ({secondaryCount} from secondary sets){/if}, {customCards.length} custom</dd></div>
+          <div><dt>Icons</dt><dd>{libraryCards.length} library{secondaryCount > 0 ? ` (${secondaryCount} from secondary sets)` : ""}, {customCards.length} custom</dd></div>
         </dl>
         {#if file.obligations && file.obligations.length > 0}
           <ul class="obligations">
