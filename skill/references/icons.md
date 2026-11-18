@@ -30,6 +30,16 @@ Any single-colour Iconify set can be the library: Material Symbols (`material-sy
 - Sets carry no voice tags, so voice adds nothing to their score.
 - `icons_set` pins the npm version and integrity in `icons.json`; later calls load that version.
 
+## Your own sets
+
+When the user has an icon set of their own (a brand set, a set exported from Figma), upload it with `icons_upload` and a folder, a `.zip` or one `.svg`; the user can also drop files, folders or a zip on the canvas Icons board. `icons_libraries` scores every uploaded set under `uploads`; prefer it when it covers the product.
+
+- The id is `upload-<name>`; `data-icon` reads `upload-<name>:icon`. Files are stored cleaned in `design/icons/sources/<id>/` and outlast a change of library.
+- Each file becomes a single-colour icon: its one colour turns into `currentColor`; classes, `<style>` blocks and editor metadata go. Skipped, with the reason: files in more than one colour, not square, drawn on another grid than most of the set, or carrying scripts, raster images, text, gradients or outside links.
+- Styles come from subfolders (`outline/`, `solid/`; size folders join the name, `24/outline` is `24-outline`), else from name suffixes as in Iconify sets. Each style is measured the same way.
+- The license comes from a `LICENSE` file, `package.json` or an SPDX header and follows the table below. None found is `unknown`: `icons_set` asks the user to approve it.
+- Uploading again with the same id adds and replaces icons; `replace: true` starts over.
+
 ### Licenses
 
 | `licenseStatus` | Licenses | What happens |

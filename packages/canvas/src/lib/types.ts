@@ -239,9 +239,25 @@ export interface CanvasState {
   icons?: CanvasIcons | null;
   /** An icon set license waiting for the user's approval at the icon-license gate. */
   iconLicenseRequest?: import("@design-agent/rules").IconLicenseRequest | null;
+  /** The user's own icon sets in design/icons/sources, with a few icons to show. */
+  iconUploads?: IconUploadSummary[];
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;
+}
+
+export interface IconUploadSummary {
+  id: string;
+  name: string;
+  grid: number;
+  icons: number;
+  styles: import("@design-agent/rules").IconStyle[];
+  license: import("@design-agent/rules").IconUpload["license"];
+  licenseStatus: "allowed" | "attribution" | "approval";
+  skipped: Array<{ file: string; reason: string }>;
+  via: "tool" | "canvas";
+  uploadedAt: string;
+  samples: Array<{ name: string; svg: string }>;
 }
 
 export interface ChangeEventData {

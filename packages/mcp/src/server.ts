@@ -63,7 +63,7 @@ import { fetchFontSources, type FetchFontSources } from "./fonts/source.js";
 import { customizeFonts, uploadFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
 import { readUploads } from "./fonts/upload.js";
 import { createIconSource, type LoadIconSet } from "./icons/source.js";
-import { addIcons, createIcon, listIconLibraries, searchIcons, setIcons, type IconToolDeps } from "./icons/tools.js";
+import { addIcons, createIcon, listIconLibraries, searchIcons, setIcons, uploadIcons, type IconToolDeps } from "./icons/tools.js";
 import { fontsHash, guardrailsHash, iconLicenseHash, stableStringify } from "./guardrails-hash.js";
 import { diffTokens, formatTokenDiff } from "./token-diff.js";
 import { findUnansweredComments } from "./unanswered.js";
@@ -1390,7 +1390,7 @@ export function createServer({
     {
       title: "Rank Icon Libraries",
       description:
-        'Rank icon libraries for the brief. Without query: the seven curated libraries (Neat Icons, Lucide, Phosphor, Hugeicons, Iconoir, Tabler Icons, Lineicons). With query: searches about 280 Iconify sets by id, name, category, author or license, downloads the top matches (up to 5), measures their styles (kind, line weight, corners) and scores them; the rest come back under "more". Each result has the best style, score (0 to 100), verdict (accept at 70 or above, warn at 50 to 69, reject below 50), reasons, styles, license and packages; Iconify results add licenseStatus (allowed, attribution, or approval: the user must approve the license). Corners default from guardrails radius.maxPx and voice is also read from the approved font classes. Call at the icons stage, after the fonts gate.\nExample: {"query": "material", "voice": ["calm", "technical"], "activeState": true, "framework": "react"}',
+        'Rank icon libraries for the brief. Without query: the seven curated libraries (Neat Icons, Lucide, Phosphor, Hugeicons, Iconoir, Tabler Icons, Lineicons). Sets the user uploaded with icons_upload are always scored and come back under "uploads". With query: searches about 280 Iconify sets by id, name, category, author or license, downloads the top matches (up to 5), measures their styles (kind, line weight, corners) and scores them; the rest come back under "more". Each result has the best style, score (0 to 100), verdict (accept at 70 or above, warn at 50 to 69, reject below 50), reasons, styles, license and packages; Iconify results add licenseStatus (allowed, attribution, or approval: the user must approve the license). Corners default from guardrails radius.maxPx and voice is also read from the approved font classes. Call at the icons stage, after the fonts gate.\nExample: {"query": "material", "voice": ["calm", "technical"], "activeState": true, "framework": "react"}',
       inputSchema: {
         ...iconBriefSchema,
         limit: z.number().int().positive().max(7).optional().describe("Number of libraries to return (default 7; at most 5 Iconify sets are measured)"),
@@ -1403,6 +1403,36 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to rank icon libraries: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "icons_upload",
+    {
+      title: "Upload Icons",
+      description:
+        'Add the user\'s own SVG icon set from a folder, a .zip or one .svg file (the canvas Icons board takes the same as a drop). Each file is cleaned to a single-colour icon: currentColor, no classes, style blocks or editor metadata, viewBox kept. Files that draw in more than one colour, are not square, are drawn on another grid than the rest, or carry scripts, images, text or gradients are skipped with the reason. Styles come from subfolders, else from name suffixes (home-outline, home-filled), and are measured like Iconify sets. The license is read from a LICENSE file, package.json or SPDX headers; none found is "unknown", which icons_set sends to the user for approval. Files go to design/icons/sources/<id>/; the id is upload-<name>. A second upload with the same id adds and replaces icons unless replace is set. Then choose it with icons_set.\nExample: {"path": "assets/acme-icons.zip", "name": "Acme"}',
+      inputSchema: {
+        path: z.string().min(1).describe("Folder, .zip or .svg; relative paths start at the project root"),
+        name: z.string().optional().describe("Display name of the set; also gives the id (upload-<name>) when id is left out"),
+        id: z.string().optional().describe("Set id; upload- is added when missing. Defaults to the folder or zip name"),
+        replace: z.boolean().optional().describe("Remove the earlier upload with this id first"),
+      },
+    },
+    async (args) => {
+      try {
+        return toolOutcome(
+          await uploadIcons(iconToolDeps, {
+            path: args.path,
+            ...(args.name !== undefined ? { name: args.name } : {}),
+            ...(args.id !== undefined ? { id: args.id } : {}),
+            ...(args.replace ? { replace: true } : {}),
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to upload icons: ${message}`);
       }
     }
   );
@@ -1460,7 +1490,7 @@ export function createServer({
       description:
         'Save the icon choice to design/icons.json: library, style, optional activeStyle (a filled style for selected states), strokeWidth (applied only to styles drawn with real strokes), sizes, and a rationale naming the libraries compared and rejected. Requires the approved fonts gate. A reject score is refused. Changing library or style re-renders added icons that exist in the new style and drops the rest. Writes the library license to design/icons/LICENSE.txt. An Iconify set is pinned to its npm version and integrity in icons.json; a CC BY set also writes design/icons/credits.json; a set whose license is not used without asking (copyleft, share-alike, non-commercial, unknown) is refused until the user approves it at await_review gate "icon-license".\nExample: {"library": "phosphor", "style": "regular", "activeStyle": "fill", "sizes": [16, 20, 24], "rationale": "Compared Phosphor, Lucide and Tabler. Lucide rejected: no filled pair for the tab bar. Tabler rejected: 2px line is heavier than the body text.", "voice": ["friendly"], "activeState": true}',
       inputSchema: {
-        library: z.string().min(1).describe("Curated id (neat, lucide, phosphor, hugeicons, iconoir, tabler, lineicons) or an Iconify set id from icons_libraries with query (mdi, material-symbols, fluent...)"),
+        library: z.string().min(1).describe("Curated id (neat, lucide, phosphor, hugeicons, iconoir, tabler, lineicons) an Iconify set id from icons_libraries with query (mdi, material-symbols, fluent...), or an uploaded set (upload-<name>)"),
         style: z.string().optional().describe("Default style id; omitted picks the best for the brief"),
         activeStyle: z.string().optional().describe("Style for selected or active states"),
         sizes: z

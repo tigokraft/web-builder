@@ -12,6 +12,7 @@ import {
   getIconLibrary,
   getIconStyle,
   normalizeSvg,
+  ICON_UPLOAD_PREFIX,
   rankIconLibraries,
   scoreIconLibrary,
 } from "@design-agent/rules";
@@ -21,6 +22,7 @@ import type { DesignStore } from "../storage.js";
 import type { IconRecord, IconSet } from "./adapters.js";
 import { createIconLibraries, IconLibraryError, type IconLibraries, type ResolvedLibrary } from "./libraries.js";
 import type { LoadIconSet } from "./source.js";
+import { ingestIconUpload, listIconUploads, loadIconUpload, readIconUploadPath } from "./upload.js";
 
 export type ToolOutcome =
   | { ok: true; summary: string; data: Record<string, unknown> }
@@ -84,6 +86,13 @@ async function resolveLibrary(
   id: string,
   pinned?: IconsFile["source"]
 ): Promise<ResolvedLibrary | Extract<ToolOutcome, { ok: false }>> {
+  const wanted = id.trim().toLowerCase();
+  if (wanted.startsWith(ICON_UPLOAD_PREFIX)) {
+    const upload = await loadIconUpload(deps.store, wanted);
+    if (upload) return upload;
+    const known = (await listIconUploads(deps.store)).map((u) => u.id).join(", ") || "none";
+    return fail(`no uploaded icon set "${id}".`, `Upload it with icons_upload. Uploaded sets: ${known}.`);
+  }
   try {
     return await librariesOf(deps).resolve(id, pinned);
   } catch (err: unknown) {
@@ -107,6 +116,30 @@ function styleList(lib: IconLibrary): string[] {
 
 const ICONIFY_MEASURED_MAX = 5;
 
+/** The project's uploaded sets, scored against the brief like any library. */
+async function scoredUploads(deps: IconToolDeps, brief: IconBrief): Promise<Array<Record<string, unknown>>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (const upload of await listIconUploads(deps.store)) {
+    const resolved = await loadIconUpload(deps.store, upload.id);
+    if (!resolved) continue;
+    const lib = resolved.library;
+    out.push({
+      ...scoreIconLibrary(lib, brief),
+      license: lib.license.id,
+      licenseStatus: iconLicensePolicy(lib.license.id).status,
+      icons: upload.icons.length,
+      styles: styleList(lib),
+      notes: lib.notes,
+    });
+  }
+  return out;
+}
+
+function uploadsNote(uploads: Array<Record<string, unknown>>): string {
+  if (uploads.length === 0) return "";
+  return ` The user uploaded ${plural(uploads.length, "set")}: ${uploads.map((u) => `${String(u["library"])} (${String(u["score"])}, ${String(u["verdict"])})`).join(", ")}; prefer it when it covers the product.`;
+}
+
 export async function listIconLibraries(deps: IconToolDeps, brief: IconBrief, limit = 7, query?: string): Promise<ToolOutcome> {
   const full = await briefFromDesign(deps, brief);
   if (query === undefined || query.trim() === "") {
@@ -122,10 +155,11 @@ export async function listIconLibraries(deps: IconToolDeps, brief: IconBrief, li
         };
       });
     const top = ranked[0];
+    const uploads = await scoredUploads(deps, full);
     return {
       ok: true,
-      summary: `Ranked ${plural(ranked.length, "curated icon library")}.${top ? ` Top: ${top.name} ${top.style} (${top.score}, ${top.verdict}).` : ""} Pass "query" to search about 280 more Iconify sets. Check coverage with icons_search before icons_set.`,
-      data: { brief: full, libraries },
+      summary: `Ranked ${plural(ranked.length, "curated icon library")}.${top ? ` Top: ${top.name} ${top.style} (${top.score}, ${top.verdict}).` : ""}${uploadsNote(uploads)} Pass "query" to search about 280 more Iconify sets. Check coverage with icons_search before icons_set.`,
+      data: { brief: full, libraries, ...(uploads.length > 0 ? { uploads } : {}) },
     };
   }
 
@@ -152,10 +186,82 @@ export async function listIconLibraries(deps: IconToolDeps, brief: IconBrief, li
   libraries.sort((a, b) => ("score" in b ? b.score : -1) - ("score" in a ? a.score : -1));
   const more = matches.slice(measured.length).map((m) => ({ library: m.prefix, name: m.name, total: m.total, license: m.license, licenseStatus: m.licenseStatus, ...(m.category ? { category: m.category } : {}) }));
   const needsApproval = libraries.filter((l) => "licenseStatus" in l && l.licenseStatus === "approval").map((l) => l.library);
+  const uploads = await scoredUploads(deps, full);
   return {
     ok: true,
-    summary: `Found ${plural(matches.length, "Iconify set")} for "${query}"; measured and scored ${plural(measured.length, "set")}.${needsApproval.length > 0 ? ` ${needsApproval.join(", ")} need the user's license approval (icons_set asks for it).` : ""} Pass a set id from "more" in another query to score it. Check coverage with icons_search before icons_set.`,
-    data: { brief: full, query, libraries, ...(more.length > 0 ? { more } : {}) },
+    summary: `Found ${plural(matches.length, "Iconify set")} for "${query}"; measured and scored ${plural(measured.length, "set")}.${needsApproval.length > 0 ? ` ${needsApproval.join(", ")} need the user's license approval (icons_set asks for it).` : ""}${uploadsNote(uploads)} Pass a set id from "more" in another query to score it. Check coverage with icons_search before icons_set.`,
+    data: { brief: full, query, libraries, ...(more.length > 0 ? { more } : {}), ...(uploads.length > 0 ? { uploads } : {}) },
+  };
+}
+
+// ---------- icons_upload ----------
+
+export interface UploadIconsArgs {
+  /** Folder, .zip or .svg; relative paths start at the project root. */
+  path: string;
+  id?: string;
+  name?: string;
+  replace?: boolean;
+}
+
+/** "is not square" -> "Not square": a reason written for one file, as a heading for many. */
+function reasonHeading(reason: string): string {
+  const r = reason.replace(/\s*\([^)]*\)/g, "").replace(/drawn on [\d.]+;/, "drawn on another size;").replace(/^is /, "").trim();
+  return r.charAt(0).toUpperCase() + r.slice(1);
+}
+
+/** Summarizes skipped files by reason, so a large set does not flood the reply. */
+function skippedSummary(skipped: Array<{ file: string; reason: string }>): string {
+  if (skipped.length === 0) return "";
+  const byReason = new Map<string, string[]>();
+  for (const s of skipped) byReason.set(reasonHeading(s.reason), [...(byReason.get(reasonHeading(s.reason)) ?? []), s.file]);
+  const parts = [...byReason].map(([reason, files]) => `${reason}: ${plural(files.length, "file")} (${files.slice(0, 3).join(", ")}${files.length > 3 ? ", ..." : ""})`);
+  return ` Skipped ${plural(skipped.length, "file")}. ${parts.join(". ")}.`;
+}
+
+export async function uploadIcons(deps: IconToolDeps, args: UploadIconsArgs): Promise<ToolOutcome> {
+  const abs = path.resolve(deps.store.root, args.path);
+  let read;
+  try {
+    read = await readIconUploadPath(abs);
+  } catch (err: unknown) {
+    return fail(`cannot read ${args.path}: ${err instanceof Error ? err.message : String(err)}.`, "Pass a folder, a .zip or an .svg file; relative paths start at the project root.");
+  }
+  let result;
+  try {
+    result = await ingestIconUpload(deps.store, read.inputs, {
+      via: "tool",
+      label: read.label,
+      ...(args.id !== undefined ? { id: args.id } : {}),
+      ...(args.name !== undefined ? { name: args.name } : {}),
+      ...(args.replace ? { replace: true } : {}),
+      ...(deps.now ? { now: deps.now() } : {}),
+    });
+  } catch (err: unknown) {
+    return fail(`cannot upload ${args.path}: ${err instanceof Error ? err.message : String(err)}.`, "Ask the user for single-colour SVG icons drawn on one square grid.");
+  }
+  const { upload, added, skipped } = result;
+  const policy = iconLicensePolicy(upload.license.id);
+  const licenseNote =
+    policy.status === "approval"
+      ? ` License ${upload.license.id} (${upload.license.evidence.join("; ")}): icons_set asks the user to approve it.`
+      : ` License ${upload.license.id}${policy.status === "attribution" ? ", credited in design/icons/credits.json once set" : ""}.`;
+  const resolved = await loadIconUpload(deps.store, upload.id);
+  const styles = resolved ? styleList(resolved.library) : upload.styles.map((s) => s.id);
+  return {
+    ok: true,
+    summary: `Uploaded ${plural(added, "icon")} to ${upload.name} (${upload.id}): ${plural(upload.icons.length, "icon")} on a ${upload.grid} grid, styles ${upload.styles.map((s) => s.id).join(", ")}.${licenseNote}${skippedSummary(skipped)} Choose it with icons_set library "${upload.id}".`,
+    data: {
+      library: upload.id,
+      name: upload.name,
+      folder: `design/icons/sources/${upload.id}`,
+      grid: upload.grid,
+      icons: upload.icons.length,
+      added,
+      styles,
+      license: { id: upload.license.id, status: policy.status, evidence: upload.license.evidence, reason: policy.reason },
+      ...(skipped.length > 0 ? { skipped: skipped.slice(0, 50), ...(skipped.length > 50 ? { skippedMore: skipped.length - 50 } : {}) } : {}),
+    },
   };
 }
 
@@ -405,7 +511,7 @@ function renderIcon(lib: IconLibrary, rec: IconRecord, style: string, strokeWidt
     name: rec.name,
     adjustable: meta?.strokeAdjustable ?? false,
     strokeWidth,
-    ...(lib.origin === "iconify" && units !== 24 ? { strokeScale: units / 24 } : {}),
+    ...((lib.origin === "iconify" || lib.origin === "upload") && units !== 24 ? { strokeScale: units / 24 } : {}),
   });
 }
 
@@ -440,11 +546,11 @@ type LicenseCheck =
   | Extract<ToolOutcome, { ok: false }>;
 
 /**
- * Iconify sets follow the license policy: permissive sets are used, CC BY with credits,
+ * Iconify and uploaded sets follow the license policy: permissive sets are used, CC BY with credits,
  * anything else only after the user approves it at the icon-license gate.
  */
 async function checkLicense(deps: IconToolDeps, lib: IconLibrary): Promise<LicenseCheck> {
-  if (lib.origin !== "iconify") return { ok: true, status: "allowed", obligations: [] };
+  if (lib.origin !== "iconify" && lib.origin !== "upload") return { ok: true, status: "allowed", obligations: [] };
   const policy = iconLicensePolicy(lib.license.id, lib.license.id);
   if (policy.status !== "approval") return { ok: true, status: policy.status, obligations: policy.obligations };
 
@@ -536,8 +642,11 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   }
 
   const iconsDir = path.join(deps.store.designDir, "icons");
-  await fsPromises.rm(iconsDir, { recursive: true, force: true });
+  // Uploaded sets live in design/icons/sources and outlast a change of library.
   await fsPromises.mkdir(iconsDir, { recursive: true });
+  for (const entry of await fsPromises.readdir(iconsDir)) {
+    if (entry !== "sources") await fsPromises.rm(path.join(iconsDir, entry), { recursive: true, force: true });
+  }
   await fsPromises.writeFile(path.join(iconsDir, "LICENSE.txt"), set.license || `${lib.name}: ${lib.license.id}\n`, "utf-8");
   if (license.status === "attribution" || license.status === "approved") {
     const credits = [{ set: lib.name, id: lib.id, license: lib.license.id, ...(lib.license.url ? { licenseUrl: lib.license.url } : {}), homepage: lib.homepage }];
@@ -580,7 +689,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   const file: IconsFile = {
     version: 1,
     library: lib.id,
-    ...(lib.origin === "iconify" ? { origin: "iconify" as const } : {}),
+    ...(lib.origin === "iconify" || lib.origin === "upload" ? { origin: lib.origin } : {}),
     name: lib.name,
     style: style.id,
     ...(result.activeStyle ? { activeStyle: result.activeStyle } : {}),
@@ -605,7 +714,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
   };
   await deps.store.writeIcons(file);
   if (kept.length > 0) await writeSprite(deps.store, file);
-  if (lib.origin === "iconify") await deps.store.writeIconLicenseRequest(null);
+  if (lib.origin === "iconify" || lib.origin === "upload") await deps.store.writeIconLicenseRequest(null);
 
   const warn = result.verdict === "warn" ? ` Warning: scored ${result.score} (warn); say why in the rationale.` : "";
   const dropNote =
@@ -633,6 +742,7 @@ export async function setIcons(deps: IconToolDeps, args: SetIconsArgs): Promise<
         ...(license.status === "attribution" || license.status === "approved" ? { credits: "design/icons/credits.json" } : {}),
       },
       ...(lib.origin === "iconify" ? { source: { package: lib.source.package, version: lib.source.version, pinned: true } } : {}),
+      ...(lib.origin === "upload" ? { source: { folder: lib.source.package, version: lib.source.version } } : {}),
       packages: lib.packages,
       kept: kept.map((k) => iconLabel(k.name, k.style, style.id)),
       ...(dropped.length > 0 ? { dropped } : {}),

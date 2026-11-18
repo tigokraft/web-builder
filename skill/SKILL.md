@@ -70,8 +70,8 @@ Uploads: when the user supplies font files, call `fonts_upload` with their paths
 - **Exit Condition**: User approves the `fonts` gate before tokens are set.
 
 ### 5. Icons
-Requires the approved `fonts` gate. List the icon concepts the product needs (navigation, primary actions, statuses, empty states). Call `icons_libraries` with the brief's voice, `activeState` when selected states need filled icons, and `framework`; corners default from guardrails `radius.maxPx`. Add `query` to search Iconify sets beyond the curated seven; a license that needs approval goes through `await_review` gate `icon-license`. Call `icons_search` with the concept list as `queries` across the top libraries and reject a library that misses concepts. Call `icons_set` with a rationale naming what was compared and rejected, then `icons_add` with exact names. For a concept the library lacks, fetch the closest library icons with `icons_search` and `includeSvg: true`, then draw it with `icons_create` following the custom icon rules; fix every issue a refusal lists and call again. See [references/icons.md](references/icons.md) for the libraries, scoring, drawing rules and usage.
-- **Tools**: Call `icons_libraries`. Call `icons_search`. Call `icons_set`. Call `icons_add` as components need icons. Call `icons_create` only for concepts the library lacks.
+Requires the approved `fonts` gate. List the icon concepts the product needs (navigation, primary actions, statuses, empty states). Call `icons_libraries` with the brief's voice, `activeState` when selected states need filled icons, and `framework`; corners default from guardrails `radius.maxPx`. Add `query` to search Iconify sets beyond the curated seven; when the user has a set of their own, add it with `icons_upload` (or they drop it on the Icons board) and prefer it if it covers the product; a license that needs approval goes through `await_review` gate `icon-license`. Call `icons_search` with the concept list as `queries` across the top libraries and reject a library that misses concepts. Call `icons_set` with a rationale naming what was compared and rejected, then `icons_add` with exact names. For a concept the library lacks, fetch the closest library icons with `icons_search` and `includeSvg: true`, then draw it with `icons_create` following the custom icon rules; fix every issue a refusal lists and call again. See [references/icons.md](references/icons.md) for the libraries, scoring, drawing rules and usage.
+- **Tools**: Call `icons_upload` for the user's own set. Call `icons_libraries`. Call `icons_search`. Call `icons_set`. Call `icons_add` as components need icons. Call `icons_create` only for concepts the library lacks.
 - **Exit Condition**: `design/icons.json` names the library and style; icons, custom ones flagged, are reviewed on the canvas Icons board at the `kit` gate.
 
 ### 6. Tokens
@@ -132,7 +132,7 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 
@@ -173,7 +173,7 @@ Continue without the server only if the user says to. Then manage files and gate
   - `design/guardrails.json`
   - `design/fonts.json`
   - `design/fonts/` (catalog downloads; `custom/` for customized fonts; `uploads/` and `uploads.json` for user fonts)
-  - `design/icons.json` and `design/icons/` (one SVG per added icon, `custom/` for drawn icons, `sprite.svg`, the library license)
+  - `design/icons.json` and `design/icons/` (one SVG per added icon, `custom/` for drawn icons, `sprite.svg`, the library license, `sources/` for uploaded sets)
   - `design/tokens.json` (in W3C DTCG format)
   - `design/components.json`
   - `design/screens/`

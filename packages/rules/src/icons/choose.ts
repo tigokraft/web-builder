@@ -151,7 +151,8 @@ function libraryParts(library: IconLibrary, brief: IconBrief): Part[] {
     });
   }
 
-  if (!library.license.commercial) {
+  // Iconify and uploaded sets meet the license policy in icons_set, where the user approves or declines.
+  if (!library.license.commercial && (library.origin === undefined || library.origin === "curated")) {
     parts.push({ points: -50, reason: `license ${library.license.id} does not allow commercial use: -50` });
   }
   return parts;

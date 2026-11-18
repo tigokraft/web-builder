@@ -158,7 +158,7 @@ Add the user's font files of one family by `paths`, or describe an upload by `id
 
 ## icons_libraries
 
-Rank icon libraries during stage 5 (Icons). Without `query`, ranks the seven curated libraries (`neat`, `lucide`, `phosphor`, `hugeicons`, `iconoir`, `tabler`, `lineicons`). With `query`, searches about 280 Iconify sets by id, name, category, author or license, measures and scores up to 5 of them, and lists the rest under `more`; Iconify results add `licenseStatus` (`allowed`, `attribution`, `approval`). All parameters are optional. `corners` (`rounded` or `sharp`) defaults from guardrails `radius.maxPx`; voice also comes from the approved font classes. `framework` is one of `react`, `vue`, `svelte`, `react-native`, `static`. Each result has `style`, `activeStyle`, `strokeWidth`, `score`, `verdict`, `reasons`, `styles`, `license`, `packages`. See [icons.md](icons.md#how-a-library-is-scored).
+Rank icon libraries during stage 5 (Icons). Without `query`, ranks the seven curated libraries (`neat`, `lucide`, `phosphor`, `hugeicons`, `iconoir`, `tabler`, `lineicons`). With `query`, searches about 280 Iconify sets by id, name, category, author or license, measures and scores up to 5 of them, and lists the rest under `more`; uploaded sets are always scored under `uploads`. Iconify and uploaded results add `licenseStatus` (`allowed`, `attribution`, `approval`). All parameters are optional. `corners` (`rounded` or `sharp`) defaults from guardrails `radius.maxPx`; voice also comes from the approved font classes. `framework` is one of `react`, `vue`, `svelte`, `react-native`, `static`. Each result has `style`, `activeStyle`, `strokeWidth`, `score`, `verdict`, `reasons`, `styles`, `license`, `packages`. See [icons.md](icons.md#how-a-library-is-scored).
 
 ```json
 {
@@ -176,6 +176,17 @@ Rank icon libraries during stage 5 (Icons). Without `query`, ranks the seven cur
 }
 ```
 
+## icons_upload
+
+Add the user's own SVG set from `path`: a folder, a `.zip` or one `.svg`, relative to the project root. `name` gives the display name and the id (`upload-<name>`); `id` sets the id directly; `replace` removes the earlier upload with that id. Returns `library`, `grid`, `icons`, measured `styles`, `license` (`id`, `status`, `evidence`) and `skipped` files with reasons. Then call `icons_set` with the returned `library`. See [icons.md](icons.md#your-own-sets).
+
+```json
+{
+  "path": "assets/acme-icons.zip",
+  "name": "Acme"
+}
+```
+
 ## icons_search
 
 Search the chosen library, or the `libraries` passed, by name, tag and category. Several `queries` check coverage (3 results each). Results carry `name`, `styles`, `tags`, `category`; `noMatch` lists queries with no result. `includeSvg: true` adds each result's `svg` (at most 5 per query) as reference geometry for `icons_create`.
@@ -189,7 +200,7 @@ Search the chosen library, or the `libraries` passed, by name, tag and category.
 
 ## icons_set
 
-Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate. `style` defaults to the best style for the brief; `activeStyle` is a filled style for selected states; `strokeWidth` applies only to real strokes; `sizes` default to 16, 20, 24. Takes the same brief parameters as `icons_libraries`. A `reject` score is refused. `library` is a curated id or an Iconify set id (`mdi`, `material-symbols`, `ph`); an Iconify set is pinned to its npm version and integrity in `icons.json`. A set with `licenseStatus` `approval` is refused and a request is written to the canvas: call `await_review` with gate `icon-license`, then `icons_set` again.
+Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate. `style` defaults to the best style for the brief; `activeStyle` is a filled style for selected states; `strokeWidth` applies only to real strokes; `sizes` default to 16, 20, 24. Takes the same brief parameters as `icons_libraries`. A `reject` score is refused. `library` is a curated id, an Iconify set id (`mdi`, `material-symbols`, `ph`) or an uploaded set (`upload-acme`); an Iconify set is pinned to its npm version and integrity in `icons.json`. A set with `licenseStatus` `approval` is refused and a request is written to the canvas: call `await_review` with gate `icon-license`, then `icons_set` again.
 
 ```json
 {

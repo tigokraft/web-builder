@@ -16,8 +16,9 @@ const PERMISSIVE = new Set(["MIT", "ISC", "Apache-2.0", "CC0-1.0", "0BSD", "BSD-
  * (copyleft, share-alike, non-commercial, unknown) waits for the user's approval.
  */
 export function iconLicensePolicy(spdx: string | undefined, title?: string): IconLicensePolicy {
-  const id = (spdx ?? "").trim();
-  const label = id || title?.trim() || "no license";
+  const raw = (spdx ?? "").trim();
+  const id = raw.toLowerCase() === "unknown" ? "" : raw;
+  const label = id || (title?.trim().toLowerCase() === "unknown" ? "" : title?.trim()) || "no license";
   if (PERMISSIVE.has(id)) {
     return { status: "allowed", commercial: true, reason: `${label} is permissive`, obligations: ["Keep the license notice (design/icons/LICENSE.txt)."] };
   }

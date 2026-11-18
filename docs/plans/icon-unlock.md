@@ -26,12 +26,13 @@ Each phase is one PR, merged before the next starts: they all touch `tools.ts`, 
 - `icons_libraries` takes `query`, measures and scores up to 5 matches, lists the rest.
 - License policy (`iconLicensePolicy` in `packages/rules/src/icons/license.ts`); approval goes through review gate `icon-license`, whose subject is `design/icons/license-request.json`, shown on the Icons board. CC BY writes `design/icons/credits.json`.
 
-### 2. Your own SVG sets
+### 2. Your own SVG sets (done 2026-11-18)
 
-- `icons_upload` takes a folder or zip path; the Icons board takes a drop, like the font upload zone. Files land in `design/icons/sources/<id>/`.
-- Normalize: viewBox scaled to 24, fills and strokes turned to `currentColor`; a multicolour file is refused as an interface icon.
-- License: a `LICENSE` file or SPDX header is detected; none found means `unknown`, which needs the approval from phase 1.
-- Styles are measured exactly as in phase 1.
+- `icons_upload` takes a folder, a `.zip` or one `.svg`; the Icons board takes files, folders or a zip as a drop (`POST /api/icons/uploads`). Ids are `upload-<name>`, so an upload never shadows a curated id or an Iconify prefix. Files land in `design/icons/sources/<id>/` (`<style>/<name>.svg`, `LICENSE.txt`, `source.json`); `icons_set` keeps `sources/` when it clears `design/icons/`.
+- Clean (`prepareUploadedSvg` in `packages/rules/src/icons/upload.ts`): the one colour becomes `currentColor`; `style` attributes and simple class rules become attributes; metadata, classes and comments go. Skipped with a reason: more than one colour, not square, scripts, event handlers, outside links, raster images, text, gradients, animation. The viewBox is kept, not scaled: the set's grid is the size most files share, and files on another size are skipped (as in a Heroicons export with 16, 20 and 24 folders). Strokes on a grid other than 24 are scaled at render, as for Iconify sets.
+- Styles: subfolders (noise folders such as `svg/`, `optimized/` dropped), else name suffixes; measured with `measureIconStyle`.
+- License: `LICENSE*`/`COPYING` nearest the root, then `package.json`, then SPDX headers; `unknown` otherwise, which goes through the `icon-license` gate. Scoring no longer subtracts 50 for a non-commercial license on Iconify and uploaded sets, since the gate decides.
+- Zip reading: `packages/mcp/src/icons/zip.ts` (stored and deflate; refuses `..` paths, encrypted entries, files over 1 MB and more than 64 MB in all).
 
 ### 3. Fully custom set
 

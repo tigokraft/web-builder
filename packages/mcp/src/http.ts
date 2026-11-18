@@ -13,12 +13,14 @@ import type {
 import {
   CommentAuthorSchema,
   CommentTargetSchema,
+  iconLicensePolicy,
   ReviewDecisionSchema,
   validateGuardrails,
 } from "@design-agent/rules";
 import { tokensToCss } from "./css.js";
 import { buildFontFaceCss, servedFontUrl } from "./fonts/css.js";
 import { ingestUpload, MAX_UPLOAD_BYTES, readUploads } from "./fonts/upload.js";
+import { ingestIconUpload, listIconUploads, sourcesDir } from "./icons/upload.js";
 import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex } from "./render/render.js";
@@ -50,6 +52,11 @@ export interface HttpServerInstance {
   port: number;
   close: () => Promise<void>;
 }
+
+/** Icons shown per uploaded set on the Icons board. */
+const UPLOAD_SAMPLES = 24;
+/** 64 MB of files, base64 encoded in JSON. */
+const MAX_ICON_UPLOAD_BODY = 90 * 1024 * 1024;
 
 const PostCommentSchema = z.object({
   target: CommentTargetSchema,
@@ -377,6 +384,30 @@ export async function startHttpServer(
         }
         const icons = iconsFile ? { file: iconsFile, svgs: iconSvgs } : null;
         const iconLicenseRequest = await store.readIconLicenseRequest();
+        const iconUploads = [];
+        for (const upload of await listIconUploads(store)) {
+          const style = upload.styles[0]?.id ?? "default";
+          const samples: Array<{ name: string; svg: string }> = [];
+          for (const icon of upload.icons.filter((i) => i.styles.includes(style)).slice(0, UPLOAD_SAMPLES)) {
+            const svg = await fsPromises
+              .readFile(path.join(sourcesDir(store), upload.id, style, `${icon.name}.svg`), "utf-8")
+              .catch(() => "");
+            if (svg) samples.push({ name: icon.name, svg });
+          }
+          iconUploads.push({
+            id: upload.id,
+            name: upload.name,
+            grid: upload.grid,
+            icons: upload.icons.length,
+            styles: upload.styles,
+            license: upload.license,
+            licenseStatus: iconLicensePolicy(upload.license.id).status,
+            skipped: upload.skipped,
+            via: upload.via,
+            uploadedAt: upload.uploadedAt,
+            samples,
+          });
+        }
 
         const renders = renderIndex.entries.map((entry) => {
           if (entry.file) {
@@ -427,6 +458,7 @@ export async function startHttpServer(
           fontUploads,
           icons,
           iconLicenseRequest,
+          iconUploads,
           critiques,
           renders,
           currentHashes,
@@ -651,6 +683,50 @@ export async function startHttpServer(
               family: record.family,
               license: record.license.id,
               warnings: record.license.warnings,
+            })
+          );
+        } catch (err: unknown) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
+        return;
+      }
+
+      // POST /api/icons/uploads: SVG files, folders or zips dropped on the Icons
+      // board, sent as JSON {name?, files: [{path, data (base64)}]}.
+      if (method === "POST" && pathname === "/api/icons/uploads") {
+        let size = 0;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.length;
+          if (size > MAX_ICON_UPLOAD_BODY) {
+            res.writeHead(413, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "The icons are larger than 64 MB" }));
+            return;
+          }
+          chunks.push(buf);
+        }
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as { name?: unknown; files?: unknown };
+          if (!Array.isArray(body.files) || body.files.length === 0) throw new Error("no files given");
+          const inputs = body.files.map((f: unknown) => {
+            const file = f as { path?: unknown; data?: unknown };
+            if (typeof file.path !== "string" || typeof file.data !== "string") throw new Error("each file needs path and data");
+            return { path: file.path.replace(/\\/g, "/").replace(/^\/+/, ""), bytes: new Uint8Array(Buffer.from(file.data, "base64")) };
+          });
+          const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
+          const { upload, added, skipped } = await ingestIconUpload(store, inputs, { via: "canvas", ...(name ? { name } : {}) });
+          res.writeHead(201, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              id: upload.id,
+              name: upload.name,
+              added,
+              icons: upload.icons.length,
+              license: upload.license.id,
+              licenseStatus: iconLicensePolicy(upload.license.id).status,
+              skipped,
             })
           );
         } catch (err: unknown) {

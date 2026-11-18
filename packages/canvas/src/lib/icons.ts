@@ -70,7 +70,9 @@ export const LIVE_AREA = { min: 1, max: 23 };
 
 /** Where the set comes from, as the board shows it: "Iconify mdi 1.2.3" or the npm package. */
 export function sourceLabel(file: IconsFile): string {
-  return file.origin === "iconify" ? `Iconify ${file.library} ${file.source.version}` : `${file.source.package} ${file.source.version}`;
+  if (file.origin === "iconify") return `Iconify ${file.library} ${file.source.version}`;
+  if (file.origin === "upload") return `Your upload, ${file.source.package}`;
+  return `${file.source.package} ${file.source.version}`;
 }
 
 const LICENSE_STATUS: Record<NonNullable<IconsFile["licenseStatus"]>, string> = {

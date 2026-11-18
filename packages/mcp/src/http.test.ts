@@ -733,4 +733,34 @@ describe("startHttpServer", () => {
       expect(((await res.json()) as { error: string }).error).toMatch(/not a TTF/);
     });
   });
+
+  describe("icon uploads", () => {
+    const icon = (y: number) => `<svg viewBox="0 0 24 24" fill="none"><path d="M4 ${y}h16v12H4z" stroke="#222" stroke-width="2"/></svg>`;
+    const file = (p: string, text: string) => ({ path: p, data: Buffer.from(text).toString("base64") });
+
+    it("stores dropped SVGs and lists the set in /api/state", async () => {
+      const res = await fetch(`${server.url}/api/icons/uploads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Acme", files: [file("acme/home.svg", icon(4)), file("acme/bell.svg", icon(6)), file("acme/LICENSE", "SPDX-License-Identifier: MIT")] }),
+      });
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ id: "upload-acme", added: 2, license: "MIT", licenseStatus: "allowed", skipped: [] });
+      const state = (await (await fetch(`${server.url}/api/state`)).json()) as {
+        iconUploads: Array<{ id: string; via: string; icons: number; samples: Array<{ name: string; svg: string }> }>;
+      };
+      expect(state.iconUploads).toEqual([expect.objectContaining({ id: "upload-acme", via: "canvas", icons: 2 })]);
+      expect(state.iconUploads[0]?.samples.map((s) => s.name)).toEqual(["bell", "home"]);
+    });
+
+    it("rejects drops with no usable icon", async () => {
+      const res = await fetch(`${server.url}/api/icons/uploads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files: [file("notes.txt", "hello")] }),
+      });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toMatch(/no .svg files/);
+    });
+  });
 });

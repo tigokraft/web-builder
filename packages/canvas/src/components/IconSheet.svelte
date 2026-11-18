@@ -2,6 +2,8 @@
   import { store } from "../lib/canvas-state.svelte";
   import { specimenPalette } from "../lib/fonts";
   import { KEYLINE_GRID, LIVE_AREA, iconCards, libraryLabel, licenseStatusLabel, sizedSvg, sourceLabel } from "../lib/icons";
+  import { uploadIcons } from "../lib/api";
+  import { droppedIconFiles, isIconUploadFile, sampleSvg, skippedByReason, uploadLicenseLabel } from "../lib/icon-upload";
 
   let icons = $derived(store.state?.icons ?? null);
   let licenseRequest = $derived(store.state?.iconLicenseRequest ?? null);
@@ -23,6 +25,43 @@
   function firstSvg(card: (typeof cards)[number]): string | null {
     return card.styles[0]?.svg ?? null;
   }
+
+  let uploads = $derived(store.state?.iconUploads ?? []);
+  let dragging = $state(false);
+  let uploading = $state(false);
+  let fileInput = $state<HTMLInputElement | null>(null);
+  let uploadMessage = $state<{ ok: boolean; text: string } | null>(null);
+
+  async function send(files: Array<{ path: string; file: File }>): Promise<void> {
+    if (files.length === 0) {
+      uploadMessage = { ok: false, text: "No SVG, zip or license files in the drop." };
+      return;
+    }
+    uploading = true;
+    uploadMessage = null;
+    try {
+      const result = await uploadIcons(files);
+      const skipped = result.skipped.length > 0 ? ` ${result.skipped.length} skipped; see the list below.` : "";
+      uploadMessage = { ok: true, text: `Added ${result.added} to ${result.name} (${result.icons} icons in all).${skipped}` };
+    } catch (err: unknown) {
+      uploadMessage = { ok: false, text: err instanceof Error ? err.message : String(err) };
+    } finally {
+      uploading = false;
+    }
+  }
+
+  async function onDrop(event: DragEvent): Promise<void> {
+    event.preventDefault();
+    dragging = false;
+    await send(await droppedIconFiles(event.dataTransfer));
+  }
+
+  function onPick(list: FileList | null): void {
+    const files = [...(list ?? [])]
+      .map((file) => ({ path: file.webkitRelativePath || file.name, file }))
+      .filter((f) => isIconUploadFile(f.path));
+    void send(files);
+  }
 </script>
 
 <div class="icon-sheet-wrapper">
@@ -33,7 +72,7 @@
         <span class="verdict-badge verdict-warn">{licenseRequest.license}</span>
       </header>
       <p class="section-note">
-        The agent wants to use {licenseRequest.name} (Iconify {licenseRequest.library} {licenseRequest.version}), but {licenseRequest.reason}.
+        The agent wants to use {licenseRequest.name} ({licenseRequest.library.startsWith("upload-") ? `your upload in ${licenseRequest.package}` : `Iconify ${licenseRequest.library} ${licenseRequest.version}`}), but {licenseRequest.reason}.
         Approve or request changes in the review bar.
       </p>
       <ul class="obligations">
@@ -197,6 +236,77 @@
       </section>
     </div>
   {/if}
+
+  <section class="icon-section uploads-section" aria-labelledby="icon-uploads-title">
+    <header class="section-heading">
+      <h2 class="section-title" id="icon-uploads-title">Your icon sets</h2>
+      <span class="section-note">SVG files, folders or a zip</span>
+    </header>
+    <div
+      class="drop-zone"
+      class:dragging
+      role="region"
+      aria-label="Drop SVG icons, a folder or a zip to upload"
+      ondragover={(e) => {
+        e.preventDefault();
+        dragging = true;
+      }}
+      ondragleave={() => (dragging = false)}
+      ondrop={(e) => void onDrop(e)}
+    >
+      <p class="drop-text">
+        Drop single-colour SVG icons, a folder of them or a zip. Subfolders become styles. A LICENSE file is read; without one, you approve the set before the agent uses it.
+      </p>
+      <button type="button" class="choose-button" disabled={uploading} onclick={() => fileInput?.click()}>
+        {uploading ? "Uploading…" : "Choose files"}
+      </button>
+      <input
+        bind:this={fileInput}
+        class="file-input"
+        type="file"
+        accept=".svg,.zip"
+        multiple
+        onchange={(e) => {
+          onPick(e.currentTarget.files);
+          e.currentTarget.value = "";
+        }}
+      />
+    </div>
+    {#if uploadMessage}
+      <p class="upload-message" class:upload-error={!uploadMessage.ok} role="status">{uploadMessage.text}</p>
+    {/if}
+    {#each uploads as upload (upload.id)}
+      <article class="upload-set">
+        <header class="card-heading">
+          <span class="icon-name">{upload.name}</span>
+          <span class="verdict-badge {upload.licenseStatus === 'approval' ? 'verdict-warn' : 'verdict-accept'}">{uploadLicenseLabel(upload)}</span>
+        </header>
+        <p class="section-note">
+          {upload.id}: {upload.icons} icons on a {upload.grid} grid. Styles: {upload.styles.map((s) => `${s.id} (${s.kind}, ${s.corners}, ${s.strokeWidth}px)`).join("; ")}.
+          {icons?.file.library === upload.id ? "In use." : "The agent can choose it with icons_set."}
+        </p>
+        {#if upload.samples.length > 0}
+          <div class="sample-grid" style="background:{palette.light.bg};color:{palette.light.fg}">
+            {#each upload.samples as sample (sample.name)}
+              <span class="tile" title={sample.name}>{@html sampleSvg(sample.svg, 24)}</span>
+            {/each}
+          </div>
+        {/if}
+        {#if upload.skipped.length > 0}
+          <details class="skipped">
+            <summary>{upload.skipped.length} file{upload.skipped.length === 1 ? "" : "s"} not taken</summary>
+            <ul>
+              {#each skippedByReason(upload.skipped) as group (group.reason)}
+                <li>
+                  {group.reason}: {group.files.slice(0, 5).join(", ")}{group.files.length > 5 ? `, and ${group.files.length - 5} more` : ""}
+                </li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+      </article>
+    {/each}
+  </section>
 </div>
 
 <style>
@@ -241,6 +351,90 @@
     font-size: var(--ui-font-size-base);
     font-weight: 600;
     color: var(--ui-text);
+  }
+
+  .uploads-section {
+    margin-top: var(--ui-space-4);
+    max-width: 960px;
+  }
+
+  .drop-zone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-4);
+    border: 1px dashed var(--ui-border-strong);
+    border-radius: var(--ui-radius-md);
+  }
+
+  .drop-zone.dragging {
+    border-style: solid;
+    border-color: var(--ui-accent);
+    background-color: var(--ui-accent-subtle);
+  }
+
+  .drop-text {
+    margin: 0;
+    flex: 1 1 18rem;
+    color: var(--ui-text-muted);
+    font-size: var(--ui-font-size-sm);
+  }
+
+  .file-input {
+    display: none;
+  }
+
+  .choose-button {
+    font: inherit;
+    font-size: var(--ui-font-size-sm);
+    padding: var(--ui-space-1) var(--ui-space-3);
+    border: 1px solid var(--ui-border-strong);
+    border-radius: var(--ui-radius-sm);
+    background-color: var(--ui-surface);
+    color: var(--ui-text);
+    cursor: pointer;
+  }
+
+  .choose-button:hover:not(:disabled) {
+    background-color: var(--ui-surface-hover);
+  }
+
+  .upload-message {
+    margin: 0;
+    font-size: var(--ui-font-size-sm);
+    color: var(--ui-text);
+  }
+
+  .upload-error {
+    color: var(--ui-danger, var(--ui-warning));
+  }
+
+  .upload-set {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-2);
+    border-top: 1px solid var(--ui-border);
+    padding-top: var(--ui-space-3);
+  }
+
+  .sample-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ui-space-2);
+    padding: var(--ui-space-3);
+    border-radius: var(--ui-radius-sm);
+  }
+
+  .skipped {
+    font-size: var(--ui-font-size-sm);
+    color: var(--ui-text-muted);
+  }
+
+  .skipped ul {
+    margin: var(--ui-space-1) 0 0;
+    padding-left: var(--ui-space-4);
   }
 
   .license-request {

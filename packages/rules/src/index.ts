@@ -24,3 +24,4 @@ export * from "./icons/geometry.js";
 export * from "./icons/custom.js";
 export * from "./icons/license.js";
 export * from "./icons/measure.js";
+export * from "./icons/upload.js";
