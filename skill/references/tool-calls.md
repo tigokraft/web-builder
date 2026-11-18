@@ -200,7 +200,7 @@ Search the chosen library and its secondary sets, or the `libraries` passed, by 
 
 ## icons_set
 
-Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate. `style` defaults to the best style for the brief; `activeStyle` is a filled style for selected states; `strokeWidth` applies only to real strokes; `sizes` default to 16, 20, 24. Takes the same brief parameters as `icons_libraries`. A `reject` score is refused. `library` is a curated id, an Iconify set id (`mdi`, `material-symbols`, `ph`), an uploaded set (`upload-acme`) or `custom` for a set drawn with `icons_create`, with an optional `custom` spec and `name`; an Iconify set is pinned to its npm version and integrity in `icons.json`. A set with `licenseStatus` `approval` is refused and a request is written to the canvas: call `await_review` with gate `icon-license`, then `icons_set` again.
+Save the icon choice to `design/icons.json`. Requires the approved `fonts` gate. `style` defaults to the best style for the brief; `activeStyle` is a filled style for selected states; `strokeWidth` applies only to real strokes; `sizes` default to 16, 20, 24. Takes the same brief parameters as `icons_libraries`. A `reject` score is refused. `library` is a curated id, an Iconify set id (`mdi`, `material-symbols`, `ph`), an uploaded set (`upload-acme`) or `custom` for a set drawn with `icons_create`, with an optional `custom` spec and `name`; an Iconify set is pinned to its npm version and integrity in `icons.json`. `secondary` lists style-matched sets for concepts the library lacks, as ids or `{"library", "style"}`. A set with `licenseStatus` `approval` is refused and a request is written to the canvas: call `await_review` with gate `icon-license`, then `icons_set` again.
 
 ```json
 {
@@ -272,7 +272,7 @@ Search brand and tool logos in `simple-icons` (one colour) and `logos` (full col
 
 ## logos_add
 
-Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-icons`, then `logos`. Objects take `source`, `title` (the brand's spelling for `aria-label`) and `usage`. Returns each logo's `svg` to inline, with `hex` and `guidelines` when the source has them. Writes `design/logos/<source>/<name>.svg`, `design/logos.json` and `design/logos/credits.json`. A logo whose own license needs approval is refused until `await_review` gate `icon-license` approves it.
+Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-icons`, then `logos`. Objects take `source`, `title` (the brand's spelling for `aria-label`) and `usage`. Returns each logo's `svg` to inline, with `hex` and `guidelines` when the source has them. Writes `design/logos/<source>/<name>.svg`, `design/logos.json` and `design/logos/credits.json`. A logo whose own license needs approval is listed under `held` while the rest are added; call `await_review` with gate `icon-license`, then `logos_add` again with that logo.
 
 ```json
 {
@@ -476,7 +476,7 @@ Submit self-critique for kit or screen. Requires matching render hash. The hash 
 
 ## await_review
 
-Request human review at a gate (`guardrails`, `fonts`, `tokens`, `kit`, or `screens`). Gate `icon-license` is not a stage: open it when `icons_set` asks for license approval; a `changes` decision means the user declined the license, so pick another set. Refuses to open a gate while user comments are unanswered; reply to every open thread with `reply_comment` before retrying.
+Request human review at a gate (`guardrails`, `fonts`, `tokens`, `kit`, or `screens`). Gate `icon-license` is not a stage: open it when `icons_set` or `logos_add` asks for license approval; a `changes` decision means the user declined the license, so pick another set. Refuses to open a gate while user comments are unanswered; reply to every open thread with `reply_comment` before retrying.
 
 ```json
 {
