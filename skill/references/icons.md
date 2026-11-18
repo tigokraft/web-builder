@@ -149,6 +149,7 @@ In a custom set every icon is drawn, so steps 1, 2 and 5 do not apply.
 | `custom-icon-optical-size` | The ink box's largest side is between 3 under and 2 over the library style's median (Lucide 22, Tabler 20, Hugeicons 21.5, Iconoir 20.7, Phosphor regular 19.5, Neat 18 to 19.5, Lineicons stroke 18.7). | Lucide |
 | `custom-icon-density` | Ink area over the square of the largest side stays inside the library style's 5th to 95th percentile (Lucide 22% to 47%), so the icon is neither heavier nor lighter than the set. | Lucide |
 | `custom-icon-spacing` | Separate shapes keep an edge-to-edge gap of at least 0.75 stroke widths and never under 1 (1.5 for a 2px line). Shapes whose lines meet or whose strokes overlap count as one shape. | Lucide, Tabler, Font Awesome, Polaris |
+| Glyphs | A drawing of open strokes and dots with 4 segments or fewer (check, close, plus, minus, arrows, chevrons, an ellipsis) may be as small as 11, has no lower density bound and skips `custom-icon-balance`, as every library draws them. It stays centered. | Lucide, Iconoir |
 | `custom-icon-complexity` | No more path segments than 95% of the library style's icons (Lucide 19, Tabler 26), at most 12 shapes, 48 segments and 4 KB. | Lucide |
 | `custom-icon-min-size` | `rect` sides at least 2; radii at least 0.5. | |
 | `custom-icon-decimals` | At most 3 decimals per number. | |

@@ -155,6 +155,17 @@ describe("checkCustomIcon", () => {
     expect(checkCustomIcon(GOOD, LUCIDE).issues.map((i) => i.rule)).not.toContain("custom-icon-pixel");
   });
 
+  it("lets glyphs be smaller, lighter and lean toward their head, as library glyphs do", () => {
+    const banded: CustomIconSpec = { ...LUCIDE, reference: { extent: 20, coverage: { min: 0.18, max: 0.62 } } };
+    // Lucide's x, check and arrow-right.
+    expect(rules(`<svg ${ROOT}><path d="M18 6 6 18M6 6l12 12"/></svg>`, banded)).toEqual([]);
+    expect(rules(`<svg ${ROOT}><path d="M20 6 9 17l-5-5"/></svg>`, banded)).toEqual([]);
+    expect(rules(`<svg ${ROOT}><path d="M5 12h14M12 5l7 7-7 7"/></svg>`, banded)).toEqual([]);
+    // Too small even for a glyph; a closed shape keeps the full bands.
+    expect(rules(`<svg ${ROOT}><path d="M15 9l-6 6M9 9l6 6"/></svg>`, banded)).toContain("custom-icon-optical-size");
+    expect(rules(`<svg ${ROOT}><rect x="8" y="8" width="8" height="8" rx="1"/></svg>`, banded)).toContain("custom-icon-optical-size");
+  });
+
   it("rejects input without an svg root", () => {
     expect(checkCustomIcon("<path d='M1 1'/>", LUCIDE).ok).toBe(false);
   });

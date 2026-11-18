@@ -47,6 +47,17 @@ export const CUSTOM_ICON_RULES = {
   extentAbove: 2,
   /** Smallest extent when no library median is known. */
   minExtent: 14,
+  /**
+   * Glyphs (check, close, plus, arrows, chevrons, dots) have at most this many
+   * segments. Every curated library draws them smaller and lighter than its
+   * objects, and arrows lean toward their head, so they take a smaller size,
+   * no lower density bound and no balance check.
+   */
+  glyphSegments: 4,
+  /** Smallest extent of a glyph: Iconoir's close is 12, Lucide's 14. */
+  glyphMinExtent: 11,
+  /** Circles up to this radius are dots, which glyphs (an ellipsis) may use. */
+  glyphDotRadius: 1.5,
   maxDrawables: 12,
   maxSegments: 48,
   maxBytes: 4096,
@@ -133,6 +144,7 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
   const { cap, join } = expectedCaps(spec.corners, spec.caps);
   let segments = 0;
   let drawables = 0;
+  let closedShape = false;
   for (const el of parsed.elements) {
     if (!ELEMENTS.has(el.tag)) {
       error("element", `<${el.tag}> is not allowed.`, "Use only path, circle, ellipse, rect, line, polyline, polygon and g.");
@@ -178,6 +190,7 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
     const a = el.attrs;
     if (el.tag === "path") segments += measurePath(a["d"] ?? "").segments;
     else segments += 1;
+    if (!openOrDot(el.tag, a)) closedShape = true;
     if (el.tag === "rect") {
       const w = Number(a["width"] ?? 0);
       const h = Number(a["height"] ?? 0);
@@ -222,6 +235,7 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
     );
   }
 
+  const glyph = drawables > 0 && !closedShape && segments <= R.glyphSegments;
   const ink = measure.ink;
   if (ink) {
     const lo = R.padding;
@@ -240,7 +254,7 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
     }
     if (spec.reference !== undefined) {
       const ref = spec.reference.extent;
-      const min = ref - R.extentBelow;
+      const min = glyph ? Math.min(R.glyphMinExtent, ref - R.extentBelow) : ref - R.extentBelow;
       const max = ref + R.extentAbove;
       if (measure.extent < min - 1e-6 || measure.extent > max + 1e-6) {
         error(
@@ -249,14 +263,14 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
           `Scale the drawing so its largest side is ${fmt(min)} to ${fmt(max)}.`
         );
       }
-    } else if (measure.extent < R.minExtent) {
-      error("optical-size", `Largest side is ${fmt(measure.extent)}; minimum ${R.minExtent}.`, "Scale the drawing up to fill the live area.");
+    } else if (measure.extent < (glyph ? R.glyphMinExtent : R.minExtent)) {
+      error("optical-size", `Largest side is ${fmt(measure.extent)}; minimum ${glyph ? R.glyphMinExtent : R.minExtent}.`, "Scale the drawing up to fill the live area.");
     }
   }
 
   if (drawables > 0 && !parsed.unbalanced) {
     const ink = analyzeInk(svg);
-    checkInk(ink, spec, error);
+    checkInk(ink, spec, error, glyph);
     checkPixels(svg, spec, warn);
     return { ok: !issues.some((i) => i.severity === "error"), issues, measure, ink };
   }
@@ -264,6 +278,14 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
 }
 
 type Report = (rule: string, message: string, fix: string) => void;
+
+/** Open strokes and dots, the stuff of glyphs; rects, polygons, closed paths and larger circles are objects. */
+function openOrDot(tag: string, a: Record<string, string>): boolean {
+  if (tag === "line" || tag === "polyline") return true;
+  if (tag === "path") return !/z/i.test(a["d"] ?? "");
+  if (tag === "circle") return Number(a["r"] ?? 0) <= CUSTOM_ICON_RULES.glyphDotRadius;
+  return false;
+}
 
 function referenceName(spec: CustomIconSpec): string {
   return spec.reference?.label ?? `${spec.library} icons`;
@@ -275,7 +297,7 @@ function partLabel(id: string): string {
 }
 
 /** Spacing, balance and weight: the measurements behind "matches the set" in published icon guidelines. */
-function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report): void {
+function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report, glyph: boolean): void {
   const R = CUSTOM_ICON_RULES;
   const required = Math.max(R.minGap, R.gapStrokes * spec.strokeWidth);
   if (ink.minGap !== null && ink.minGap < required - R.measureTolerance) {
@@ -286,7 +308,7 @@ function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report): void {
       `Join them so their lines meet, or move them apart to a gap of at least ${fmt(required)}.`
     );
   }
-  if (ink.centroid) {
+  if (ink.centroid && !glyph) {
     const [gx, gy] = ink.centroid;
     if (Math.abs(gx - 12) > R.balanceTolerance || Math.abs(gy - 12) > R.balanceTolerance) {
       error(
@@ -299,7 +321,7 @@ function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report): void {
   const band = spec.reference?.coverage;
   if (band && ink.extent > 0) {
     const pct = (n: number) => `${Math.round(n * 100)}%`;
-    if (ink.coverage < band.min - 1e-6 || ink.coverage > band.max + 1e-6) {
+    if ((ink.coverage < band.min - 1e-6 && !glyph) || ink.coverage > band.max + 1e-6) {
       const light = ink.coverage < band.min;
       error(
         "density",
