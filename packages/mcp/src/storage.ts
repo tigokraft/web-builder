@@ -120,7 +120,7 @@ export function deriveKind(
   if (first === "components.json") return "components";
   if (first === "comments.json") return "comments";
   if (first === "critiques.json") return "critiques";
-  if (first === "guardrails.json") return "guardrails";
+  if (first === "guardrails.json" || first === "landing.json") return "guardrails";
   if (first === "fonts.json" || first === "fonts") return "fonts";
   if (first === "icons.json" || first === "icons" || first === "logos.json" || first === "logos") return "icons";
   if (first === "screens") return "screens";
@@ -132,7 +132,7 @@ export function deriveKind(
   if (normalized.endsWith("components.json")) return "components";
   if (normalized.endsWith("comments.json")) return "comments";
   if (normalized.endsWith("critiques.json")) return "critiques";
-  if (normalized.endsWith("guardrails.json")) return "guardrails";
+  if (normalized.endsWith("guardrails.json") || normalized.endsWith("landing.json")) return "guardrails";
   if (normalized.endsWith("fonts.json")) return "fonts";
   if (normalized.endsWith("icons.json") || normalized.endsWith("logos.json")) return "icons";
   if (normalized.includes("screens/")) return "screens";
@@ -148,6 +148,7 @@ export function deriveKind(
       "comments.json",
       "critiques.json",
       "guardrails.json",
+      "landing.json",
       "fonts.json",
       "icons.json",
       "logos.json",

@@ -637,6 +637,7 @@ describe("deriveKind", () => {
     expect(deriveKind("comments.json")).toBe("comments");
     expect(deriveKind("critiques.json")).toBe("critiques");
     expect(deriveKind("guardrails.json")).toBe("guardrails");
+    expect(deriveKind("landing.json")).toBe("guardrails");
 
     // Screens
     expect(deriveKind("screens/home.json")).toBe("screens");
@@ -656,6 +657,7 @@ describe("deriveKind", () => {
 
     // Nested / full paths
     expect(deriveKind("design/guardrails.json")).toBe("guardrails");
+    expect(deriveKind("design/landing.json")).toBe("guardrails");
     expect(deriveKind("design/critiques.json")).toBe("critiques");
     expect(deriveKind("design/tokens.json")).toBe("tokens");
     expect(deriveKind("design/components.json")).toBe("components");
