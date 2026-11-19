@@ -78,6 +78,7 @@ Requires the approved `fonts` gate. List the icon concepts the product needs (na
 Build primitives first, then semantic tokens in light and dark modes:
 - `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.divider.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
 - `space.*`, `radius.*`, `font.*`, `size.control.*`, `size.icon.*` (the `icons_set` sizes), `shadow.*`, `motion.*`
+Add `motion.duration` and `motion.easing` tokens when the product has marketing screens or animated states.
 `tokens_set` merges by default; `replace: true` replaces the whole file; the result lists groups added, changed, removed.
 `tokens_set` is refused until the `fonts` gate is approved; `validate` reports `font-not-approved` for a `font.family` token that uses a family that was not approved.
 `validate` rule `tokens-incomplete` requires tokens under `color.text`, `color.surface` or `color.bg`, `font.family`, `font.size`, `space` or `spacing`, and `radius`.
@@ -102,7 +103,7 @@ Build components in this exact order:
 14. skeleton
 Build the dealt parts as components with `data-part` and `data-option`.
 Icons in components are the SVG markup `icons_add` or `icons_create` returned, and logos the markup `logos_add` returned; `validate` reports icons that were not added, come from another library, or break the custom icon rules, and logos that were not added.
-Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default.
+Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default. Every link and button gets `:hover` and `:focus-visible` rules; movement gets a `prefers-reduced-motion` block.
 
 The renderer repeats component `html` once per state inside a wrapper `div` with class `state-NAME` and attribute `data-state="NAME"`. Style states with selectors such as `[data-state="hover"] .btn` or `.state-hover .btn` inside a `<style>` element in the component HTML; loading, empty, and error states include their own visible elements hidden by default and displayed under their state wrapper (for example a spinner element hidden by default and displayed under `[data-state="loading"]`). The `render_check` rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block the kit and screens gates; intentional overlap is exempted by putting the `data-allow-overlap` attribute on a container.
 
@@ -111,7 +112,7 @@ End with: call `render_check` with viewports desktop and mobile so components ar
 - **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
 ### 8. Screens
-Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). A marketing screen follows the section plan for the brief's kind in [references/landing.md](references/landing.md) and marks each top-level section with `data-section`. Marketing screens keep the part attributes and set `data-rhythm`. To drop an unneeded screen, call `screen_remove` instead of reusing its id. End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
+Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). A marketing screen follows the section plan for the brief's kind in [references/landing.md](references/landing.md) and marks each top-level section with `data-section`. Marketing screens keep the part attributes and set `data-rhythm`. Marketing screens give the hero an entrance (`data-entrance`) and one or two moments (`data-moment`). To drop an unneeded screen, call `screen_remove` instead of reusing its id. End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
 - **Tools**: Call `screen_upsert` for each screen. Call `render_check`. Call `critique_submit` for each screen with its latest render hash. Call `await_review` for gate `screens`.
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
