@@ -1628,6 +1628,9 @@ describe("renderTarget sections and animations (real Chromium)", realChromium, (
       html: `<main>
         <section data-section="hero" style="height: 300px">
           <h1>Hero Title</h1>
+          <div data-section="hero-inner">
+            <p>Nested detail inside hero</p>
+          </div>
         </section>
         <section data-section="features" style="height: 800px">
           <h2>Features</h2>
@@ -1650,6 +1653,9 @@ describe("renderTarget sections and animations (real Chromium)", realChromium, (
     );
     expect(result.entries[0]!.metrics?.sections).toBeDefined();
     expect(result.entries[0]!.metrics?.sections).toHaveLength(2);
+    expect(
+      result.entries[0]!.metrics?.sections?.map((s) => s.id)
+    ).toEqual(["hero", "features"]);
   });
 
   it("renders the end state for a page whose hero animates from opacity 0 over 10 seconds", async () => {

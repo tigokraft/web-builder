@@ -194,8 +194,28 @@ function measureStateClips(): Array<{
  * shows the end state. Runs after fonts are ready, before screenshot and measuring.
  */
 export async function settleAnimations(): Promise<void> {
-  if (typeof document.getAnimations === "function") {
-    for (const anim of document.getAnimations()) {
+  if (typeof document.getAnimations !== "function") {
+    return;
+  }
+  for (let round = 0; round < 5; round++) {
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 16);
+      }
+    });
+    let animations: Animation[];
+    try {
+      animations = document.getAnimations();
+    } catch {
+      break;
+    }
+    const running = animations.filter((anim) => anim.playState === "running");
+    if (running.length === 0) {
+      break;
+    }
+    for (const anim of running) {
       try {
         const timing = anim.effect?.getTiming?.();
         const isInfinite =
@@ -212,7 +232,6 @@ export async function settleAnimations(): Promise<void> {
       }
     }
   }
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
 /**

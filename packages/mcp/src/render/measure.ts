@@ -11,6 +11,12 @@ export interface MeasureDocumentOptions {
 export function measureDocument(
   options?: MeasureDocumentOptions
 ): MeasuredLayout {
+  try {
+    window.scrollTo(0, 0);
+  } catch {
+    // ignore
+  }
+
   const root =
     document.querySelector<HTMLElement>("[data-design-agent-root]") ||
     document.body;
@@ -162,7 +168,7 @@ export function measureDocument(
       });
       candidateBoxes.push({
         el,
-        x,
+        x: rect.left,
         width,
         kind: "media",
       });
@@ -199,7 +205,7 @@ export function measureDocument(
           });
           candidateBoxes.push({
             el,
-            x: r.left + scrollX,
+            x: r.left,
             width: r.width,
             kind: "text",
           });
@@ -259,8 +265,17 @@ export function measureDocument(
     ) {
       return false;
     }
+    if (
+      el.parentElement &&
+      el.parentElement.closest("[data-section]") !== null
+    ) {
+      return false;
+    }
     const secStyle = window.getComputedStyle(el);
     if (secStyle.display === "none" || secStyle.visibility !== "visible") {
+      return false;
+    }
+    if (secStyle.position === "fixed") {
       return false;
     }
     return true;
