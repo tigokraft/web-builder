@@ -103,7 +103,7 @@ describe("motion and interaction rules", () => {
       expect(focusIssues[0]?.path).toBe("components.custom-btn");
     });
 
-    it("does not treat :focus-within as a focus rule", () => {
+    it("treats :focus-within as a focus rule", () => {
       const components: MotionComponentInput[] = [
         {
           id: "container-btn",
@@ -115,7 +115,7 @@ describe("motion and interaction rules", () => {
       ];
       const issues = validateMotion(components, [], null);
       const focusIssues = issues.filter((i) => i.rule === "focus-style");
-      expect(focusIssues).toHaveLength(1);
+      expect(focusIssues).toHaveLength(0);
     });
 
     it("stays silent when component contains :focus-visible rule", () => {
@@ -314,6 +314,23 @@ describe("motion and interaction rules", () => {
       expect(issue?.severity).toBe("error");
       expect(issue?.path).toBe("components.spinner");
       expect(issue?.fix).toBe(
+        "add a style element with an @media (prefers-reduced-motion: reduce) block that turns it off (with !important, since inline styles win)"
+      );
+    });
+
+    it("gives standard fix text when movement comes from style element", () => {
+      const components: MotionComponentInput[] = [
+        {
+          id: "style-el-spinner",
+          html: `<style>.spin { animation: spin var(--motion-duration-base); }</style><div class="spin"></div>`,
+        },
+      ];
+      const issues = validateMotion(components, [], null);
+      const reducedMotionIssues = issues.filter(
+        (i) => i.rule === "reduced-motion"
+      );
+      expect(reducedMotionIssues).toHaveLength(1);
+      expect(reducedMotionIssues[0]?.fix).toBe(
         "add an @media (prefers-reduced-motion: reduce) block that turns movement off"
       );
     });
@@ -508,6 +525,71 @@ describe("motion and interaction rules", () => {
       );
       expect(screenReducedIssues).toHaveLength(0);
     });
+
+    it("stays silent when bare @media (prefers-reduced-motion) block is present", () => {
+      const components: MotionComponentInput[] = [
+        {
+          id: "bare-reduced",
+          html: `
+            <style>
+              .card { transition: transform var(--motion-duration-base); }
+              @media (prefers-reduced-motion) {
+                .card { transition: none; }
+              }
+            </style>
+            <div class="card">Card</div>
+          `,
+        },
+      ];
+      const issues = validateMotion(components, [], null);
+      const reducedMotionIssues = issues.filter(
+        (i) => i.rule === "reduced-motion"
+      );
+      expect(reducedMotionIssues).toHaveLength(0);
+    });
+
+    it("stays silent when movement is written only inside @media (prefers-reduced-motion: no-preference)", () => {
+      const components: MotionComponentInput[] = [
+        {
+          id: "opt-in-comp",
+          html: `
+            <style>
+              @media (prefers-reduced-motion: no-preference) {
+                .card { transition: transform var(--motion-duration-base); }
+              }
+            </style>
+            <div class="card">Card</div>
+          `,
+        },
+      ];
+      const issues = validateMotion(components, [], null);
+      const reducedMotionIssues = issues.filter(
+        (i) => i.rule === "reduced-motion"
+      );
+      expect(reducedMotionIssues).toHaveLength(0);
+    });
+
+    it("fires error when movement is declared outside no-preference even if a no-preference block exists", () => {
+      const components: MotionComponentInput[] = [
+        {
+          id: "mixed-movement",
+          html: `
+            <style>
+              .always { transition: transform var(--motion-duration-base); }
+              @media (prefers-reduced-motion: no-preference) {
+                .opt { animation: float var(--motion-duration-base); }
+              }
+            </style>
+            <div class="always">Always</div>
+          `,
+        },
+      ];
+      const issues = validateMotion(components, [], null);
+      const reducedMotionIssues = issues.filter(
+        (i) => i.rule === "reduced-motion"
+      );
+      expect(reducedMotionIssues).toHaveLength(1);
+    });
   });
 
   describe("raw-motion (warning)", () => {
@@ -609,6 +691,72 @@ describe("motion and interaction rules", () => {
       const rawIssues = issues.filter(
         (i) => i.rule === "raw-motion" && i.path === "screens.promo"
       );
+      expect(rawIssues).toHaveLength(1);
+    });
+
+    it("skips declarations inside any prefers-reduced-motion media block", () => {
+      const components: MotionComponentInput[] = [
+        {
+          id: "reduced-raw",
+          html: `
+            <style>
+              .card {
+                transition: transform var(--motion-duration-base) var(--motion-easing-standard);
+              }
+              @media (prefers-reduced-motion: reduce) {
+                .card {
+                  transition-duration: 200ms;
+                  transition-timing-function: ease;
+                }
+              }
+              @media (prefers-reduced-motion: no-preference) {
+                .card {
+                  animation: float 500ms ease-in-out;
+                }
+              }
+            </style>
+            <div class="card">Card</div>
+          `,
+        },
+      ];
+      const issues = validateMotion(components, [], null);
+      const rawIssues = issues.filter((i) => i.rule === "raw-motion");
+      expect(rawIssues).toHaveLength(0);
+    });
+
+    it("treats 0s, 0ms, and 0.01ms (and values below 0.02ms) as resets, not raw durations", () => {
+      const components: MotionComponentInput[] = [
+        {
+          id: "reset-durations",
+          html: `
+            <style>
+              .a { transition-duration: 0s; }
+              .b { animation-duration: 0ms; }
+              .c { transition-duration: 0.01ms; }
+              .d { animation-duration: 0.005ms; }
+            </style>
+            <div class="a">Reset</div>
+          `,
+        },
+      ];
+      const issues = validateMotion(components, [], null);
+      const rawIssues = issues.filter((i) => i.rule === "raw-motion");
+      expect(rawIssues).toHaveLength(0);
+    });
+
+    it("still warns for durations at or above 0.02ms", () => {
+      const components: MotionComponentInput[] = [
+        {
+          id: "borderline-duration",
+          html: `
+            <style>
+              .a { transition-duration: 0.02ms; }
+            </style>
+          `,
+        },
+      ];
+      const issues = validateMotion(components, [], null);
+      const rawIssues = issues.filter((i) => i.rule === "raw-motion");
       expect(rawIssues).toHaveLength(1);
     });
   });

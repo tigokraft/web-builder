@@ -63,7 +63,11 @@ function hasInteractiveTarget(html: string): boolean {
 
 function hasFocusRule(css: string): boolean {
   const cleanCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  return /:focus-visible\b/i.test(cleanCss) || /:focus\b(?!-)/i.test(cleanCss);
+  return (
+    /:focus-visible\b/i.test(cleanCss) ||
+    /:focus-within\b/i.test(cleanCss) ||
+    /:focus\b(?!-)/i.test(cleanCss)
+  );
 }
 
 function hasHoverRule(css: string): boolean {
@@ -71,17 +75,85 @@ function hasHoverRule(css: string): boolean {
   return /:hover\b(?!-)/i.test(cleanCss);
 }
 
+function stripMediaBlocks(
+  css: string,
+  predicate: (query: string) => boolean
+): string {
+  const cleanCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks: { startIndex: number; endIndex: number }[] = [];
+  const mediaRegex = /@media\b([^{]*)\{/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = mediaRegex.exec(cleanCss)) !== null) {
+    const query = match[1] ?? "";
+    const startIndex = match.index;
+    const bodyStartIndex = match.index + match[0].length;
+    let depth = 1;
+    let i = bodyStartIndex;
+    let inString: string | null = null;
+
+    while (i < cleanCss.length && depth > 0) {
+      const char = cleanCss[i];
+      if (inString !== null) {
+        if (char === "\\") {
+          i += 2;
+          continue;
+        }
+        if (char === inString) {
+          inString = null;
+        }
+      } else {
+        if (char === '"' || char === "'") {
+          inString = char;
+        } else if (char === "{") {
+          depth++;
+        } else if (char === "}") {
+          depth--;
+        }
+      }
+      i++;
+    }
+
+    if (predicate(query)) {
+      blocks.push({ startIndex, endIndex: i });
+    }
+    mediaRegex.lastIndex = i;
+  }
+
+  let result = cleanCss;
+  for (let j = blocks.length - 1; j >= 0; j--) {
+    const b = blocks[j];
+    if (b) {
+      result = result.slice(0, b.startIndex) + result.slice(b.endIndex);
+    }
+  }
+  return result;
+}
+
+function stripNoPreferenceMediaBlocks(css: string): string {
+  return stripMediaBlocks(css, (query) =>
+    /prefers-reduced-motion\s*:\s*no-preference/i.test(query)
+  );
+}
+
+function stripPrefersReducedMotionBlocks(css: string): string {
+  return stripMediaBlocks(css, (query) =>
+    /prefers-reduced-motion/i.test(query)
+  );
+}
+
 const MOVEMENT_TRANSITION_PROP_REGEX =
   /(?<![\w-])(all|transform|translate|rotate|scale|top|left|right|bottom|inset(-[a-z]+)*|margin(-[a-z]+)*)(?![\w-])/i;
 
 function declaresMovement(css: string): boolean {
   const cleanCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  if (/@keyframes\b/i.test(cleanCss)) {
+  const withoutNoPref = stripNoPreferenceMediaBlocks(cleanCss);
+  if (/@keyframes\b/i.test(withoutNoPref)) {
     return true;
   }
   const declRegex =
     /(?:^|[;{\s])(animation|animation-name|transition|transition-property)\s*:\s*([^;!}]+)/gi;
-  for (const match of cleanCss.matchAll(declRegex)) {
+  for (const match of withoutNoPref.matchAll(declRegex)) {
     const prop = match[1]?.toLowerCase();
     const rawVal = match[2];
     if (!prop || !rawVal) continue;
@@ -101,15 +173,41 @@ function declaresMovement(css: string): boolean {
 
 function hasReducedMotion(css: string): boolean {
   const cleanCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  return /@media[^{]*prefers-reduced-motion\s*:\s*reduce/i.test(cleanCss);
+  if (/@media[^{]*prefers-reduced-motion\s*:\s*reduce/i.test(cleanCss)) {
+    return true;
+  }
+  if (/@media[^{]*\(\s*prefers-reduced-motion\s*\)/i.test(cleanCss)) {
+    return true;
+  }
+  if (
+    /@media[^{]*prefers-reduced-motion\s*:\s*no-preference/i.test(cleanCss) &&
+    !declaresMovement(cleanCss)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function hasRawDuration(val: string): boolean {
+  const durationRegex = /(?<![\w-])((?:\d*\.)?\d+)(ms|s)(?![\w-])/gi;
+  for (const match of val.matchAll(durationRegex)) {
+    const rawNum = match[1];
+    const unit = match[2]?.toLowerCase();
+    if (rawNum === undefined || unit === undefined) continue;
+    const num = parseFloat(rawNum);
+    if (Number.isNaN(num)) continue;
+    const msValue = unit === "s" ? num * 1000 : num;
+    if (msValue >= 0.02) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isRawMotionValue(val: string): boolean {
   const withoutMotionVars = val.replace(/var\(--motion-[^)]+\)/g, "");
 
-  const hasDuration =
-    /(?<![\w-])(?:\d*\.)?\d+ms(?![\w-])/i.test(withoutMotionVars) ||
-    /(?<![\w-])(?:\d*\.)?\d+s(?![\w-])/i.test(withoutMotionVars);
+  const hasDuration = hasRawDuration(withoutMotionVars);
 
   const hasEasing =
     /(?<![\w-])(ease-in-out|ease-in|ease-out|ease|linear)(?![\w-])/i.test(
@@ -122,10 +220,11 @@ function isRawMotionValue(val: string): boolean {
 function findRawMotionIssues(css: string, path: string): Issue[] {
   const issues: Issue[] = [];
   const cleanCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const cssToCheck = stripPrefersReducedMotionBlocks(cleanCss);
   const declRegex =
     /(?:^|[;{\s])(animation(?:-(?:duration|timing-function|delay))?|transition(?:-(?:duration|timing-function|delay))?)\s*:\s*([^;!}]+)/gi;
 
-  for (const match of cleanCss.matchAll(declRegex)) {
+  for (const match of cssToCheck.matchAll(declRegex)) {
     const prop = match[1]?.trim().toLowerCase();
     const rawVal = match[2]?.trim();
     if (!prop || !rawVal) continue;
@@ -142,6 +241,22 @@ function findRawMotionIssues(css: string, path: string): Issue[] {
   }
 
   return issues;
+}
+
+function declaresMovementInStyleAttr(html: string): boolean {
+  const root = parseHtml(html);
+  const elementsWithStyle = findAll(
+    root,
+    (el) =>
+      typeof el.attrs.style === "string" && el.attrs.style.trim().length > 0
+  );
+  for (const el of elementsWithStyle) {
+    const styleAttr = el.attrs.style;
+    if (styleAttr !== undefined && declaresMovement(styleAttr)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function validateMotion(
@@ -183,12 +298,15 @@ export function validateMotion(
     }
 
     if (declaresMovement(compCss) && !hasReducedMotion(compCss)) {
+      const fromStyleAttr = declaresMovementInStyleAttr(comp.html);
       issues.push({
         rule: "reduced-motion",
         severity: "error",
         path: compPath,
         message: `Component "${comp.id}" declares CSS motion without an @media (prefers-reduced-motion: reduce) block.`,
-        fix: "add an @media (prefers-reduced-motion: reduce) block that turns movement off",
+        fix: fromStyleAttr
+          ? "add a style element with an @media (prefers-reduced-motion: reduce) block that turns it off (with !important, since inline styles win)"
+          : "add an @media (prefers-reduced-motion: reduce) block that turns movement off",
       });
     }
 
@@ -231,12 +349,15 @@ export function validateMotion(
     }
 
     if (declaresMovement(screenOwnCss) && !hasReducedMotion(screenCombinedCss)) {
+      const fromStyleAttr = declaresMovementInStyleAttr(screen.html);
       issues.push({
         rule: "reduced-motion",
         severity: "error",
         path: screenPath,
         message: `Screen "${screen.id}" declares CSS motion without an @media (prefers-reduced-motion: reduce) block.`,
-        fix: "add an @media (prefers-reduced-motion: reduce) block that turns movement off",
+        fix: fromStyleAttr
+          ? "add a style element with an @media (prefers-reduced-motion: reduce) block that turns it off (with !important, since inline styles win)"
+          : "add an @media (prefers-reduced-motion: reduce) block that turns movement off",
       });
     }
 
