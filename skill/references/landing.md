@@ -6,6 +6,10 @@ A marketing screen (profile `marketing`) presents a business to a visitor. Its s
 
 Every top-level section of a marketing screen carries `data-section` with a plan id. Use one id per section. A page may repeat an id only when one question really needs two blocks.
 
+## data-sample
+
+Mark embedded product UI (sample rows, sample names, sample numbers) with the `data-sample` attribute. Text inside skips the `proof-figure`, `invented-figure`, `invented-name`, and `stat-strip` checks, but keeps wording tells.
+
 ## software
 
 | Section | Required | Visitor question |
@@ -105,7 +109,7 @@ At the brief stage, ask the user:
 - Concrete facts: figures, prices, hours, counts, years, and names the copy may state. Copy facts as the user wrote them.
 - People: names the copy may use.
 
-The copy may only state figures and names that are in `facts` or `people`.
+Figures and names on a marketing screen must come from `brief.facts` and `brief.people`, which `validate` checks via `proof-figure`, `invented-figure`, `invented-name`, `stat-strip`, and `stock-name`. See [writing.md](writing.md) for details.
 
 ## Skipping or adding a section
 
