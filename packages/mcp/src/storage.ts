@@ -32,6 +32,7 @@ import {
   IconsFileSchema,
   LandingDealSchema,
   LogosFileSchema,
+  validateLandingDeal,
   validateLandingPlan,
   validateLogos,
   type LogosFile,
@@ -665,6 +666,14 @@ export class DesignStore {
       ...validateLandingPlan(
         screens.map((sc) => ({ id: sc.id, html: sc.html, marketing: (sc.profile ?? defaultProfile) === "marketing" })),
         project?.brief
+      )
+    );
+    const deal = await this.readLanding();
+    iconIssues.push(
+      ...validateLandingDeal(
+        components.components.map((c) => ({ id: c.id, html: c.html })),
+        screens.map((sc) => ({ id: sc.id, html: sc.html, marketing: (sc.profile ?? defaultProfile) === "marketing" })),
+        deal
       )
     );
     for (const entry of icons?.icons ?? []) {
