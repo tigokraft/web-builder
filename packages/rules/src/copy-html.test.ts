@@ -130,6 +130,19 @@ describe("copy-html", () => {
       const root = parseHtml(html);
       expect(textOf(root)).toBe('"Fast" & <Safe>\'s tool');
     });
+
+    it("decodes entities in one pass without double-decoding", () => {
+      const raw = "&amp;lt; &amp;amp; &amp;copy;";
+      const decoded = decodeHtmlEntities(raw);
+      expect(decoded).toBe("&lt; &amp; &copy;");
+    });
+
+    it("decodes typographic, punctuation, and currency entities", () => {
+      const raw =
+        "&mdash; &ndash; &hellip; &euro; &pound; &copy; &middot; &lsquo;quote&rsquo; &ldquo;double&rdquo; &#8212; &#x2013;";
+      const decoded = decodeHtmlEntities(raw);
+      expect(decoded).toBe("— – … € £ © · ‘quote’ “double” — –");
+    });
   });
 
   describe("textOf spacing between blocks", () => {
@@ -155,6 +168,64 @@ describe("copy-html", () => {
       const html = "<ul><li>Alpha</li><li>Beta</li></ul><table><tr><td>Cell 1</td><td>Cell 2</td></tr></table>";
       const root = parseHtml(html);
       expect(textOf(root)).toBe("Alpha Beta Cell 1 Cell 2");
+    });
+
+    it("adds space boundaries for dt, dd, main, nav, aside, ul, ol, table, tr, and figure", () => {
+      const html =
+        "<main><nav>Navigation</nav><aside>Sidebar</aside><figure><dt>Term</dt><dd>Definition</dd></figure></main>";
+      const root = parseHtml(html);
+      expect(textOf(root)).toBe("Navigation Sidebar Term Definition");
+    });
+  });
+
+  describe("start tag requires ASCII letter immediately after LT", () => {
+    it("keeps non-tag text with less-than signs intact", () => {
+      const html = "<p>Price is < 10M and 5 < 10.</p>";
+      const root = parseHtml(html);
+      expect(textOf(root)).toBe("Price is < 10M and 5 < 10.");
+      const elements = findAll(root, (el) => el.tag !== "root");
+      expect(elements.map((e) => e.tag)).toEqual(["p"]);
+    });
+
+    it("treats leading < 10M as text", () => {
+      const html = "< 10M users";
+      const root = parseHtml(html);
+      expect(textOf(root)).toBe("< 10M users");
+    });
+  });
+
+  describe("LT inside start tag ends attribute list", () => {
+    it("does not swallow following tag when malformed LT occurs inside tag", () => {
+      const html = "<div <span class=card>Card content</span></div>";
+      const root = parseHtml(html);
+      const spans = findAll(root, (el) => el.tag === "span");
+      expect(spans).toHaveLength(1);
+      const span = spans[0];
+      expect(span).toBeDefined();
+      if (!span) throw new Error("Expected span");
+      expect(span.attrs["class"]).toBe("card");
+      expect(textOf(root)).toBe("Card content");
+    });
+  });
+
+  describe("unquoted attributes with slashes and script containment", () => {
+    it("preserves trailing slash in unquoted attribute without treating element as self-closing", () => {
+      const html = '<a href=https://example.com/api/>API Documentation</a>';
+      const root = parseHtml(html);
+      const links = findAll(root, (el) => el.tag === "a");
+      expect(links).toHaveLength(1);
+      const a = links[0];
+      expect(a).toBeDefined();
+      if (!a) throw new Error("Expected a element");
+      expect(a.attrs["href"]).toBe("https://example.com/api/");
+      expect(textOf(a)).toBe("API Documentation");
+    });
+
+    it("does not leak script contents into text when script has unquoted slash attribute", () => {
+      const html =
+        '<script src=https://example.com/api/>const confidential = "hidden";</script><p>Clean visible text</p>';
+      const root = parseHtml(html);
+      expect(textOf(root)).toBe("Clean visible text");
     });
   });
 

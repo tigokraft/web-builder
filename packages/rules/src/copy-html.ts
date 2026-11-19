@@ -53,7 +53,123 @@ export const BLOCK_ELEMENTS: ReadonlySet<string> = new Set([
   "footer",
   "blockquote",
   "figcaption",
+  "dt",
+  "dd",
+  "main",
+  "nav",
+  "aside",
+  "ul",
+  "ol",
+  "table",
+  "tr",
+  "figure",
 ]);
+
+interface ParsedStartTag {
+  tagName: string;
+  attrs: Record<string, string>;
+  isSelfClosing: boolean;
+  endIndex: number;
+}
+
+function parseStartTag(html: string, startIndex: number): ParsedStartTag | null {
+  if (html[startIndex] !== "<") return null;
+
+  // 1. A start tag requires LT immediately followed by an ASCII letter.
+  const tagMatch = html.slice(startIndex).match(/^<([a-zA-Z][a-zA-Z0-9:-]*)/);
+  if (!tagMatch || !tagMatch[1]) return null;
+
+  const tagName = tagMatch[1].toLowerCase();
+  let pos = startIndex + tagMatch[0].length;
+  const len = html.length;
+  const attrs: Record<string, string> = {};
+  let isSelfClosing = false;
+
+  while (pos < len) {
+    // Skip whitespace
+    while (pos < len && /\s/.test(html[pos]!)) {
+      pos++;
+    }
+    if (pos >= len) break;
+
+    const ch = html[pos]!;
+    // 2. An LT inside a start tag ends the attribute list
+    if (ch === "<") {
+      break;
+    }
+    // 3. Self-closing is only a slash right before GT that is not part of an unquoted attribute value
+    if (ch === "/") {
+      if (html[pos + 1] === ">") {
+        isSelfClosing = true;
+        pos += 2;
+        break;
+      }
+      pos++;
+      continue;
+    }
+    if (ch === ">") {
+      pos++;
+      break;
+    }
+
+    // Attribute name
+    const nameStart = pos;
+    while (pos < len) {
+      const c = html[pos]!;
+      if (/[\s=/!><]/.test(c)) break;
+      pos++;
+    }
+    const attrName = html.slice(nameStart, pos).toLowerCase();
+    if (attrName.length === 0) {
+      pos++;
+      continue;
+    }
+
+    // Skip whitespace
+    while (pos < len && /\s/.test(html[pos]!)) {
+      pos++;
+    }
+
+    if (pos < len && html[pos] === "=") {
+      pos++; // skip '='
+      while (pos < len && /\s/.test(html[pos]!)) {
+        pos++;
+      }
+      if (pos < len) {
+        const quote = html[pos]!;
+        if (quote === '"' || quote === "'") {
+          pos++; // skip open quote
+          const valStart = pos;
+          while (pos < len && html[pos] !== quote) {
+            pos++;
+          }
+          attrs[attrName] = html.slice(valStart, pos);
+          if (pos < len && html[pos] === quote) {
+            pos++; // skip close quote
+          }
+        } else if (quote === ">" || quote === "<") {
+          attrs[attrName] = "";
+        } else {
+          // Unquoted value: stops at whitespace, >, or <. Keeps slash (e.g. href=https://example.com/api/)
+          const valStart = pos;
+          while (pos < len) {
+            const c = html[pos]!;
+            if (/[\s><]/.test(c)) break;
+            pos++;
+          }
+          attrs[attrName] = html.slice(valStart, pos);
+        }
+      } else {
+        attrs[attrName] = "";
+      }
+    } else {
+      // Boolean attribute
+      attrs[attrName] = "";
+    }
+  }
+
+  return { tagName, attrs, isSelfClosing, endIndex: pos };
+}
 
 export function parseHtml(html: string): HtmlElement {
   const root: HtmlElement = { tag: "root", attrs: {}, children: [] };
@@ -83,34 +199,48 @@ export function parseHtml(html: string): HtmlElement {
     }
 
     // 3. Script and Style tags and contents skipped: <script...>...</script>
-    const rawTagMatch = html.slice(i).match(/^<\s*(script|style)\b([^>]*)>/i);
-    if (rawTagMatch && rawTagMatch[1]) {
-      const tagName = rawTagMatch[1].toLowerCase();
-      const tagOpenLen = rawTagMatch[0].length;
-      const tagAttrsStr = rawTagMatch[2] ?? "";
-      if (tagAttrsStr.trim().endsWith("/")) {
-        // Self-closing tag
-        i += tagOpenLen;
+    if (html.startsWith("<", i)) {
+      const startTag = parseStartTag(html, i);
+      if (startTag) {
+        if (startTag.tagName === "script" || startTag.tagName === "style") {
+          if (startTag.isSelfClosing) {
+            i = startTag.endIndex;
+            continue;
+          }
+          const closeRegex = new RegExp(`</\\s*${startTag.tagName}\\s*>`, "i");
+          const sub = html.slice(startTag.endIndex);
+          const closeMatch = sub.match(closeRegex);
+          if (closeMatch && closeMatch.index !== undefined) {
+            i = startTag.endIndex + closeMatch.index + closeMatch[0].length;
+          } else {
+            i = len;
+          }
+          continue;
+        }
+
+        // 4. Start tag
+        i = startTag.endIndex;
+        const element: HtmlElement = {
+          tag: startTag.tagName,
+          attrs: startTag.attrs,
+          children: [],
+        };
+        const currentParent = stack[stack.length - 1] ?? root;
+        currentParent.children.push(element);
+
+        if (!VOID_ELEMENTS.has(startTag.tagName) && !startTag.isSelfClosing) {
+          stack.push(element);
+        }
         continue;
       }
-      const closeRegex = new RegExp(`</\\s*${tagName}\\s*>`, "i");
-      const sub = html.slice(i + tagOpenLen);
-      const closeMatch = sub.match(closeRegex);
-      if (closeMatch && closeMatch.index !== undefined) {
-        i = i + tagOpenLen + closeMatch.index + closeMatch[0].length;
-      } else {
-        i = len;
-      }
-      continue;
     }
 
-    // 4. End tag: </tag>
+    // 5. End tag: </tag>
     const endTagMatch = html.slice(i).match(/^<\/\s*([a-zA-Z0-9:-]+)[^>]*>/);
     if (endTagMatch && endTagMatch[1]) {
       const closingTag = endTagMatch[1].toLowerCase();
       i += endTagMatch[0].length;
 
-      // Find nearest open element with that tag (elements left open in between are closed)
       let foundIndex = -1;
       for (let s = stack.length - 1; s >= 1; s--) {
         const el = stack[s];
@@ -122,105 +252,6 @@ export function parseHtml(html: string): HtmlElement {
 
       if (foundIndex !== -1) {
         stack.length = foundIndex;
-      }
-      // If not found, stray end tag: ignored!
-      continue;
-    }
-
-    // 5. Start tag: <tag ...>
-    const startTagMatch = html.slice(i).match(/^<\s*([a-zA-Z0-9:-]+)/);
-    if (startTagMatch && startTagMatch[1]) {
-      const tagName = startTagMatch[1].toLowerCase();
-      let pos = i + startTagMatch[0].length;
-      const attrs: Record<string, string> = {};
-      let isSelfClosing = false;
-
-      while (pos < len) {
-        // Skip whitespace
-        while (pos < len) {
-          const c = html[pos];
-          if (c === undefined || !/\s/.test(c)) break;
-          pos++;
-        }
-        if (pos >= len) break;
-
-        const ch = html[pos];
-        if (ch === "/") {
-          isSelfClosing = true;
-          pos++;
-          continue;
-        }
-        if (ch === ">") {
-          pos++;
-          break;
-        }
-
-        // Attribute name
-        const nameStart = pos;
-        while (pos < len) {
-          const c = html[pos];
-          if (c === undefined || /[\s=/!>]/.test(c)) break;
-          pos++;
-        }
-        const attrName = html.slice(nameStart, pos).toLowerCase();
-        if (attrName.length === 0) {
-          pos++;
-          continue;
-        }
-
-        // Skip whitespace
-        while (pos < len) {
-          const c = html[pos];
-          if (c === undefined || !/\s/.test(c)) break;
-          pos++;
-        }
-
-        if (pos < len && html[pos] === "=") {
-          pos++; // skip '='
-          while (pos < len) {
-            const c = html[pos];
-            if (c === undefined || !/\s/.test(c)) break;
-            pos++;
-          }
-          if (pos < len) {
-            const quote = html[pos];
-            if (quote === '"' || quote === "'") {
-              pos++; // skip open quote
-              const valStart = pos;
-              while (pos < len && html[pos] !== quote) {
-                pos++;
-              }
-              attrs[attrName] = html.slice(valStart, pos);
-              if (pos < len && html[pos] === quote) {
-                pos++; // skip close quote
-              }
-            } else {
-              // Unquoted value
-              const valStart = pos;
-              while (pos < len) {
-                const c = html[pos];
-                if (c === undefined || /[\s>]/.test(c)) break;
-                if (c === "/" && html[pos + 1] === ">") break;
-                pos++;
-              }
-              attrs[attrName] = html.slice(valStart, pos);
-            }
-          } else {
-            attrs[attrName] = "";
-          }
-        } else {
-          // Boolean attribute
-          attrs[attrName] = "";
-        }
-      }
-
-      i = pos;
-      const element: HtmlElement = { tag: tagName, attrs, children: [] };
-      const currentParent = stack[stack.length - 1] ?? root;
-      currentParent.children.push(element);
-
-      if (!VOID_ELEMENTS.has(tagName) && !isSelfClosing) {
-        stack.push(element);
       }
       continue;
     }
@@ -237,39 +268,74 @@ export function parseHtml(html: string): HtmlElement {
     i = nextLt;
     if (textChunk.length > 0) {
       const currentParent = stack[stack.length - 1] ?? root;
-      currentParent.children.push({ text: textChunk });
+      const lastChild =
+        currentParent.children[currentParent.children.length - 1];
+      if (lastChild && "text" in lastChild) {
+        lastChild.text += textChunk;
+      } else {
+        currentParent.children.push({ text: textChunk });
+      }
     }
   }
 
   return root;
 }
 
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  mdash: "—",
+  ndash: "–",
+  hellip: "…",
+  euro: "€",
+  pound: "£",
+  copy: "©",
+  middot: "·",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+};
+
 export function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/gi, "'")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&copy;/gi, "©")
-    .replace(/&#x([0-9a-fA-F]+);?/g, (_, hex: string) => {
-      try {
+  return text.replace(
+    /&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z0-9]+));?/g,
+    (match, hex: string | undefined, dec: string | undefined, named: string | undefined) => {
+      if (hex !== undefined) {
         const code = parseInt(hex, 16);
-        return String.fromCodePoint(code);
-      } catch {
-        return "";
+        if (!Number.isNaN(code) && code >= 0 && code <= 0x10ffff) {
+          try {
+            return String.fromCodePoint(code);
+          } catch {
+            return match;
+          }
+        }
+        return match;
       }
-    })
-    .replace(/&#([0-9]+);?/g, (_, dec: string) => {
-      try {
+      if (dec !== undefined) {
         const code = parseInt(dec, 10);
-        return String.fromCodePoint(code);
-      } catch {
-        return "";
+        if (!Number.isNaN(code) && code >= 0 && code <= 0x10ffff) {
+          try {
+            return String.fromCodePoint(code);
+          } catch {
+            return match;
+          }
+        }
+        return match;
       }
-    });
+      if (named !== undefined) {
+        const replacement = NAMED_ENTITIES[named.toLowerCase()];
+        if (replacement !== undefined) {
+          return replacement;
+        }
+      }
+      return match;
+    }
+  );
 }
 
 function collectText(node: HtmlNode): string {
