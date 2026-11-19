@@ -25,7 +25,7 @@ function resolvePath(label?: string): string {
 }
 
 const FIGURE_REGEX =
-  /(?<![a-zA-Z])([$€£]?\s*\d+(?:,\d{3})*(?:\.\d+)?(?:\s*[-–]\s*[$€£]?\d+(?:,\d{3})*(?:\.\d+)?)?(?:(?:hrs|mins|hr|min|ms|bn|am|pm|[xkmhs])\b|[%+]|(?!\w)))/gi;
+  /(?<![a-zA-Z])([$€£]?\s*\d+(?:,\d{3})*(?:\.\d+)?(?:\s*\/\s*\d+(?:,\d{3})*(?:\.\d+)?)?(?:\s*[-–]\s*[$€£]?\d+(?:,\d{3})*(?:\.\d+)?)?(?:(?:hrs|mins|hr|min|ms|bn|am|pm|[xkmhs])\b|[%+]|(?!\w)))/gi;
 
 function isBareSmallInteger(token: string): boolean {
   const trimmed = token.trim();
@@ -66,22 +66,35 @@ export function isBriefFact(
 ): boolean {
   const normFig = normalizeFactString(figure);
   if (!normFig) return false;
-  return facts.some((fact) => normalizeFactString(fact).includes(normFig));
+  for (const fact of facts) {
+    const factFigures = figuresIn(fact, { includeBareSmallIntegers: true });
+    for (const factFig of factFigures) {
+      if (normalizeFactString(factFig) === normFig) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isFragmentHeading(text: string): boolean {
   const trimmed = text.trim();
-  if (!trimmed.endsWith(".")) {
+  const cleaned = trimmed.replace(/^\d+\.?\s+/, "");
+
+  const fullStops = (cleaned.match(/\./g) ?? []).length;
+  if (fullStops < 2) {
     return false;
   }
-  const parts = trimmed.split(".");
-  // Trailing empty part after the last '.'
-  parts.pop();
+
+  const parts = cleaned.split(".").map((p) => p.trim());
+  if (parts[parts.length - 1] === "") {
+    parts.pop();
+  }
   if (parts.length < 2) {
     return false;
   }
   for (const part of parts) {
-    const words = part.trim().split(/\s+/).filter(Boolean);
+    const words = part.split(/\s+/).filter(Boolean);
     if (words.length === 0 || words.length > 4) {
       return false;
     }
@@ -96,15 +109,30 @@ function isProofFigure(fig: string): boolean {
 
 function isCopyrightFigure(token: string, text: string): boolean {
   const isYearOrRange =
-    /^(?:19|20)\d{2}$/.test(token) ||
-    /^(?:19|20)\d{2}\s*[-–]\s*(?:19|20)\d{2}$/.test(token);
+    /^\d{4}$/.test(token) ||
+    /^\d{4}\s*[-–]\s*\d{4}$/.test(token);
   if (!isYearOrRange) return false;
+
   const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(
-    `(?:©|&copy;|\\([cC]\\)|copyright)\\s*(?:(?:19|20)?\\d{2}\\s*[-–]\\s*)?${escaped}\\b`,
-    "i"
-  );
-  return pattern.test(text);
+  const regex = new RegExp(`\\b${escaped}\\b`, "g");
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    const idx = match.index;
+    const window = text.slice(Math.max(0, idx - 40), idx);
+    const cpMatch = window.match(
+      /(?:©|&copy;|\([cC]\)|copyright)(?!.*[\r\n])(.*)$/i
+    );
+    if (cpMatch && cpMatch[1] !== undefined) {
+      const between = cpMatch[1];
+      const digitRuns = between.match(/\d+/g);
+      if (!digitRuns || digitRuns.every((run) => /^\d{4}$/.test(run))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 function textOutsideDataSample(node: HtmlNode): string {
@@ -134,35 +162,57 @@ function textExcludingDataSample(node: HtmlNode): string {
 }
 
 function extractAttributionName(text: string): string {
-  const match = text.match(/^([^,–—·|]+)/);
-  if (!match || !match[1]) {
+  const match = text.search(/,|\s+-\s+|[–—·|]/);
+  if (match === -1) {
     return text.trim();
   }
-  return match[1].trim();
+  return text.slice(0, match).trim();
 }
 
 function findAttributionSpots(root: HtmlNode): HtmlElement[] {
   const spots: HtmlElement[] = [];
 
-  function visit(node: HtmlNode, insideBlockquote: boolean) {
+  function hasBlockquoteDescendant(el: HtmlElement): boolean {
+    for (const child of el.children) {
+      if ("tag" in child) {
+        if (child.tag === "blockquote" || hasBlockquoteDescendant(child)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function visit(
+    node: HtmlNode,
+    insideBlockquote: boolean,
+    figureHasBlockquote: boolean
+  ) {
     if (!("tag" in node)) return;
     if ("data-sample" in node.attrs) return;
 
     const isBq = node.tag === "blockquote";
     const currentInsideBq = insideBlockquote || isBq;
 
-    if (node.tag === "cite" || node.tag === "figcaption") {
+    let currentFigureHasBq = figureHasBlockquote;
+    if (node.tag === "figure") {
+      currentFigureHasBq = hasBlockquoteDescendant(node);
+    }
+
+    if (node.tag === "cite") {
       spots.push(node);
-    } else if (node.tag === "footer" && insideBlockquote) {
+    } else if (node.tag === "figcaption" && currentFigureHasBq) {
+      spots.push(node);
+    } else if (node.tag === "footer" && currentInsideBq) {
       spots.push(node);
     }
 
     for (const child of node.children) {
-      visit(child, currentInsideBq);
+      visit(child, currentInsideBq, currentFigureHasBq);
     }
   }
 
-  visit(root, false);
+  visit(root, false, false);
   return spots;
 }
 
@@ -171,19 +221,29 @@ function isNumberedSteps(children: HtmlElement[]): boolean {
     const child = children[idx];
     if (!child) return false;
     const cText = textExcludingDataSample(child);
-    const nums = cText.match(/\d+/g);
-    if (!nums || nums.length !== 1) {
+    const match = cText.match(/\b\d+\b/);
+    if (!match) {
       return false;
     }
-    const numStr = nums[0];
-    if (numStr === undefined) return false;
-    const expected = idx + 1;
-    const parsed = parseInt(numStr, 10);
-    if (parsed !== expected) {
+    const parsed = parseInt(match[0], 10);
+    if (parsed !== idx + 1) {
       return false;
     }
   }
   return true;
+}
+
+function isPricingRow(children: HtmlElement[]): boolean {
+  const allFigs: string[] = [];
+  for (const child of children) {
+    const cText = textExcludingDataSample(child);
+    const figs = figuresIn(cText, { includeBareSmallIntegers: true });
+    allFigs.push(...figs);
+  }
+  return (
+    allFigs.length > 0 &&
+    allFigs.every((fig) => /^[$€£]/.test(fig.trim()))
+  );
 }
 
 function findStatStrips(root: HtmlNode): HtmlElement[] {
@@ -218,7 +278,11 @@ function findStatStrips(root: HtmlNode): HtmlElement[] {
           break;
         }
       }
-      if (allMatch && !isNumberedSteps(elementChildren)) {
+      if (
+        allMatch &&
+        !isNumberedSteps(elementChildren) &&
+        !isPricingRow(elementChildren)
+      ) {
         strips.push(node);
       }
     }
@@ -230,6 +294,30 @@ function findStatStrips(root: HtmlNode): HtmlElement[] {
 
   visit(root);
   return strips;
+}
+
+function matchesAllowedName(candidate: string, allowed: string): boolean {
+  const candidateTokens = candidate
+    .toLowerCase()
+    .split(/[\s-]+/)
+    .filter(Boolean);
+  const allowedTokens = allowed
+    .toLowerCase()
+    .split(/[\s-]+/)
+    .filter(Boolean);
+
+  if (candidateTokens.length === 0 || allowedTokens.length === 0) {
+    return false;
+  }
+
+  const allowedInCandidate = allowedTokens.every((tok) =>
+    candidateTokens.includes(tok)
+  );
+  const candidateInAllowed = candidateTokens.every((tok) =>
+    allowedTokens.includes(tok)
+  );
+
+  return allowedInCandidate || candidateInAllowed;
 }
 
 export function lintScreenCopy(
@@ -311,14 +399,9 @@ export function lintScreenCopy(
     }
 
     const normCandidate = candidateName.toLowerCase();
-    const matched = allowedNames.some((allowed) => {
-      const normAllowed = allowed.toLowerCase().trim();
-      if (!normAllowed) return false;
-      return (
-        normCandidate.includes(normAllowed) ||
-        normAllowed.includes(normCandidate)
-      );
-    });
+    const matched = allowedNames.some((allowed) =>
+      matchesAllowedName(candidateName, allowed)
+    );
 
     if (!matched) {
       if (!seenInventedNames.has(normCandidate)) {
@@ -329,7 +412,7 @@ export function lintScreenCopy(
           path,
           message: `Invented name "${candidateName}" is not in brief people or project name.`,
           excerpt: candidateName,
-          fix: "Use a name from brief.people or remove the attribution.",
+          fix: "Use a name from brief.people, add the person or publication to brief.people if it is real, or remove the attribution.",
         });
       }
     }

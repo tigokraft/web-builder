@@ -67,6 +67,14 @@ describe("copy-screen", () => {
       expect(figs).not.toContain("10 x");
       expect(figs).not.toContain("5 x");
     });
+
+    it("treats 24/7 and fractions like 3/4 as one figure token", () => {
+      const text = "Available 24/7 with 3/4 majority and 1/2 off.";
+      const figs = figuresIn(text);
+      expect(figs).toContain("24/7");
+      expect(figs).toContain("3/4");
+      expect(figs).toContain("1/2");
+    });
   });
 
   describe("isBriefFact", () => {
@@ -77,6 +85,14 @@ describe("copy-screen", () => {
       expect(isBriefFact("99.9%", facts)).toBe(true);
       expect(isBriefFact("$49", facts)).toBe(true);
       expect(isBriefFact("$99", facts)).toBe(false);
+    });
+
+    it("compares whole figure tokens so substrings do not falsely pass", () => {
+      const facts = ["Over 10,000 teams", "100% uptime guaranteed"];
+      expect(isBriefFact("1,000", facts)).toBe(false);
+      expect(isBriefFact("0%", facts)).toBe(false);
+      expect(isBriefFact("10,000", facts)).toBe(true);
+      expect(isBriefFact("100%", facts)).toBe(true);
     });
   });
 
@@ -114,8 +130,40 @@ describe("copy-screen", () => {
       expect(issue.fix).toBe("Write the heading as one plain sentence.");
     });
 
-    it("stays silent for normal sentence headings", () => {
-      const html = "<h1>Build better software with our developer tools.</h1>";
+    it("counts headings as fragments even without a trailing full stop", () => {
+      const html = `
+        <h1>Fast. Private. Yours</h1>
+        <h2>Simple. Elegant. Powerful</h2>
+      `;
+      const issues = lintScreenCopy(html, {
+        label: "home",
+        marketing: true,
+        brief: sampleBrief,
+      });
+      const fragmentIssues = issues.filter((i) => i.rule === "fragment-heading");
+      expect(fragmentIssues).toHaveLength(1);
+      expect(fragmentIssues[0]?.excerpt).toBe("Fast. Private. Yours");
+    });
+
+    it("strips leading indices like 1. or 01 before testing fragment headings", () => {
+      const html = `
+        <h1>1. Fast. Private. Yours.</h1>
+        <h2>02. Simple. Elegant. Powerful</h2>
+      `;
+      const issues = lintScreenCopy(html, {
+        label: "home",
+        marketing: true,
+        brief: sampleBrief,
+      });
+      const fragmentIssues = issues.filter((i) => i.rule === "fragment-heading");
+      expect(fragmentIssues).toHaveLength(1);
+    });
+
+    it("stays silent for normal sentence headings with or without leading numbers", () => {
+      const html = `
+        <h1>1. Build better software with our developer tools.</h1>
+        <h2>2. Deploy instantly across global regions.</h2>
+      `;
       const issues = lintScreenCopy(html, {
         label: "home",
         marketing: true,
@@ -202,6 +250,8 @@ describe("copy-screen", () => {
           <p>© 2024 Acme Inc. All rights reserved.</p>
           <p>Copyright 2023 Acme Global.</p>
           <p>(c) 2022-2025 Acme Services.</p>
+          <p>© Acme Inc. 2024</p>
+          <p>© 2020, 2024 Acme</p>
         </footer>
       `;
       const issues = lintScreenCopy(html, {
@@ -256,7 +306,7 @@ describe("copy-screen", () => {
       ]);
       expect(nameIssues[0]?.severity).toBe("error");
       expect(nameIssues[0]?.fix).toBe(
-        "Use a name from brief.people or remove the attribution."
+        "Use a name from brief.people, add the person or publication to brief.people if it is real, or remove the attribution."
       );
     });
 
@@ -289,6 +339,57 @@ describe("copy-screen", () => {
         brief: sampleBrief,
       });
       expect(issues.filter((i) => i.rule === "invented-name")).toHaveLength(0);
+    });
+
+    it("treats figcaption as an attribution spot only when its figure contains a blockquote", () => {
+      const html = `
+        <figure>
+          <img src="diagram.png" alt="Architecture diagram">
+          <figcaption>System Architecture Overview</figcaption>
+        </figure>
+      `;
+      const issues = lintScreenCopy(html, {
+        label: "home",
+        marketing: true,
+        brief: sampleBrief,
+      });
+      expect(issues.filter((i) => i.rule === "invented-name")).toHaveLength(0);
+    });
+
+    it("splits attribution names on space-hyphen-space but preserves hyphenated names", () => {
+      const html = `
+        <figure>
+          <blockquote>Great platform.</blockquote>
+          <figcaption>Mary-Jane Watson - Design Lead</figcaption>
+        </figure>
+      `;
+      const issues = lintScreenCopy(html, {
+        label: "home",
+        marketing: true,
+        brief: {
+          ...sampleBrief,
+          people: ["Mary-Jane Watson"],
+        },
+      });
+      expect(issues.filter((i) => i.rule === "invented-name")).toHaveLength(0);
+    });
+
+    it("uses token-based matching so substrings do not falsely pass", () => {
+      const html = `
+        <p><cite>Claire Smith - VP Product</cite></p>
+        <p><cite>Daniel Jones - Tech Lead</cite></p>
+      `;
+      const issues = lintScreenCopy(html, {
+        label: "home",
+        marketing: true,
+        brief: {
+          ...sampleBrief,
+          people: ["Ai", "Dan"],
+        },
+      });
+      const nameIssues = issues.filter((i) => i.rule === "invented-name");
+      expect(nameIssues).toHaveLength(2);
+      expect(nameIssues.map((i) => i.excerpt)).toEqual(["Claire Smith", "Daniel Jones"]);
     });
   });
 
@@ -379,6 +480,41 @@ describe("copy-screen", () => {
         brief: undefined,
       });
       expect(issues.filter((i) => i.rule === "stat-strip")).toHaveLength(0);
+    });
+
+    it("does not treat numbered steps holding further numbers as a stat strip", () => {
+      const html = `
+        <div class="steps">
+          <div>Step 1: Choose from 5 templates</div>
+          <div>Step 2: Add 10 team members</div>
+          <div>Step 3: Launch in 24hrs</div>
+        </div>
+      `;
+      const issues = lintScreenCopy(html, {
+        label: "home",
+        marketing: true,
+        brief: undefined,
+      });
+      expect(issues.filter((i) => i.rule === "stat-strip")).toHaveLength(0);
+    });
+
+    it("treats a candidate row whose figures are all currency amounts as pricing rather than stat strip", () => {
+      const html = `
+        <div class="pricing-grid">
+          <div>$19 starter</div>
+          <div>$49 pro</div>
+          <div>$99 enterprise</div>
+        </div>
+      `;
+      const issues = lintScreenCopy(html, {
+        label: "home",
+        marketing: true,
+        brief: sampleBrief,
+      });
+      // Should not flag stat-strip error, but invented-figure warning still catches unsourced $19, $99
+      expect(issues.filter((i) => i.rule === "stat-strip")).toHaveLength(0);
+      const inventedIssues = issues.filter((i) => i.rule === "invented-figure");
+      expect(inventedIssues.map((i) => i.excerpt)).toEqual(["$19", "$99"]);
     });
 
     it("does not treat an ol of three short numbered items as a stat strip", () => {
