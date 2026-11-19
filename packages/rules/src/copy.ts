@@ -14,6 +14,8 @@ export interface CopyIssue {
 export interface LintCopyOptions {
   context: CopyContext;
   label?: string;
+  people?: readonly string[];
+  year?: number;
 }
 
 export interface LintCopyResult {
@@ -69,6 +71,55 @@ export const BANNED_PHRASES: readonly string[] = [
   'just',
   'please note',
   'as an AI',
+] as const;
+
+export const VIRTUE_PHRASES: readonly string[] = [
+  'passionate',
+  'dedicated to',
+  'committed to',
+  'obsessed with',
+  'we care',
+  'we believe',
+  'trusted by',
+  'innovative',
+  'state-of-the-art',
+  'top-notch',
+  'premium quality',
+  'industry-leading',
+  'unparalleled',
+  'unmatched',
+] as const;
+
+export const PROCESS_PHRASES: readonly string[] = [
+  'this section',
+  "below you'll find",
+  'below you will find',
+  'scroll down',
+  'as shown below',
+  'see below',
+  'the following section',
+] as const;
+
+export const STOCK_NAMES: readonly string[] = [
+  'jane doe',
+  'john doe',
+  'john smith',
+  'jane smith',
+  'sarah chen',
+  'sarah johnson',
+  'alex johnson',
+  'alex rivera',
+  'emily chen',
+  'michael chen',
+  'acme',
+  'acme corp',
+  'acme inc',
+  'globex',
+  'initech',
+  'contoso',
+  'umbrella corp',
+  'example inc',
+  'lorem ipsum',
 ] as const;
 
 export const STOPWORDS: ReadonlySet<string> = new Set([
@@ -398,6 +449,193 @@ export function lintCopy(text: string, options: LintCopyOptions): LintCopyResult
         excerpt: match[0],
         fix: 'Replace empty hype with concrete, verifiable details.',
       });
+    }
+  }
+
+  // 13. UI-only rules (context === 'ui')
+  if (context === 'ui') {
+    // 13a. (contrast-frame)
+    const CONTRAST_FRAME_REGEX =
+      /(?:\bnot\b.{1,60}?\bbut\b|\brather\s+than\b|\binstead\s+of\b|\bwithout\s+the\b)/gi;
+    const contrastMatches: string[] = [];
+    for (const sentence of sentences) {
+      const matches = Array.from(sentence.matchAll(CONTRAST_FRAME_REGEX));
+      for (const m of matches) {
+        const matchStr = m[0];
+        if (matchStr) {
+          contrastMatches.push(matchStr);
+        }
+      }
+    }
+    if (contrastMatches.length > 1) {
+      const firstMatch = contrastMatches[0] ?? '';
+      issues.push({
+        rule: 'contrast-frame',
+        severity: 'warning',
+        path,
+        message: `Found ${contrastMatches.length} contrast frames; limit to at most 1.`,
+        excerpt: firstMatch,
+        fix: 'State what the thing is, once, without setting it against something else.',
+      });
+    }
+
+    // 13b. (negation-run)
+    const NEGATION_REGEX = /\b(?:not|no|never|none|nothing|without|[a-z]+n['’]t)\b/i;
+    let runStart = -1;
+    let runLength = 0;
+
+    for (let i = 0; i < sentences.length; i++) {
+      const sentence = sentences[i];
+      if (sentence !== undefined && NEGATION_REGEX.test(sentence)) {
+        if (runStart === -1) {
+          runStart = i;
+        }
+        runLength++;
+      } else {
+        if (runLength >= 3 && runStart !== -1) {
+          const firstSentence = sentences[runStart] ?? '';
+          issues.push({
+            rule: 'negation-run',
+            severity: 'warning',
+            path,
+            message: `Found a run of ${runLength} consecutive negative sentences; say what it does instead of listing what it does not.`,
+            excerpt: firstSentence,
+            fix: 'Say what it does instead of listing what it does not.',
+          });
+        }
+        runStart = -1;
+        runLength = 0;
+      }
+    }
+    if (runLength >= 3 && runStart !== -1) {
+      const firstSentence = sentences[runStart] ?? '';
+      issues.push({
+        rule: 'negation-run',
+        severity: 'warning',
+        path,
+        message: `Found a run of ${runLength} consecutive negative sentences; say what it does instead of listing what it does not.`,
+        excerpt: firstSentence,
+        fix: 'Say what it does instead of listing what it does not.',
+      });
+    }
+
+    // 13c. (virtue-phrase)
+    const sortedVirtue = [...VIRTUE_PHRASES].sort((a, b) => b.length - a.length);
+    const virtueMatchedRanges: Array<{ start: number; end: number }> = [];
+
+    for (const phrase of sortedVirtue) {
+      const regex = phraseToRegex(phrase);
+      for (const match of text.matchAll(regex)) {
+        const matchIndex = match.index ?? 0;
+        const matchText = match[0] ?? '';
+        const matchEnd = matchIndex + matchText.length;
+
+        const overlaps = virtueMatchedRanges.some(
+          (range) => matchIndex < range.end && matchEnd > range.start,
+        );
+        if (overlaps) {
+          continue;
+        }
+
+        virtueMatchedRanges.push({ start: matchIndex, end: matchEnd });
+        issues.push({
+          rule: 'virtue-phrase',
+          severity: 'warning',
+          path,
+          message: `Avoid virtue phrase "${matchText}".`,
+          excerpt: matchText,
+          fix: 'Show the evidence (a fact, a name, a figure from the brief) instead of praising ourselves.',
+        });
+      }
+    }
+
+    // 13d. (process-talk)
+    const sortedProcess = [...PROCESS_PHRASES].sort((a, b) => b.length - a.length);
+    const processMatchedRanges: Array<{ start: number; end: number }> = [];
+
+    for (const phrase of sortedProcess) {
+      const regex = phraseToRegex(phrase);
+      for (const match of text.matchAll(regex)) {
+        const matchIndex = match.index ?? 0;
+        const matchText = match[0] ?? '';
+        const matchEnd = matchIndex + matchText.length;
+
+        const overlaps = processMatchedRanges.some(
+          (range) => matchIndex < range.end && matchEnd > range.start,
+        );
+        if (overlaps) {
+          continue;
+        }
+
+        processMatchedRanges.push({ start: matchIndex, end: matchEnd });
+        issues.push({
+          rule: 'process-talk',
+          severity: 'warning',
+          path,
+          message: `Avoid process narration "${matchText}".`,
+          excerpt: matchText,
+          fix: 'Remove the narration and state the content.',
+        });
+      }
+    }
+
+    // 13e. (stock-name)
+    const allowedPeople = new Set(
+      (options.people ?? []).map((p) => p.trim().toLowerCase()),
+    );
+    const sortedStock = [...STOCK_NAMES].sort((a, b) => b.length - a.length);
+    const stockMatchedRanges: Array<{ start: number; end: number }> = [];
+
+    for (const phrase of sortedStock) {
+      const regex = phraseToRegex(phrase);
+      for (const match of text.matchAll(regex)) {
+        const matchIndex = match.index ?? 0;
+        const matchText = match[0] ?? '';
+        const matchEnd = matchIndex + matchText.length;
+
+        const overlaps = stockMatchedRanges.some(
+          (range) => matchIndex < range.end && matchEnd > range.start,
+        );
+        if (overlaps) {
+          continue;
+        }
+
+        stockMatchedRanges.push({ start: matchIndex, end: matchEnd });
+
+        if (!allowedPeople.has(phrase) && !allowedPeople.has(matchText.trim().toLowerCase())) {
+          issues.push({
+            rule: 'stock-name',
+            severity: 'error',
+            path,
+            message: `Avoid placeholder or stock name "${matchText}".`,
+            excerpt: matchText,
+            fix: 'Use a real name from the brief or remove the attribution.',
+          });
+        }
+      }
+    }
+
+    // 13f. (stale-copyright)
+    if (options.year !== undefined) {
+      const COPYRIGHT_REGEX =
+        /(?:©|\(c\)|\bcopyright\b)(?:\s*[:])?(?:\s*(?:©|\(c\)))?\s*(\d{4})(?:\s*(?:[-–—/]|to)\s*(\d{4}))?\b/gi;
+      for (const match of text.matchAll(COPYRIGHT_REGEX)) {
+        const matchText = match[0] ?? '';
+        const lastYearStr = match[2] ?? match[1];
+        if (lastYearStr !== undefined) {
+          const lastYear = parseInt(lastYearStr, 10);
+          if (lastYear < options.year) {
+            issues.push({
+              rule: 'stale-copyright',
+              severity: 'warning',
+              path,
+              message: `Copyright year ${lastYear} is earlier than current year ${options.year}.`,
+              excerpt: matchText,
+              fix: 'Use the current year.',
+            });
+          }
+        }
+      }
     }
   }
 
