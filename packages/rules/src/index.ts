@@ -1,5 +1,6 @@
 export * from "./schema.js";
 export * from "./landing.js";
+export * from "./landing-parts.js";
 export * from "./guardrails.js";
 export * from "./platforms.js";
 export * from "./tokens.js";
