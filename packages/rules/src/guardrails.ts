@@ -40,6 +40,10 @@ export const GuardrailsLayoutProfileOverridesSchema = z.object({
   maxDistinctFontSizes: z.number().int().optional(),
   maxAlignmentEdges: z.number().int().optional(),
   maxDistinctColors: z.number().int().optional(),
+  maxSectionHeightRatio: z.number().min(0).max(5).optional(),
+  minSectionHeightRatio: z.number().min(0).max(5).optional(),
+  heroFoldRatio: z.number().min(0).max(5).optional(),
+  maxEdgeImbalancePx: z.number().int().min(0).optional(),
   severity: IssueSeveritySchema.optional(),
 });
 export type GuardrailsLayoutProfileOverrides = z.infer<
@@ -64,6 +68,10 @@ export const GuardrailsLayoutSchema = z.object({
   maxDistinctFontSizes: z.number().int().optional(),
   maxAlignmentEdges: z.number().int().optional(),
   maxDistinctColors: z.number().int().optional(),
+  maxSectionHeightRatio: z.number().min(0).max(5).optional(),
+  minSectionHeightRatio: z.number().min(0).max(5).optional(),
+  heroFoldRatio: z.number().min(0).max(5).optional(),
+  maxEdgeImbalancePx: z.number().int().min(0).optional(),
   severity: IssueSeveritySchema.optional(),
 });
 export type GuardrailsLayout = z.infer<typeof GuardrailsLayoutSchema>;
