@@ -130,7 +130,7 @@ The `guardrails` gate approves the deal with the guardrails. Dealing again after
 
 At the kit stage, build the dealt `hero`, `nav`, `footer`, `close`, and `button` as components whose root carries `data-part` with the part name and `data-option` with the dealt option id.
 
-Marketing screens use those components, keep their `data-part` and `data-option` attributes, and set `data-rhythm` with the dealt rhythm on the screen root. `validate` returns `landing-deal` errors when a part differs from the deal, a marketing screen lacks `hero`, `nav`, or `footer` (or `close` when it has a close or contact section), lacks the dealt `data-rhythm`, or the project has no deal.
+Marketing screens use those components, keep their `data-part` and `data-option` attributes, and set `data-rhythm` with the dealt rhythm on the screen root. `validate` returns `landing-deal` errors when a part differs from the deal, a marketing screen lacks `nav` or `footer` (the hero part is required only on a screen that has a hero section (data-section hero), so secondary marketing pages such as pricing need no dealt hero; `close` when it has a close or contact section), lacks the dealt `data-rhythm`, or the project has no deal.
 
 ### nav
 
