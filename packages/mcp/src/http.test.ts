@@ -2,7 +2,7 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FontsFile, GuardrailsFile } from "@design-agent/rules";
+import type { FontsFile, GuardrailsFile, LandingDeal } from "@design-agent/rules";
 import type { CaptureOptions } from "./capture/index.js";
 import { encodePng } from "./image/index.js";
 import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
@@ -63,6 +63,8 @@ describe("startHttpServer", () => {
     expect(json).toHaveProperty("validation");
     expect(json).toHaveProperty("pendingReview");
     expect(json).toHaveProperty("guardrails");
+    expect(json).toHaveProperty("landing");
+    expect(json["landing"]).toBeNull();
     expect(json).toHaveProperty("guardrailsIssues");
     expect(json).toHaveProperty("guardrailsStatus");
     expect(json).toHaveProperty("fonts");
@@ -70,6 +72,28 @@ describe("startHttpServer", () => {
     expect(json).toHaveProperty("critiques");
     expect(json).toHaveProperty("renders");
     expect(json).toHaveProperty("currentHashes");
+  });
+
+  it("state includes landing deal", async () => {
+    const deal: LandingDeal = {
+      kind: "software",
+      parts: {
+        hero: "ui-full",
+        nav: "bar-left",
+        footer: "columns",
+        close: "action-band",
+        rhythm: "alternating",
+        button: "solid-pill",
+      },
+      vetoes: [],
+      dealtAt: "2026-11-19T10:00:00.000Z",
+    };
+    await store.writeLanding(deal);
+
+    const res = await fetch(`${server.url}/api/state`);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { landing: LandingDeal | null };
+    expect(json.landing).toEqual(deal);
   });
 
   it("POST then DELETE a comment", async () => {
@@ -428,6 +452,72 @@ describe("startHttpServer", () => {
     const resReq = await fetch(`${server.url}/api/state`);
     const jsonReq = (await resReq.json()) as Record<string, unknown>;
     expect(jsonReq.guardrailsStatus).toBe("changes-requested");
+  });
+
+  it("state includes landing deal and guardrailsStatus reflects deal changes", async () => {
+    const deal: LandingDeal = {
+      kind: "software",
+      parts: {
+        hero: "ui-full",
+        nav: "bar-left",
+        footer: "columns",
+        close: "action-band",
+        rhythm: "alternating",
+        button: "solid-pill",
+      },
+      vetoes: [],
+      dealtAt: "2026-11-01T10:00:00.000Z",
+    };
+    await store.writeLanding(deal);
+
+    // State includes landing deal
+    const res = await fetch(`${server.url}/api/state`);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { landing: unknown };
+    expect(json.landing).toEqual(deal);
+
+    // Approved review matching guardrails + deal
+    const guardrails: GuardrailsFile = { version: 1 };
+    await store.writeGuardrails(guardrails);
+    const approvedHash = guardrailsHash(guardrails, deal);
+
+    await store.writeComments({
+      comments: [],
+      reviews: [
+        {
+          id: "rev-gr-deal-1",
+          gate: "guardrails",
+          status: "submitted",
+          requestedAt: "2026-11-01T10:00:00.000Z",
+          submittedAt: "2026-11-01T10:05:00.000Z",
+          decision: "approved",
+          subjectHash: approvedHash,
+        },
+      ],
+    });
+
+    const resApp = await fetch(`${server.url}/api/state`);
+    const jsonApp = (await resApp.json()) as { guardrailsStatus: string };
+    expect(jsonApp.guardrailsStatus).toBe("approved");
+
+    // Dealing after approval makes guardrailsStatus "changed"
+    const changedDeal: LandingDeal = {
+      ...deal,
+      parts: { ...deal.parts, button: "outline" },
+      vetoes: [
+        {
+          part: "button",
+          option: "solid-pill",
+          reason: "Outline needed",
+          at: "2026-11-01T10:10:00.000Z",
+        },
+      ],
+    };
+    await store.writeLanding(changedDeal);
+
+    const resChanged = await fetch(`${server.url}/api/state`);
+    const jsonChanged = (await resChanged.json()) as { guardrailsStatus: string };
+    expect(jsonChanged.guardrailsStatus).toBe("changed");
   });
 
   it("state includes fonts and fontsStatus for none, unreviewed, approved, changed, changes-requested", async () => {

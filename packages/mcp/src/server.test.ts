@@ -4038,6 +4038,62 @@ describe("design-agent MCP server icons", () => {
     const plain = await client.callTool({ name: "icons_add", arguments: { names: "magnifying-glass" } });
     expect(jsonOf(plain)["total"]).toBe(3);
   });
+
+  it("after an approved guardrails review, calling landing_deal with a veto makes the fonts gate refuse", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Landing Gate Test",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    await client.callTool({
+      name: "landing_deal",
+      arguments: {},
+    });
+
+    await setAndApproveGuardrails(client, reviews);
+
+    const fontsRes = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Initial typography.",
+      },
+    });
+    expect(fontsRes.isError).toBeFalsy();
+
+    const vetoRes = await client.callTool({
+      name: "landing_deal",
+      arguments: {
+        veto: [{ part: "button", reason: "Radius conflict with button style" }],
+      },
+    });
+    expect(vetoRes.isError).toBeFalsy();
+
+    const reviewRes = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "fonts" },
+    });
+    expect(reviewRes.isError).toBe(true);
+    const content = reviewRes.content[0] as { text: string };
+    expect(content.text).toContain("guardrails are not approved");
+
+    const fontsSetRes = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Re-set typography.",
+      },
+    });
+    expect(fontsSetRes.isError).toBe(true);
+    const fontsSetContent = fontsSetRes.content[0] as { text: string };
+    expect(fontsSetContent.text).toContain("guardrails changed after approval");
+  });
 });
 
 describe("landing_deal", () => {
@@ -4345,5 +4401,62 @@ describe("landing_deal", () => {
         retryDelay: 100,
       });
     }
+  });
+
+  it("after an approved guardrails review, calling landing_deal with a veto makes the fonts gate refuse", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "SaaS App",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    await client.callTool({
+      name: "landing_deal",
+      arguments: {},
+    });
+
+    await setAndApproveGuardrails(client, reviews);
+
+    const fontsSetRes = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Clean fonts.",
+      },
+    });
+    expect(fontsSetRes.isError).toBeFalsy();
+
+    const vetoRes = await client.callTool({
+      name: "landing_deal",
+      arguments: {
+        veto: [{ part: "button", reason: "Button style changed" }],
+      },
+    });
+    expect(vetoRes.isError).toBeFalsy();
+
+    const fontsGateRes = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "fonts" },
+    });
+    expect(fontsGateRes.isError).toBe(true);
+    const text = (fontsGateRes.content as Array<{ text: string }>)[0]?.text ?? "";
+    expect(text).toContain('Cannot open review gate "fonts": guardrails are not approved');
+
+    const fontsSetAfterVeto = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Clean fonts.",
+      },
+    });
+    expect(fontsSetAfterVeto.isError).toBe(true);
+    const fontsSetText =
+      (fontsSetAfterVeto.content as Array<{ text: string }>)[0]?.text ?? "";
+    expect(fontsSetText).toContain("guardrails changed after approval");
   });
 });

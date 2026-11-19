@@ -8,6 +8,7 @@ import type {
   FontsFile,
   GuardrailsFile,
   Issue,
+  LandingDeal,
   Review,
 } from "@design-agent/rules";
 import {
@@ -104,7 +105,8 @@ export type GuardrailsStatus =
 
 export function computeGuardrailsStatus(
   guardrails: GuardrailsFile | null,
-  comments: CommentsFile
+  comments: CommentsFile,
+  deal?: LandingDeal | null
 ): GuardrailsStatus {
   if (!guardrails) {
     return "none";
@@ -127,7 +129,7 @@ export function computeGuardrailsStatus(
     return "changes-requested";
   }
 
-  const currentHash = guardrailsHash(guardrails);
+  const currentHash = guardrailsHash(guardrails, deal);
   if (latestReview.subjectHash === currentHash) {
     return "approved";
   }
@@ -339,6 +341,7 @@ export async function startHttpServer(
           fonts,
           critiquesFile,
           renderIndex,
+          landing,
         ] = await Promise.all([
           store.readProject(),
           store.readTokens(),
@@ -351,6 +354,7 @@ export async function startHttpServer(
           store.readFonts(),
           store.readCritiques(),
           readRenderIndex(store),
+          store.readLanding(),
         ]);
 
         const cssVars = [
@@ -367,7 +371,8 @@ export async function startHttpServer(
 
         const guardrailsStatus = computeGuardrailsStatus(
           guardrails,
-          comments
+          comments,
+          landing
         );
 
         const fontsStatus = computeFontsStatus(fonts, comments);
@@ -463,6 +468,7 @@ export async function startHttpServer(
           validation,
           pendingReview,
           guardrails,
+          landing,
           guardrailsIssues,
           guardrailsStatus,
           fonts,

@@ -1,5 +1,11 @@
 import * as crypto from "node:crypto";
-import type { FontPick, FontsFile, GuardrailsFile, IconLicenseRequest } from "@design-agent/rules";
+import type {
+  FontPick,
+  FontsFile,
+  GuardrailsFile,
+  IconLicenseRequest,
+  LandingDeal,
+} from "@design-agent/rules";
 
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -20,8 +26,25 @@ export function stableStringify(value: unknown): string {
   return `{${parts.join(",")}}`;
 }
 
-export function guardrailsHash(guardrails: GuardrailsFile): string {
-  const json = stableStringify(guardrails);
+export function guardrailsHash(
+  guardrails: GuardrailsFile,
+  deal?: LandingDeal | null
+): string {
+  const dealSubject = deal
+    ? {
+        kind: deal.kind,
+        parts: deal.parts,
+        vetoes: deal.vetoes.map((v) => ({
+          part: v.part,
+          option: v.option,
+          reason: v.reason,
+        })),
+      }
+    : undefined;
+  const subject = dealSubject
+    ? { ...guardrails, deal: dealSubject }
+    : guardrails;
+  const json = stableStringify(subject);
   return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16);
 }
 

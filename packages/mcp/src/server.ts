@@ -1118,7 +1118,8 @@ export function createServer({
             'Call await_review with gate "guardrails".'
           );
         }
-        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails)) {
+        const landing = await store.readLanding();
+        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)) {
           return formatError(
             'Cannot set fonts: guardrails changed after approval; call await_review with gate guardrails.',
             [],
@@ -1886,7 +1887,8 @@ export function createServer({
           );
         }
 
-        const currentGuardrailsHash = guardrailsHash(guardrails);
+        const landing = await store.readLanding();
+        const currentGuardrailsHash = guardrailsHash(guardrails, landing);
         const commentsFile = await store.readComments();
         const latestGuardrailsReview = findLatestSubmittedReview(
           commentsFile.reviews,
@@ -2443,7 +2445,8 @@ export function createServer({
               "Call guardrails_set first to configure guardrails before requesting review."
             );
           }
-          subjectHash = guardrailsHash(guardrails);
+          const landing = await store.readLanding();
+          subjectHash = guardrailsHash(guardrails, landing);
         }
 
         if (args.gate === "fonts") {
@@ -2460,10 +2463,11 @@ export function createServer({
             (await store.readComments()).reviews,
             "guardrails"
           );
+          const landing = await store.readLanding();
           if (
             !guardrails ||
             guardrailsReview?.decision !== "approved" ||
-            guardrailsReview.subjectHash !== guardrailsHash(guardrails)
+            guardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)
           ) {
             return formatError(
               'Cannot open review gate "fonts": guardrails are not approved. Call await_review with gate "guardrails".',
