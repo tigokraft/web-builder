@@ -9,7 +9,14 @@ Configure project name and target platforms during stage 1 (Brief).
 ```json
 {
   "name": "Acme App",
-  "platforms": ["web", "ios"]
+  "platforms": ["web", "ios"],
+  "brief": {
+    "kind": "place",
+    "trade": "cafe",
+    "audience": "Neighbourhood regulars and remote workers",
+    "facts": ["Open 8-16 Tue-Sun", "Since 2019"],
+    "people": ["Marta Silva"]
+  }
 }
 ```
 
@@ -378,6 +385,16 @@ Create or update a screen during stage 8 (Screens). Set `profile` to `marketing`
     "components": ["button"],
     "html": "<main class=\"p-6\"><h1 class=\"text-xl\">Overview</h1><button class=\"btn\">Submit</button></main>"
   }
+}
+```
+
+## screen_remove
+
+Remove a screen and its critiques by ID. Refused while the screen has unresolved comments in an open `screens` review.
+
+```json
+{
+  "id": "probe"
 }
 ```
 

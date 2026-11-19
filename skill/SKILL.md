@@ -25,8 +25,8 @@ Drive an agent-first design workflow where the agent drives design creation, the
 ## Workflow Stages
 
 ### 1. Brief
-Ask the user what the product is, who uses it, and which platforms to target (`web`, `ios`, `android`, `desktop`; multiple selections allowed). Ask directly; do not assume.
-- **Tools**: Call `project_set` with `name` and `platforms`.
+Ask the user what the product is, who uses it, and which platforms to target (`web`, `ios`, `android`, `desktop`; multiple selections allowed). Ask also what kind of business it is and the trade, the audience, and the facts and names the page may state. Ask directly; do not assume.
+- **Tools**: Call `project_set` with `name`, `platforms` and `brief`.
 - **Exit Condition**: Project configuration is stored.
 
 ### 2. Inspiration
@@ -110,7 +110,7 @@ End with: call `render_check` with viewports desktop and mobile so components ar
 - **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
 ### 8. Screens
-Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
+Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). A marketing screen follows the section plan for the brief's kind in [references/landing.md](references/landing.md) and marks each top-level section with `data-section`. To drop an unneeded screen, call `screen_remove` instead of reusing its id. End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
 - **Tools**: Call `screen_upsert` for each screen. Call `render_check`. Call `critique_submit` for each screen with its latest render hash. Call `await_review` for gate `screens`.
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
@@ -132,7 +132,7 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 
@@ -150,6 +150,7 @@ Do not load references for unselected platforms.
 - Load [references/typography.md](references/typography.md) at the fonts and tokens stages.
 - Load [references/icons.md](references/icons.md) at the icons stage.
 - Load [references/layout-color-shape.md](references/layout-color-shape.md) at the tokens, kit and screens stages.
+- Load [references/landing.md](references/landing.md) before building a marketing screen.
 - Load [references/critique.md](references/critique.md) when running the self-critique loop.
 
 ## Writing

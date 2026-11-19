@@ -52,7 +52,7 @@ Each is a failure of decision, not of style. Sources support the principle; the 
 
 - **Equal weight everywhere.** Every card, heading, and button has the same prominence, so nothing is first. Fails `hierarchy-focal-point` and `hierarchy-reading-order`.
 - **Design for everyone.** No stated user or purpose; generic copy and layout. Opinionated design for a specific user is the standard. ([Figma on Linear](https://www.figma.com/blog/karri-saarinens-10-rules-for-crafting-products-that-stand-out/) [F])
-- **Template composition.** Centered hero, three identical icon-title-blurb cards, logo strip, testimonial row, final CTA, regardless of brief. The concept (section 1.2) did not drive structure.
+- **Template composition.** Centered hero, three identical icon-title-blurb cards, logo strip, testimonial row, final CTA, regardless of brief. The concept (section 1.2) did not drive structure. Section plans per kind are in [landing.md](landing.md).
 - **Decoration without a job.** Gradient blobs, glass blur, glow, and stacked shadows added for "polish". Fails `content-functional-space`. ([Rams](https://www.vitsoe.com/us/about/good-design) [F]: unobtrusive, thorough, as little design as possible.)
 - **One radius, one shadow, one padding for everything.** No relationship between container and content; breaks concentric corners and grouping (`space-group-proximity`, `consistency-role-appearance`).
 - **Accent on everything.** Multiple hues for emphasis; the accent loses meaning. Fails `color-accent-discipline`.
