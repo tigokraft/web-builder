@@ -14,6 +14,7 @@ import type {
   IconsFile,
   IconLicenseRequest,
   Inspiration,
+  LandingDeal,
   Platform,
   ProjectFile,
   TokensFile,
@@ -29,6 +30,7 @@ import {
   FontsFileSchema,
   GuardrailsFileSchema,
   IconsFileSchema,
+  LandingDealSchema,
   LogosFileSchema,
   validateLandingPlan,
   validateLogos,
@@ -354,6 +356,26 @@ export class DesignStore {
   async writeGuardrails(guardrails: GuardrailsFile): Promise<void> {
     const validated = validateWithSchema(GuardrailsFileSchema, guardrails);
     const filePath = path.join(this.designDir, "guardrails.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async readLanding(): Promise<LandingDeal | null> {
+    const filePath = path.join(this.designDir, "landing.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(LandingDealSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeLanding(deal: LandingDeal): Promise<void> {
+    const validated = validateWithSchema(LandingDealSchema, deal);
+    const filePath = path.join(this.designDir, "landing.json");
     await writeAtomicJson(filePath, validated);
   }
 

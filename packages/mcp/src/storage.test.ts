@@ -6,6 +6,7 @@ import type {
   CommentsFile,
   Component,
   Inspiration,
+  LandingDeal,
   ProjectFile,
   TokensFile,
 } from "@design-agent/rules";
@@ -50,6 +51,7 @@ describe("DesignStore", () => {
     expect(await store.readComponents()).toEqual({ components: [] });
     expect(await store.readComments()).toEqual({ comments: [], reviews: [] });
     expect(await store.readScreens()).toEqual([]);
+    expect(await store.readLanding()).toBeNull();
   });
 
   it("storage round-trips every file", async () => {
@@ -152,6 +154,30 @@ describe("DesignStore", () => {
     };
     await store.writeComments(comments);
     expect(await store.readComments()).toEqual(comments);
+
+    // 5. LandingDeal
+    const deal: LandingDeal = {
+      kind: "software",
+      parts: {
+        hero: "ui-full",
+        nav: "bar-left",
+        footer: "columns",
+        close: "action-band",
+        rhythm: "alternating",
+        button: "solid-pill",
+      },
+      vetoes: [
+        {
+          part: "button",
+          option: "solid-square",
+          reason: "Radius conflict",
+          at: "2026-11-19T10:00:00.000Z",
+        },
+      ],
+      dealtAt: "2026-11-19T10:00:00.000Z",
+    };
+    await store.writeLanding(deal);
+    expect(await store.readLanding()).toEqual(deal);
   });
 
   it("rejects an invalid project", async () => {
