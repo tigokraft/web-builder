@@ -686,6 +686,7 @@ describe("landing parts catalog and deal", () => {
           id: "landing",
           html: `
             <div>
+              <section data-section="hero">hero section</section>
               <section data-section="close">closing section</section>
             </div>
           `,
@@ -704,6 +705,47 @@ describe("landing parts catalog and deal", () => {
 
       const rhythmIssue = screenIssues.find((i) => i.message.includes("data-rhythm"));
       expect(rhythmIssue?.fix).toBe("set data-rhythm on the screen root to the dealt rhythm");
+    });
+
+    it("a marketing screen without a hero section and without a hero part passes", () => {
+      const screens: LandingDealInputScreen[] = [
+        {
+          id: "pricing",
+          html: `
+            <div data-rhythm="alternating">
+              <header data-part="nav" data-option="bar-left"></header>
+              <footer data-part="footer" data-option="columns"></footer>
+            </div>
+          `,
+          marketing: true,
+        },
+      ];
+
+      const issues = validateLandingDeal([], screens, validDeal);
+      expect(issues.filter((i) => i.severity === "error")).toEqual([]);
+    });
+
+    it("a marketing screen with a hero section but no hero part errors", () => {
+      const screens: LandingDealInputScreen[] = [
+        {
+          id: "pricing",
+          html: `
+            <div data-rhythm="alternating">
+              <header data-part="nav" data-option="bar-left"></header>
+              <section data-section="hero">Hero without part</section>
+              <footer data-part="footer" data-option="columns"></footer>
+            </div>
+          `,
+          marketing: true,
+        },
+      ];
+
+      const issues = validateLandingDeal([], screens, validDeal);
+      const heroError = issues.find(
+        (i) => i.path === "screens.pricing" && i.message.includes('data-part="hero"')
+      );
+      expect(heroError).toBeDefined();
+      expect(heroError?.severity).toBe("error");
     });
 
     it("case e: errors when screen data-rhythm differs from dealt rhythm", () => {

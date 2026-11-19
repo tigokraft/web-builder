@@ -545,11 +545,15 @@ export function validateLandingDeal(
     const elements = findAll(root, (el) => el.tag !== "root");
 
     const screenParts = new Set<string>();
+    let hasHeroSection = false;
     let hasCloseOrContactSection = false;
 
     for (const el of elements) {
       if ("data-section" in el.attrs) {
         const sectionVal = el.attrs["data-section"];
+        if (sectionVal === "hero") {
+          hasHeroSection = true;
+        }
         if (sectionVal === "close" || sectionVal === "contact") {
           hasCloseOrContactSection = true;
         }
@@ -585,8 +589,19 @@ export function validateLandingDeal(
     }
 
     // e. each marketing screen:
-    // error for each of hero, nav, footer without an element carrying that data-part;
-    for (const requiredPart of ["hero", "nav", "footer"] as const) {
+    // error for hero when screen has an element with data-section="hero" but no data-part="hero";
+    if (hasHeroSection && !screenParts.has("hero")) {
+      issues.push({
+        rule: "landing-deal",
+        severity: "error",
+        path: `screens.${screen.id}`,
+        message: 'Missing element with data-part="hero"',
+        fix: 'Add an element with data-part="hero"',
+      });
+    }
+
+    // error for each of nav, footer without an element carrying that data-part;
+    for (const requiredPart of ["nav", "footer"] as const) {
       if (!screenParts.has(requiredPart)) {
         issues.push({
           rule: "landing-deal",
