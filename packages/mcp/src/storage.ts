@@ -35,6 +35,7 @@ import {
   validateLandingDeal,
   validateLandingPlan,
   validateLogos,
+  validateMotion,
   type LogosFile,
   IconLicenseRequestSchema,
   InspirationSchema,
@@ -675,6 +676,18 @@ export class DesignStore {
         components.components.map((c) => ({ id: c.id, html: c.html })),
         screens.map((sc) => ({ id: sc.id, html: sc.html, marketing: (sc.profile ?? defaultProfile) === "marketing" })),
         deal
+      )
+    );
+    iconIssues.push(
+      ...validateMotion(
+        components.components.map((c) => ({ id: c.id, html: c.html })),
+        screens.map((sc) => ({
+          id: sc.id,
+          html: sc.html,
+          components: sc.components,
+          marketing: (sc.profile ?? defaultProfile) === "marketing",
+        })),
+        tokens
       )
     );
     for (const entry of icons?.icons ?? []) {

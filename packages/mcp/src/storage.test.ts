@@ -106,7 +106,7 @@ describe("DesignStore", () => {
       variants: ["filled"],
       states: ["default", "hover"],
       tokens: ["color.text.primary", "space.4"],
-      html: "<button class=\"btn\">Action</button>",
+      html: "<style>:focus-visible { outline: 2px solid; } :hover { opacity: 0.8; }</style><button class=\"btn\">Action</button>",
     };
     await store.upsertComponent(comp);
     expect(await store.readComponents()).toEqual({ components: [comp] });
@@ -550,6 +550,67 @@ describe("DesignStore", () => {
     const dealLandingIssues = dealRes.components.issues.filter((i) => i.rule === "landing-deal");
     expect(dealLandingIssues).toEqual([]);
     expect(dealRes.components.ok).toBe(true);
+  });
+
+  it("validate reports focus-style as an error for a component with a button and no focus rule and none once a :focus-visible rule exists; a marketing screen with no data-moment gets a moments warning; a dashboard screen does not", async () => {
+    const comp: Component = {
+      id: "btn-action",
+      name: "Action Button",
+      description: "Action button",
+      variants: ["filled"],
+      states: ["default"],
+      tokens: [],
+      html: "<button>Click</button>",
+    };
+    await store.upsertComponent(comp);
+
+    const resNoFocus = await store.validate();
+    const focusErrors = resNoFocus.components.issues.filter(
+      (i) => i.rule === "focus-style"
+    );
+    expect(focusErrors).toHaveLength(1);
+    expect(focusErrors[0]?.severity).toBe("error");
+    expect(focusErrors[0]?.path).toBe("components.btn-action");
+    expect(resNoFocus.components.ok).toBe(false);
+
+    await store.upsertComponent({
+      ...comp,
+      html: "<style>:focus-visible { outline: 2px solid; } :hover { opacity: 0.8; }</style><button>Click</button>",
+    });
+
+    const resWithFocus = await store.validate();
+    const focusErrorsAfter = resWithFocus.components.issues.filter(
+      (i) => i.rule === "focus-style"
+    );
+    expect(focusErrorsAfter).toHaveLength(0);
+
+    await store.writeGuardrails({ version: 1, layout: { profile: "marketing" } });
+    await store.upsertScreen({
+      id: "marketing-screen",
+      name: "Marketing Screen",
+      html: "<main><h1>Landing</h1></main>",
+      components: [],
+    });
+    await store.upsertScreen({
+      id: "dashboard-screen",
+      name: "Dashboard Screen",
+      html: "<main><h1>Dashboard</h1></main>",
+      components: [],
+      profile: "dashboard",
+    });
+
+    const resScreens = await store.validate();
+    const momentWarnings = resScreens.components.issues.filter(
+      (i) => i.rule === "moments"
+    );
+    expect(
+      momentWarnings.some(
+        (i) => i.path === "screens.marketing-screen" && i.severity === "warning"
+      )
+    ).toBe(true);
+    expect(
+      momentWarnings.some((i) => i.path === "screens.dashboard-screen")
+    ).toBe(false);
   });
 
   it("stage fonts with no tokens gives no missing-tokens issue", async () => {
