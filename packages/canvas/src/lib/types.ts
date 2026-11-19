@@ -1,4 +1,4 @@
-import type { FontsFile } from "@design-agent/rules";
+import type { FontsFile, LandingDeal } from "@design-agent/rules";
 
 export type {
   Platform,
@@ -32,6 +32,7 @@ export type {
   FontPick,
   FontsFile,
   UploadRecord,
+  LandingDeal,
 } from "@design-agent/rules";
 
 export {
@@ -233,6 +234,8 @@ export interface CanvasState {
   guardrails?: Guardrails | null;
   guardrailsIssues?: import("@design-agent/rules").Issue[];
   guardrailsStatus?: GuardrailsStatus;
+  /** Dealt landing parts and vetoes, or null when no deal has been made. */
+  landing?: LandingDeal | null;
   fonts?: FontsFile | null;
   fontsStatus?: FontsStatus;
   fontUploads?: import("@design-agent/rules").UploadRecord[];

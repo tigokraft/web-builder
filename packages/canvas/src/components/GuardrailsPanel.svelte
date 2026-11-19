@@ -2,12 +2,15 @@
   import { store } from "../lib/canvas-state.svelte";
   import IssueList from "./IssueList.svelte";
   import type { GuardrailsStatus } from "../lib/types";
+  import { dealRows } from "../lib/landing";
 
   let guardrails = $derived(store.state?.guardrails);
   let guardrailsStatus = $derived<GuardrailsStatus>(
     store.state?.guardrailsStatus ?? "none"
   );
   let issues = $derived(store.state?.guardrailsIssues ?? []);
+  let landing = $derived(store.state?.landing);
+  let landingRows = $derived(landing ? dealRows(landing) : []);
 
   function formatStatus(status: GuardrailsStatus): string {
     switch (status) {
@@ -246,6 +249,42 @@
       {/if}
     {/if}
 
+    {#if landing}
+      <section
+        class="guardrail-section"
+        data-target-kind="guardrails"
+        data-target-id="landing"
+      >
+        <header class="section-heading">
+          <h2 class="section-title">Landing deal</h2>
+        </header>
+        <p class="rule-sentence">Kind: {landing.kind}</p>
+        <div class="deal-parts-list">
+          {#each landingRows as row (row.part)}
+            <div class="deal-part-card">
+              <div class="deal-part-row">
+                <span class="part-name">{row.part}</span>
+                <code class="pattern-code">{row.option}</code>
+                {#if row.description}
+                  <span class="part-desc">{row.description}</span>
+                {/if}
+              </div>
+              {#if row.vetoes.length > 0}
+                <div class="veto-list">
+                  {#each row.vetoes as veto, idx (idx)}
+                    <div class="veto-item">
+                      <code class="pattern-code veto-option">{veto.option}</code>
+                      <span class="veto-reason">{veto.reason}</span>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
     <section class="guardrail-section">
       <header class="section-heading">
         <h2 class="section-title">Guardrails issues</h2>
@@ -447,5 +486,63 @@
     font-size: var(--ui-font-size-base);
     color: var(--ui-text-muted);
     margin: 0;
+  }
+
+  .deal-parts-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-2);
+  }
+
+  .deal-part-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-1);
+    padding: var(--ui-space-2);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-sm);
+    background-color: var(--ui-surface);
+  }
+
+  .deal-part-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    flex-wrap: wrap;
+    font-size: var(--ui-font-size-sm);
+  }
+
+  .part-name {
+    font-weight: 600;
+    color: var(--ui-text);
+  }
+
+  .part-desc {
+    color: var(--ui-text);
+    line-height: var(--ui-line-height);
+  }
+
+  .veto-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-1);
+    padding-left: var(--ui-space-3);
+    margin-top: var(--ui-space-1);
+  }
+
+  .veto-item {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    font-size: var(--ui-font-size-xs);
+  }
+
+  .veto-option {
+    text-decoration: line-through;
+    color: var(--ui-text-muted);
+  }
+
+  .veto-reason {
+    color: var(--ui-text-muted);
   }
 </style>
