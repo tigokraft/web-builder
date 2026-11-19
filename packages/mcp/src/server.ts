@@ -815,7 +815,12 @@ export function createServer({
 
         const current = await store.readLanding();
         const history = await readLandingHistory(landingHistoryPath);
-        const projectPath = path.resolve(store.designDir);
+        let projectPath: string;
+        try {
+          projectPath = await fsPromises.realpath(store.designDir);
+        } catch {
+          projectPath = path.resolve(store.designDir);
+        }
         const now = new Date().toISOString();
 
         let deal: LandingDeal;
@@ -835,12 +840,17 @@ export function createServer({
         }
 
         await store.writeLanding(deal);
-        await upsertLandingHistory(landingHistoryPath, {
-          project: projectPath,
-          kind: deal.kind,
-          parts: deal.parts,
-          dealtAt: deal.dealtAt,
-        });
+        let historyError: string | null = null;
+        try {
+          await upsertLandingHistory(landingHistoryPath, {
+            project: projectPath,
+            kind: deal.kind,
+            parts: deal.parts,
+            dealtAt: deal.dealtAt,
+          });
+        } catch (err: unknown) {
+          historyError = err instanceof Error ? err.message : String(err);
+        }
 
         const descriptions: Record<LandingPartName, string> = {
           hero:
@@ -866,7 +876,13 @@ export function createServer({
         const summaryParts = LANDING_PART_NAMES.map(
           (part) => `${part}: ${deal.parts[part]}`
         ).join(", ");
-        const summary = `Dealt landing parts: ${summaryParts}.`;
+        let summary = `Dealt landing parts: ${summaryParts}.`;
+        if (historyError) {
+          const errText = historyError.endsWith(".")
+            ? historyError
+            : `${historyError}.`;
+          summary += ` History could not be updated: ${errText}`;
+        }
 
         return formatResult(summary, {
           deal,

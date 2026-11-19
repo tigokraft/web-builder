@@ -4212,7 +4212,10 @@ describe("landing_deal", () => {
     expect(history).toHaveLength(1);
     const entry = history[0];
     expect(entry).toBeDefined();
-    expect(entry?.project).toBe(path.resolve(store.designDir));
+    const expectedProject = await fsPromises
+      .realpath(store.designDir)
+      .catch(() => path.resolve(store.designDir));
+    expect(entry?.project).toBe(expectedProject);
     expect(entry?.kind).toBe("software");
     expect(entry?.parts).toEqual(data.deal.parts);
     expect(entry?.dealtAt).toBe(data.deal.dealtAt);
@@ -4384,12 +4387,14 @@ describe("landing_deal", () => {
 
         const history = await readLandingHistory(historyPath);
         expect(history).toHaveLength(2);
-        expect(history.map((e) => e.project)).toContain(
-          path.resolve(store.designDir)
-        );
-        expect(history.map((e) => e.project)).toContain(
-          path.resolve(store2.designDir)
-        );
+        const expectedProject1 = await fsPromises
+          .realpath(store.designDir)
+          .catch(() => path.resolve(store.designDir));
+        const expectedProject2 = await fsPromises
+          .realpath(store2.designDir)
+          .catch(() => path.resolve(store2.designDir));
+        expect(history.map((e) => e.project)).toContain(expectedProject1);
+        expect(history.map((e) => e.project)).toContain(expectedProject2);
       } finally {
         await client2.close();
       }
@@ -4458,5 +4463,73 @@ describe("landing_deal", () => {
     const fontsSetText =
       (fontsSetAfterVeto.content as Array<{ text: string }>)[0]?.text ?? "";
     expect(fontsSetText).toContain("guardrails changed after approval");
+  });
+
+  it("a history write failure still returns the deal when landingHistoryPath parent is a regular file", async () => {
+    const regularFile = path.join(tempDir, "file-not-dir.json");
+    await fsPromises.writeFile(regularFile, "not a directory", "utf-8");
+    const badHistoryPath = path.join(regularFile, "landing-history.json");
+
+    const badStore = new DesignStore(
+      await fsPromises.mkdtemp(
+        path.join(os.tmpdir(), "design-agent-mcp-bad-hist-")
+      )
+    );
+    try {
+      const badReviews = new ReviewService(badStore);
+      const badServer = createServer({
+        store: badStore,
+        reviews: badReviews,
+        getCanvasUrl: async () => "http://localhost:4777",
+        landingHistoryPath: badHistoryPath,
+        landingRng: fixedRng,
+      });
+      const [cTransport, sTransport] = InMemoryTransport.createLinkedPair();
+      const testClient = new Client({
+        name: "test-client-bad-hist",
+        version: "1.0.0",
+      });
+      await Promise.all([
+        testClient.connect(cTransport),
+        badServer.connect(sTransport),
+      ]);
+
+      try {
+        await testClient.callTool({
+          name: "project_set",
+          arguments: {
+            name: "SaaS Fail Hist",
+            platforms: ["web"],
+            brief: { kind: "software", trade: "crm", audience: "teams" },
+          },
+        });
+
+        const res = await testClient.callTool({
+          name: "landing_deal",
+          arguments: {},
+        });
+
+        expect(res.isError).toBeFalsy();
+        const data = parseData(res);
+        expect(data.deal).toBeDefined();
+        expect(data.deal.kind).toBe("software");
+
+        const savedDeal = await badStore.readLanding();
+        expect(savedDeal).toEqual(data.deal);
+
+        const text = textOf(res);
+        expect(text).toContain("Dealt landing parts:");
+        expect(text).toContain("History could not be updated");
+      } finally {
+        await testClient.close();
+      }
+    } finally {
+      await fsPromises.rm(badStore.root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    }
   });
 });

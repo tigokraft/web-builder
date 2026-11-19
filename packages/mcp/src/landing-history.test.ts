@@ -41,12 +41,17 @@ describe("landing-history", () => {
     dealtAt: "2026-11-19T10:00:00.000Z",
   };
 
-  it("defaultLandingHistoryPath honors XDG_CACHE_HOME or falls back to home .cache", () => {
+  it("defaultLandingHistoryPath honors XDG_CACHE_HOME only when it is an absolute path", () => {
     const originalXdg = process.env["XDG_CACHE_HOME"];
     try {
       process.env["XDG_CACHE_HOME"] = "/custom/cache";
       expect(defaultLandingHistoryPath()).toBe(
         path.join("/custom/cache", "design-agent", "landing-history.json")
+      );
+
+      process.env["XDG_CACHE_HOME"] = "relative/cache";
+      expect(defaultLandingHistoryPath()).toBe(
+        path.join(os.homedir(), ".cache", "design-agent", "landing-history.json")
       );
 
       delete process.env["XDG_CACHE_HOME"];
@@ -142,5 +147,86 @@ describe("landing-history", () => {
 
     const entries = await readLandingHistory(nestedPath);
     expect(entries).toEqual([sampleEntry]);
+  });
+
+  it("upsert rethrows non-missing read errors such as when the history path is a directory", async () => {
+    const dirPath = path.join(tempDir, "history-directory");
+    await fsPromises.mkdir(dirPath);
+
+    expect(await readLandingHistory(dirPath)).toEqual([]);
+    await expect(upsertLandingHistory(dirPath, sampleEntry)).rejects.toThrow();
+  });
+
+  it("removes stale locks older than 10 seconds", async () => {
+    const filePath = path.join(tempDir, "stale-lock-history.json");
+    const lockPath = `${filePath}.lock`;
+    await fsPromises.writeFile(lockPath, "old-lock", "utf-8");
+    const pastTime = (Date.now() - 15_000) / 1000;
+    await fsPromises.utimes(lockPath, pastTime, pastTime);
+
+    const result = await upsertLandingHistory(filePath, sampleEntry);
+    expect(result).toHaveLength(1);
+    expect(result[0]?.project).toBe(sampleEntry.project);
+
+    await expect(fsPromises.stat(lockPath)).rejects.toThrow();
+  });
+
+  it("two concurrent upserts for different projects are both kept", async () => {
+    const filePath = path.join(tempDir, "concurrent-history.json");
+    const entryA: LandingHistoryEntry = {
+      ...sampleEntry,
+      project: "/path/to/project-concurrent-a",
+      dealtAt: "2026-11-19T10:00:00.000Z",
+    };
+    const entryB: LandingHistoryEntry = {
+      ...sampleEntry,
+      project: "/path/to/project-concurrent-b",
+      dealtAt: "2026-11-19T10:05:00.000Z",
+    };
+
+    await Promise.all([
+      upsertLandingHistory(filePath, entryA),
+      upsertLandingHistory(filePath, entryB),
+    ]);
+
+    const entries = await readLandingHistory(filePath);
+    expect(entries).toHaveLength(2);
+    expect(entries.map((e) => e.project).sort()).toEqual([
+      "/path/to/project-concurrent-a",
+      "/path/to/project-concurrent-b",
+    ]);
+  });
+
+  it("caps history at the 200 most recent entries by dealtAt", async () => {
+    const filePath = path.join(tempDir, "capped-history.json");
+    const baseTime = new Date("2026-01-01T00:00:00.000Z").getTime();
+    const initialEntries: LandingHistoryEntry[] = Array.from(
+      { length: 200 },
+      (_, i) => ({
+        project: `/path/to/project-${i}`,
+        kind: "software" as const,
+        parts: sampleEntry.parts,
+        dealtAt: new Date(baseTime + i * 1000).toISOString(),
+      })
+    );
+
+    await fsPromises.writeFile(
+      filePath,
+      JSON.stringify({ entries: initialEntries }),
+      "utf-8"
+    );
+
+    const newEntry: LandingHistoryEntry = {
+      project: "/path/to/project-new",
+      kind: "software",
+      parts: sampleEntry.parts,
+      dealtAt: new Date(baseTime + 201 * 1000).toISOString(),
+    };
+
+    const updated = await upsertLandingHistory(filePath, newEntry);
+    expect(updated).toHaveLength(200);
+    expect(updated.some((e) => e.project === "/path/to/project-0")).toBe(false);
+    expect(updated.some((e) => e.project === "/path/to/project-new")).toBe(true);
+    expect(updated[0]?.project).toBe("/path/to/project-new");
   });
 });
