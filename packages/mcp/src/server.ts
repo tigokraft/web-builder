@@ -39,7 +39,6 @@ import {
   ReviewGateSchema,
   StageSchema,
   getFontCatalog,
-  lintCopy,
   rankPairs,
   scorePair,
   validateComponents,
@@ -53,6 +52,12 @@ import type { PairingBrief, PairingFont, UploadRecord } from "@design-agent/rule
 import { type ExportFormat, exportTokens } from "./export.js";
 import type { ReviewService } from "./reviews.js";
 import { type DesignStore, ScreenSchema } from "./storage.js";
+import {
+  componentCopyIssues,
+  loadCopyCheckContext,
+  screenCopyIssues,
+  type CopyCheckContext,
+} from "./copy-check.js";
 import {
   captureUrl,
   type CaptureOptions,
@@ -115,29 +120,13 @@ export function deepMerge(
   return result;
 }
 
-export function extractVisibleText(html: string): string {
-  return html
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function componentCopyErrors(componentsFile: ComponentsFile): CopyIssue[] {
-  return componentsFile.components.flatMap((c) => {
-    const text = extractVisibleText(c.html);
-    if (!text) return [];
-    const res = lintCopy(text, { context: "ui", label: c.id });
-    return res.issues.filter((i) => i.severity === "error");
-  });
+function componentCopyErrors(
+  componentsFile: ComponentsFile,
+  ctx: CopyCheckContext
+): CopyIssue[] {
+  return componentsFile.components.flatMap((c) =>
+    componentCopyIssues(c, ctx).filter((i) => i.severity === "error")
+  );
 }
 
 function isTokenGuardrailIssue(issue: Issue): boolean {
@@ -1916,6 +1905,7 @@ export function createServer({
             await advanceStage(store, "kit");
           }
         }
+        const copyCtx = await loadCopyCheckContext(store);
         const componentsFile = await store.readComponents();
         const tokens = (await store.readTokens()) ?? {};
         const compValidation = validateComponents(componentsFile, tokens);
@@ -1924,11 +1914,8 @@ export function createServer({
             i.path.startsWith(`${args.component.id}.`) ||
             i.path === args.component.id
         );
-        const visibleText = extractVisibleText(args.component.html);
-        const copyResult = visibleText
-          ? lintCopy(visibleText, { context: "ui", label: args.component.id })
-          : { ok: true, issues: [] };
-        const allIssues = [...compIssues, ...copyResult.issues];
+        const copyIssues = componentCopyIssues(args.component, copyCtx);
+        const allIssues = [...compIssues, ...copyIssues];
         const errors = allIssues.filter((i) => i.severity === "error").length;
         const warnings = allIssues.filter(
           (i) => i.severity === "warning"
@@ -2011,21 +1998,19 @@ export function createServer({
             await advanceStage(store, "screens");
           }
         }
-        const visibleText = extractVisibleText(args.screen.html);
-        const copyResult = visibleText
-          ? lintCopy(visibleText, { context: "ui", label: args.screen.id })
-          : { ok: true, issues: [] };
-        const errors = copyResult.issues.filter(
+        const copyCtx = await loadCopyCheckContext(store);
+        const copyIssues = screenCopyIssues(args.screen, copyCtx);
+        const errors = copyIssues.filter(
           (i) => i.severity === "error"
         ).length;
-        const warnings = copyResult.issues.filter(
+        const warnings = copyIssues.filter(
           (i) => i.severity === "warning"
         ).length;
         const summary = `Screen "${args.screen.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
         return formatResult(summary, {
-          ok: copyResult.ok,
+          ok: errors === 0,
           screen: args.screen,
-          issues: copyResult.issues,
+          issues: copyIssues,
         });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -2094,24 +2079,21 @@ export function createServer({
     },
     async () => {
       try {
+        const copyCtx = await loadCopyCheckContext(store);
         const storeValidation = await store.validate();
         const componentsFile = await store.readComponents();
         const screens = await store.readScreens();
 
         const componentCopy = componentsFile.components.map((c) => {
-          const text = extractVisibleText(c.html);
-          const result = text
-            ? lintCopy(text, { context: "ui", label: c.id })
-            : { ok: true, issues: [] };
-          return { id: c.id, ok: result.ok, issues: result.issues };
+          const issues = componentCopyIssues(c, copyCtx);
+          const ok = !issues.some((i) => i.severity === "error");
+          return { id: c.id, ok, issues };
         });
 
         const screenCopy = screens.map((s) => {
-          const text = extractVisibleText(s.html);
-          const result = text
-            ? lintCopy(text, { context: "ui", label: s.id })
-            : { ok: true, issues: [] };
-          return { id: s.id, ok: result.ok, issues: result.issues };
+          const issues = screenCopyIssues(s, copyCtx);
+          const ok = !issues.some((i) => i.severity === "error");
+          return { id: s.id, ok, issues };
         });
 
         const allIssues = [
@@ -2423,8 +2405,9 @@ export function createServer({
         }
 
         if (args.gate === "kit") {
+          const copyCtx = await loadCopyCheckContext(store);
           const componentsFile = await store.readComponents();
-          const compCopyErrors = componentCopyErrors(componentsFile);
+          const compCopyErrors = componentCopyErrors(componentsFile, copyCtx);
 
           const guardrails = await store.readGuardrails();
           let guardrailErrors: Issue[] = [];
@@ -2502,17 +2485,15 @@ export function createServer({
         }
 
         if (args.gate === "screens") {
+          const copyCtx = await loadCopyCheckContext(store);
           const componentsFile = await store.readComponents();
           const screens = await store.readScreens();
 
-          const compCopyErrors = componentCopyErrors(componentsFile);
+          const compCopyErrors = componentCopyErrors(componentsFile, copyCtx);
 
-          const screenCopyErrors = screens.flatMap((s) => {
-            const text = extractVisibleText(s.html);
-            if (!text) return [];
-            const res = lintCopy(text, { context: "ui", label: s.id });
-            return res.issues.filter((i) => i.severity === "error");
-          });
+          const screenCopyErrors = screens.flatMap((s) =>
+            screenCopyIssues(s, copyCtx).filter((i) => i.severity === "error")
+          );
 
           const guardrails = await store.readGuardrails();
           let guardrailErrors: Issue[] = [];
