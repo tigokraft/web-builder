@@ -792,12 +792,24 @@ export function evaluateLayout(
   if (metrics.sections && metrics.sections.length > 0) {
     const viewportMode = options?.viewport ?? "desktop";
     const isDesktop = viewportMode === "desktop";
+    const firstBand = bands[0];
+    const firstBandHeight =
+      firstBand && firstBand.bottom > firstBand.top
+        ? firstBand.bottom - firstBand.top
+        : 800;
+    const rawHeight = metrics.viewport?.height;
     const viewportHeight =
-      metrics.viewport?.height ??
-      (bands[0] && bands[0].bottom > bands[0].top
-        ? bands[0].bottom - bands[0].top
-        : 800);
-    const viewportWidth = metrics.viewport?.width ?? 1440;
+      typeof rawHeight === "number" && Number.isFinite(rawHeight) && rawHeight > 0
+        ? rawHeight
+        : firstBandHeight > 0
+          ? firstBandHeight
+          : 800;
+
+    const rawWidth = metrics.viewport?.width;
+    const viewportWidth =
+      typeof rawWidth === "number" && Number.isFinite(rawWidth) && rawWidth > 0
+        ? rawWidth
+        : 1440;
 
     // a. hero-fold (checked at desktop and mobile)
     const heroFold = resolved.heroFoldRatio;

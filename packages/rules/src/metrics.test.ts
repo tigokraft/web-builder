@@ -1367,5 +1367,68 @@ describe("metrics", () => {
         expect(heightIssue?.message).toContain("1.2");
       });
     });
+
+    describe("viewport fallbacks in section checks", () => {
+      it("falls back to first band height when metrics.viewport is missing", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          bands: [
+            {
+              ...baseMetrics.bands![0]!,
+              top: 0,
+              bottom: 1000,
+            },
+          ],
+          sections: [
+            { id: "hero", top: 0, height: 1000, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 1000, height: 1100, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-height")).toBeUndefined();
+      });
+
+      it("falls back to first band height and 1440 width when viewport dimensions are 0 or less", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          viewport: { width: 0, height: 0 },
+          bands: [
+            {
+              ...baseMetrics.bands![0]!,
+              top: 0,
+              bottom: 800,
+            },
+          ],
+          sections: [
+            { id: "features", top: 800, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        // 1440 width fallback means leftGap (100) == rightGap (1440 - 1340 = 100), so no edge-balance issue
+        expect(issues.find((i) => i.rule === "edge-balance")).toBeUndefined();
+      });
+
+      it("falls back to 800 height and 1440 width when viewport is missing and bands have no height", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          viewport: undefined,
+          bands: [],
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 960, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const heightIssue = issues.find((i) => i.rule === "section-height");
+        expect(heightIssue).toBeDefined();
+        expect(heightIssue?.message).toContain("1.2");
+      });
+    });
   });
 });
