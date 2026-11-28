@@ -7,3 +7,4 @@ coverage
 *.log
 .env*
 packages/mcp/bundle
+packages/mcp/README.md

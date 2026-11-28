@@ -52,4 +52,5 @@ await esbuild.build({
 
 await cp(canvasDistDir, canvasDestDir, { recursive: true });
 await cp(skillSrcDir, skillDestDir, { recursive: true });
+await cp(path.resolve(repoRoot, "README.md"), path.resolve(mcpDir, "README.md"));
 await chmod(cliOutFile, 0o755);

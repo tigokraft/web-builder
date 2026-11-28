@@ -1,8 +1,17 @@
 {
   "name": "design-agent-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agent-driven design system, UI kit, and screen canvas MCP server",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tigokraft/web-builder.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/tigokraft/web-builder#readme",
+  "bugs": {
+    "url": "https://github.com/tigokraft/web-builder/issues"
+  },
   "type": "module",
   "keywords": [
     "mcp",
