@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   ProjectFileSchema,
+  BriefSchema,
+  BriefKindSchema,
   CommentSchema,
   CommentTargetSchema,
   InspirationSchema,
@@ -351,6 +353,94 @@ describe("schema", () => {
       expect(InspirationSchema.safeParse(itemWithUppercaseHex).success).toBe(
         false
       );
+    });
+  });
+
+  describe("BriefSchema and ProjectFileSchema brief", () => {
+    it("parses ProjectFileSchema without brief", () => {
+      const projectWithoutBrief = {
+        name: "Old Project",
+        platforms: ["web"],
+        stage: "brief",
+        inspiration: [],
+      };
+      const result = ProjectFileSchema.safeParse(projectWithoutBrief);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.brief).toBeUndefined();
+      }
+    });
+
+    it("parses ProjectFileSchema with a brief and fills facts and people with empty arrays", () => {
+      const projectWithBrief = {
+        name: "Project With Brief",
+        platforms: ["web"],
+        stage: "brief",
+        inspiration: [],
+        brief: {
+          kind: "software",
+        },
+      };
+      const result = ProjectFileSchema.safeParse(projectWithBrief);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.brief).toBeDefined();
+        expect(result.data.brief?.kind).toBe("software");
+        expect(result.data.brief?.facts).toEqual([]);
+        expect(result.data.brief?.people).toEqual([]);
+        expect(result.data.brief?.trade).toBeUndefined();
+        expect(result.data.brief?.audience).toBeUndefined();
+      }
+    });
+
+    it("parses ProjectFileSchema with a complete brief", () => {
+      const projectWithFullBrief = {
+        name: "Place Project",
+        platforms: ["web"],
+        stage: "brief",
+        inspiration: [],
+        brief: {
+          kind: "place",
+          trade: "cafe",
+          audience: "coffee drinkers",
+          facts: ["open 7am-4pm", "single origin only"],
+          people: ["Maya", "Leo"],
+        },
+      };
+      const result = ProjectFileSchema.safeParse(projectWithFullBrief);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.brief?.kind).toBe("place");
+        expect(result.data.brief?.trade).toBe("cafe");
+        expect(result.data.brief?.audience).toBe("coffee drinkers");
+        expect(result.data.brief?.facts).toEqual([
+          "open 7am-4pm",
+          "single origin only",
+        ]);
+        expect(result.data.brief?.people).toEqual(["Maya", "Leo"]);
+      }
+    });
+
+    it("rejects an unknown kind in ProjectFileSchema brief", () => {
+      const projectWithUnknownKind = {
+        name: "Invalid Brief",
+        platforms: ["web"],
+        stage: "brief",
+        inspiration: [],
+        brief: {
+          kind: "restaurant",
+        },
+      };
+      const result = ProjectFileSchema.safeParse(projectWithUnknownKind);
+      expect(result.success).toBe(false);
+    });
+
+    it("validates BriefKindSchema enum options", () => {
+      for (const kind of ["software", "product", "service", "place", "game"]) {
+        expect(BriefKindSchema.safeParse(kind).success).toBe(true);
+      }
+      expect(BriefKindSchema.safeParse("automobile").success).toBe(false);
+      expect(BriefKindSchema.safeParse("").success).toBe(false);
     });
   });
 });

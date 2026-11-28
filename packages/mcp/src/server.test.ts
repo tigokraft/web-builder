@@ -208,6 +208,7 @@ describe("design-agent MCP server", () => {
       "component_upsert",
       "component_remove",
       "screen_upsert",
+      "screen_remove",
       "critique_submit",
       "validate",
       "canvas_open",
@@ -227,6 +228,32 @@ describe("design-agent MCP server", () => {
     for (const name of expected) {
       expect(toolNames).toContain(name);
     }
+  });
+
+  it("project_set stores, keeps, replaces and validates the brief", async () => {
+    const first = await client.callTool({
+      name: "project_set",
+      arguments: { name: "Cafe", platforms: ["web"], brief: { kind: "place", trade: "cafe", audience: "regulars" } },
+    });
+    expect(first.isError).toBeFalsy();
+    expect(JSON.stringify(first.content)).toContain("(brief: place)");
+    expect((await store.readProject())?.brief).toEqual({ kind: "place", trade: "cafe", audience: "regulars", facts: [], people: [] });
+
+    await client.callTool({ name: "project_set", arguments: { name: "Cafe 2", platforms: ["web"] } });
+    expect((await store.readProject())?.brief?.trade).toBe("cafe");
+
+    await client.callTool({
+      name: "project_set",
+      arguments: { name: "Cafe 2", platforms: ["web"], brief: { kind: "software", trade: "crm", audience: "teams", facts: ["Since 2019"], people: ["Ana"] } },
+    });
+    expect((await store.readProject())?.brief).toEqual({ kind: "software", trade: "crm", audience: "teams", facts: ["Since 2019"], people: ["Ana"] });
+
+    const bad = await client.callTool({
+      name: "project_set",
+      arguments: { name: "Cafe 2", platforms: ["web"], brief: { kind: "spaceship", trade: "x", audience: "y" } },
+    });
+    expect(bad.isError).toBe(true);
+    expect((await store.readProject())?.brief?.kind).toBe("software");
   });
 
   it("project_set then tokens_set with a failing contrast pair returns errors", async () => {
@@ -2034,10 +2061,211 @@ describe("design-agent MCP server", () => {
     }
   });
 
+  describe("screen_remove", () => {
+    it("removes a screen and its critiques", async () => {
+      await store.upsertScreen({
+        id: "probe",
+        name: "Probe Screen",
+        html: "<main><h1>Probe</h1></main>",
+        components: [],
+      });
+
+      const checklist = Array.from({ length: 10 }, (_, i) => ({
+        id: `check-${i + 1}`,
+        pass: true,
+        evidence: `Evidence ${i + 1}`,
+      }));
+      await store.writeCritiques({
+        critiques: [
+          {
+            target: { kind: "screen", id: "probe" },
+            hash: "probe-hash",
+            checklist,
+            strengths: [],
+            weaknesses: [],
+            fixes: [],
+            rationale: [],
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      });
+
+      const res = await client.callTool({
+        name: "screen_remove",
+        arguments: { id: "probe" },
+      });
+
+      expect(res.isError).toBeFalsy();
+      const content = res.content[0];
+      expect(content).toBeDefined();
+      if (content?.type === "text") {
+        expect(content.text).toContain('Screen "probe" removed.');
+        const parsed = JSON.parse(
+          content.text.slice(content.text.indexOf("\n\n") + 2)
+        ) as { id: string; removed: boolean };
+        expect(parsed).toEqual({ id: "probe", removed: true });
+      }
+
+      expect(await store.readScreens()).toEqual([]);
+      const critiques = await store.readCritiques();
+      expect(critiques.critiques).toEqual([]);
+    });
+
+    it("refuses with an open screens review plus an unresolved comment on that screen", async () => {
+      await store.upsertScreen({
+        id: "probe",
+        name: "Probe Screen",
+        html: "<main><h1>Probe</h1></main>",
+        components: [],
+      });
+
+      await store.writeComments({
+        comments: [
+          {
+            id: "comm-1",
+            target: { kind: "screen", id: "probe" },
+            author: "user",
+            body: "Please redesign this probe screen.",
+            createdAt: new Date().toISOString(),
+            resolved: false,
+          },
+        ],
+        reviews: [
+          {
+            id: "rev-screens-1",
+            gate: "screens",
+            status: "pending",
+            requestedAt: new Date().toISOString(),
+          },
+        ],
+      });
+
+      const res = await client.callTool({
+        name: "screen_remove",
+        arguments: { id: "probe" },
+      });
+
+      expect(res.isError).toBe(true);
+      const content = res.content[0];
+      expect(content).toBeDefined();
+      if (content?.type === "text") {
+        expect(content.text).toContain("1 unresolved comment");
+        expect(content.text).toContain("resolve them first");
+      }
+
+      const screens = await store.readScreens();
+      expect(screens).toHaveLength(1);
+      expect(screens[0]?.id).toBe("probe");
+    });
+
+    it("succeeds when the comment is resolved or the review is submitted", async () => {
+      await store.upsertScreen({
+        id: "screen-a",
+        name: "Screen A",
+        html: "<main><h1>Screen A</h1></main>",
+        components: [],
+      });
+      await store.upsertScreen({
+        id: "screen-b",
+        name: "Screen B",
+        html: "<main><h1>Screen B</h1></main>",
+        components: [],
+      });
+
+      // Subcase 1: Comment is resolved, review is pending
+      await store.writeComments({
+        comments: [
+          {
+            id: "comm-a",
+            target: { kind: "screen", id: "screen-a" },
+            author: "user",
+            body: "Fixed issue",
+            createdAt: new Date().toISOString(),
+            resolved: true,
+          },
+          {
+            id: "comm-b",
+            target: { kind: "screen", id: "screen-b" },
+            author: "user",
+            body: "Unresolved feedback",
+            createdAt: new Date().toISOString(),
+            resolved: false,
+          },
+        ],
+        reviews: [
+          {
+            id: "rev-1",
+            gate: "screens",
+            status: "pending",
+            requestedAt: new Date().toISOString(),
+          },
+        ],
+      });
+
+      const resA = await client.callTool({
+        name: "screen_remove",
+        arguments: { id: "screen-a" },
+      });
+      expect(resA.isError).toBeFalsy();
+      const screensAfterA = await store.readScreens();
+      expect(screensAfterA.map((s) => s.id)).toEqual(["screen-b"]);
+
+      // Subcase 2: Review is submitted, comment on screen-b is still unresolved
+      await store.writeComments({
+        comments: [
+          {
+            id: "comm-b",
+            target: { kind: "screen", id: "screen-b" },
+            author: "user",
+            body: "Unresolved feedback",
+            createdAt: new Date().toISOString(),
+            resolved: false,
+          },
+        ],
+        reviews: [
+          {
+            id: "rev-1",
+            gate: "screens",
+            status: "submitted",
+            decision: "changes",
+            requestedAt: new Date().toISOString(),
+            submittedAt: new Date().toISOString(),
+          },
+        ],
+      });
+
+      const resB = await client.callTool({
+        name: "screen_remove",
+        arguments: { id: "screen-b" },
+      });
+      expect(resB.isError).toBeFalsy();
+      expect(await store.readScreens()).toEqual([]);
+
+      // Comment history is kept
+      const commentsFile = await store.readComments();
+      expect(commentsFile.comments).toHaveLength(1);
+      expect(commentsFile.comments[0]?.id).toBe("comm-b");
+    });
+
+    it("errors on an unknown id", async () => {
+      const res = await client.callTool({
+        name: "screen_remove",
+        arguments: { id: "nonexistent-screen" },
+      });
+
+      expect(res.isError).toBe(true);
+      const content = res.content[0];
+      expect(content).toBeDefined();
+      if (content?.type === "text") {
+        expect(content.text).toContain("no screen has that id");
+      }
+    });
+  });
+
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(29);
+      expect(listResult.tools.length).toBe(30);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];

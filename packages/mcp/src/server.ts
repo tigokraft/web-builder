@@ -25,6 +25,7 @@ import type {
 } from "@design-agent/rules";
 import {
   ComponentSchema,
+  BriefSchema,
   CritiqueSchema,
   CustomSetSpecSchema,
   CustomizeOperationsSchema,
@@ -347,7 +348,7 @@ export function createServer({
     {
       title: "Configure Project",
       description:
-        'Configure project name and platforms. Call during the brief stage.\nExample: {"name": "App", "platforms": ["web"]}',
+        'Configure project name, platforms and brief. Call during the brief stage.\nExample: {"name": "App", "platforms": ["web"], "brief": {"kind": "place", "trade": "cafe", "audience": "neighbourhood regulars", "facts": ["Open 8-16 Tue-Sun", "Since 2019"], "people": ["Ana Silva"]}}',
       inputSchema: {
         name: z.string().describe("Project name"),
         platforms: z
@@ -355,11 +356,15 @@ export function createServer({
           .min(1)
           .describe("Target platforms (web, ios, android, desktop)"),
         stage: StageSchema.optional().describe("Workflow stage"),
+        brief: BriefSchema.optional().describe(
+          "What the business is, for the landing section plan and the copy checks. kind is software, product, service, place or game. facts are figures, prices, hours, counts, years and names the copy may state, each as written. people are names the copy may use. A passed brief replaces the stored one; omitted keeps the existing one."
+        ),
       },
     },
     async (args) => {
       try {
         const existing = await store.readProject();
+        const brief = args.brief ?? existing?.brief;
         const stage = existing ? existing.stage : (args.stage ?? "brief");
         const inspiration = existing?.inspiration ?? [];
         const project: ProjectFile = {
@@ -367,10 +372,11 @@ export function createServer({
           platforms: args.platforms,
           stage,
           inspiration,
+          ...(brief ? { brief } : {}),
         };
         await store.writeProject(project);
         return formatResult(
-          `Project "${project.name}" configured in stage "${project.stage}".`,
+          `Project "${project.name}" configured in stage "${project.stage}"${brief ? ` (brief: ${brief.kind})` : ""}.`,
           project
         );
       } catch (err: unknown) {
@@ -2024,6 +2030,57 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to upsert screen: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "screen_remove",
+    {
+      title: "Remove Screen",
+      description:
+        'Remove a screen by ID with its critiques. Call during the screens stage. Refused while the screen has unresolved comments in an open screens review.\nExample: {"id": "probe"}',
+      inputSchema: {
+        id: z.string().describe("Screen ID to remove"),
+      },
+    },
+    async (args) => {
+      try {
+        const commentsFile = await store.readComments();
+        const hasOpenScreensReview = commentsFile.reviews.some(
+          (r) => r.gate === "screens" && r.status === "pending"
+        );
+        if (hasOpenScreensReview) {
+          const unresolved = commentsFile.comments.filter(
+            (c) =>
+              c.target.kind === "screen" &&
+              c.target.id === args.id &&
+              !c.resolved
+          );
+          if (unresolved.length > 0) {
+            const count = unresolved.length;
+            return formatError(
+              `Cannot remove screen "${args.id}": ${count} unresolved comment${count === 1 ? "" : "s"} in open screens review. Answer or resolve them first.`,
+              [],
+              "Answer or resolve them first."
+            );
+          }
+        }
+
+        const removed = await store.removeScreen(args.id);
+        if (!removed) {
+          return formatError(
+            `Cannot remove screen "${args.id}": no screen has that id.`
+          );
+        }
+
+        return formatResult(`Screen "${args.id}" removed.`, {
+          id: args.id,
+          removed: true,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to remove screen: ${message}`);
       }
     }
   );

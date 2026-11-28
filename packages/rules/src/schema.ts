@@ -114,12 +114,43 @@ export const InspirationSchema = z.object({
 export type Inspiration = z.infer<typeof InspirationSchema>;
 export const Inspiration = InspirationSchema;
 
+// Brief
+export const BriefKindSchema = z
+  .enum(["software", "product", "service", "place", "game"])
+  .describe("Business kind determining the landing section plan");
+export type BriefKind = z.infer<typeof BriefKindSchema>;
+export const BriefKind = BriefKindSchema;
+
+export const BriefSchema = z.object({
+  kind: BriefKindSchema.describe(
+    "Business kind determining the landing section plan: software, product, service, place, or game"
+  ),
+  trade: z
+    .string()
+    .optional()
+    .describe("The trade such as cafe or clinic"),
+  audience: z.string().optional().describe("Target audience"),
+  facts: z
+    .array(z.string())
+    .default([])
+    .describe(
+      "Figures, prices, hours, counts, years and names the copy may state, each as written"
+    ),
+  people: z
+    .array(z.string())
+    .default([])
+    .describe("Names the copy may use"),
+});
+export type Brief = z.infer<typeof BriefSchema>;
+export const Brief = BriefSchema;
+
 // ProjectFile
 export const ProjectFileSchema = z.object({
   name: z.string(),
   platforms: z.array(PlatformSchema).min(1),
   stage: StageSchema,
   inspiration: z.array(InspirationSchema),
+  brief: BriefSchema.optional(),
 });
 export type ProjectFile = z.infer<typeof ProjectFileSchema>;
 export const ProjectFile = ProjectFileSchema;

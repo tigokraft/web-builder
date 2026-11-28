@@ -239,6 +239,100 @@ describe("DesignStore", () => {
     expect(screens[0]?.html).toBe("<div>Dash v2</div>");
   });
 
+  it("removeScreen deletes the screen file and its critiques while keeping others", async () => {
+    const screen1: Screen = {
+      id: "screen-1",
+      name: "Screen 1",
+      html: "<main>Screen 1</main>",
+      components: [],
+    };
+    const screen2: Screen = {
+      id: "screen-2",
+      name: "Screen 2",
+      html: "<main>Screen 2</main>",
+      components: [],
+    };
+    await store.upsertScreen(screen1);
+    await store.upsertScreen(screen2);
+
+    const checklist = Array.from({ length: 10 }, (_, i) => ({
+      id: `check-${i + 1}`,
+      pass: true,
+      evidence: `Evidence ${i + 1}`,
+    }));
+
+    await store.writeCritiques({
+      critiques: [
+        {
+          target: { kind: "kit", id: "kit" },
+          hash: "kit-hash",
+          checklist,
+          strengths: [],
+          weaknesses: [],
+          fixes: [],
+          rationale: [],
+          createdAt: new Date().toISOString(),
+        },
+        {
+          target: { kind: "screen", id: "screen-1" },
+          hash: "hash-1",
+          checklist,
+          strengths: [],
+          weaknesses: [],
+          fixes: [],
+          rationale: [],
+          createdAt: new Date().toISOString(),
+        },
+        {
+          target: { kind: "screen", id: "screen-2" },
+          hash: "hash-2",
+          checklist,
+          strengths: [],
+          weaknesses: [],
+          fixes: [],
+          rationale: [],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    const removed = await store.removeScreen("screen-1");
+    expect(removed).toBe(true);
+
+    const screens = await store.readScreens();
+    expect(screens).toEqual([screen2]);
+
+    const critiques = await store.readCritiques();
+    expect(critiques.critiques).toHaveLength(2);
+    expect(
+      critiques.critiques.some(
+        (c) => c.target.kind === "screen" && c.target.id === "screen-1"
+      )
+    ).toBe(false);
+    expect(
+      critiques.critiques.some(
+        (c) => c.target.kind === "kit" && c.target.id === "kit"
+      )
+    ).toBe(true);
+    expect(
+      critiques.critiques.some(
+        (c) => c.target.kind === "screen" && c.target.id === "screen-2"
+      )
+    ).toBe(true);
+  });
+
+  it("removeScreen returns false for a missing id", async () => {
+    const removed = await store.removeScreen("nonexistent-screen");
+    expect(removed).toBe(false);
+  });
+
+  it("removeScreen rejects a path-like id", async () => {
+    await expect(store.removeScreen("../escaped")).rejects.toThrow();
+    await expect(store.removeScreen("sub/screen")).rejects.toThrow();
+    await expect(store.removeScreen("sub\\screen")).rejects.toThrow();
+    await expect(store.removeScreen("..")).rejects.toThrow();
+  });
+
   it("saveInspirationFile strips directory parts", async () => {
     const rawData = new TextEncoder().encode("image-binary-data");
     const relativePath = await store.saveInspirationFile(
@@ -364,6 +458,27 @@ describe("DesignStore", () => {
     const result = await store.validate();
     expect(result.components.issues.filter((i) => i.rule.startsWith("logo-")).map((i) => [i.rule, i.path])).toEqual([["logo-trademark", "screens.landing"]]);
     expect(deriveKind("logos.json")).toBe("icons");
+  });
+
+  it("validate runs the landing-plan check on marketing screens as warnings", async () => {
+    await store.writeGuardrails({ version: 1, layout: { profile: "marketing" } });
+    await store.upsertScreen({ id: "landing", name: "Landing", html: "<main><section data-section=\"hero\"></section></main>", components: [] });
+    await store.upsertScreen({ id: "app", name: "App", html: "<main></main>", components: [], profile: "dashboard" });
+    const plan = (r: Awaited<ReturnType<typeof store.validate>>) => r.components.issues.filter((i) => i.rule === "landing-plan");
+
+    const noBrief = await store.validate();
+    expect(plan(noBrief).length).toBeGreaterThan(0);
+    expect(plan(noBrief).every((i) => i.severity === "warning" && i.path.includes("landing"))).toBe(true);
+    expect(noBrief.components.ok).toBe(true);
+
+    await store.writeProject({ name: "X", platforms: ["web"], stage: "brief", inspiration: [], brief: { kind: "software", trade: "crm", audience: "teams", facts: [], people: [] } });
+    await store.upsertScreen({
+      id: "landing",
+      name: "Landing",
+      html: ["hero", "product", "pricing", "close"].map((s) => `<section data-section="${s}"></section>`).join(""),
+      components: [],
+    });
+    expect(plan(await store.validate())).toEqual([]);
   });
 
   it("stage fonts with no tokens gives no missing-tokens issue", async () => {
