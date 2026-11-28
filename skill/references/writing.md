@@ -50,6 +50,49 @@ The copy linter enforces `banned-phrase` against the following filler and hype w
 - `world-class`
 - `next-level`
 
+## Marketing Tells
+
+All checks emit warnings except `stock-name`, `invented-name`, and `stat-strip`, which are errors and block the screens gate.
+
+### Wording tells
+
+Checked on every screen and component (context `ui`).
+
+- `contrast-frame`: more than one of `not X but Y`, `rather than`, `instead of`, `without the`.
+  State what the thing is, once, without setting it against something else.
+- `negation-run`: three sentences in a row with a negation.
+  Say what it does instead of listing what it does not.
+- `virtue-phrase`: `passionate`, `dedicated to`, `committed to`, `obsessed with`, `we care`, `we believe`, `trusted by`, `innovative`, `state-of-the-art`, `top-notch`, `premium quality`, `industry-leading`, `unparalleled`, `unmatched`.
+  Show the evidence (a fact, a name, a figure from the brief) instead of praising ourselves.
+- `process-talk`: `this section`, `below you'll find`, `below you will find`, `scroll down`, `as shown below`, `see below`, `the following section`.
+  Remove the narration and state the content.
+- `stock-name`: error unless the name is in `brief.people`: `jane doe`, `john doe`, `john smith`, `jane smith`, `sarah chen`, `sarah johnson`, `alex johnson`, `alex rivera`, `emily chen`, `michael chen`, `acme`, `acme corp`, `acme inc`, `globex`, `initech`, `contoso`, `umbrella corp`, `example inc`, `lorem ipsum`.
+  Use a real name from `brief.people` or remove the attribution.
+- `stale-copyright`: copyright year older than the current year.
+  Use the current year.
+
+### Heading tells
+
+Checked on every screen.
+
+- `fragment-heading`: more than one heading made of short full-stop fragments such as Fast. Private. Yours.
+  Write the heading as one plain sentence.
+- `number-pair-heading`: a heading with two or more numbers.
+  Lead with one claim and put figures in the body where they can be sourced.
+
+### Brief checks
+
+Checked on marketing screens only, outside any element marked `data-sample`.
+
+- `proof-figure`: a figure ending in `x`, `+` or `%` that is not in `brief.facts`.
+  Use a figure from `brief.facts` or drop it.
+- `invented-figure`: any other figure not in `brief.facts` (bare 0 to 12 without unit is not a figure; copyright years are skipped).
+  Add it to `brief.facts` if true, or drop it.
+- `invented-name`: error: the name before the first comma or dash in a cite, figcaption or a footer inside a blockquote must be in `brief.people` or be the project name.
+  Use a name from `brief.people` or remove the attribution.
+- `stat-strip`: error: a row of 3 or 4 blocks that each hold a number over a short label, unless every figure is in `brief.facts`; a numbered steps row is not a stat strip (an `ol`, or blocks numbered 1, 2, 3 or 01, 02, 03 in order).
+  Drop the strip, or use only figures listed in `brief.facts`.
+
 ## Banned Patterns
 - Opening with praise of the question (e.g., "Great question!", "That is a great observation").
 - Closing with an offer list or hedging sign-off (e.g., "Let me know if you need anything else!").

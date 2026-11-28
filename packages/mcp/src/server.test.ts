@@ -1853,6 +1853,120 @@ describe("design-agent MCP server", () => {
     expect(openRes.isError).toBeFalsy();
   });
 
+  it("validate reports a stat-strip error for a marketing screen", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Marketing Project",
+        platforms: ["web"],
+      },
+    });
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: completeTokens },
+    });
+
+    await client.callTool({
+      name: "screen_upsert",
+      arguments: {
+        screen: {
+          id: "landing",
+          name: "Landing",
+          profile: "marketing",
+          html: `<main>
+            <h1>Welcome</h1>
+            <div class="stats">
+              <div>10k customers</div>
+              <div>99.9% uptime</div>
+              <div>24/7 support</div>
+            </div>
+          </main>`,
+          components: [],
+        },
+      },
+    });
+
+    const res = await client.callTool({
+      name: "validate",
+      arguments: {},
+    });
+
+    const text = (res.content as Array<{ text: string }>)[0]?.text ?? "";
+    const parsed = JSON.parse(text.slice(text.indexOf("\n\n") + 2)) as {
+      ok: boolean;
+      copy: {
+        screens: Array<{
+          id: string;
+          ok: boolean;
+          issues: Array<{ rule: string; severity: string }>;
+        }>;
+      };
+    };
+    expect(parsed.ok).toBe(false);
+    const landingCopy = parsed.copy.screens.find((s) => s.id === "landing");
+    expect(landingCopy).toBeDefined();
+    expect(landingCopy?.ok).toBe(false);
+    expect(
+      landingCopy?.issues.some(
+        (i) => i.rule === "stat-strip" && i.severity === "error"
+      )
+    ).toBe(true);
+  });
+
+  it("screens review gate refuses to open because of an invented-name error", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Acme App",
+        platforms: ["web"],
+      },
+    });
+    await setAndApproveGuardrails(client, reviews);
+    await setAndApproveFonts(client, reviews);
+    await client.callTool({
+      name: "tokens_set",
+      arguments: { tokens: completeTokens },
+    });
+
+    await client.callTool({
+      name: "screen_upsert",
+      arguments: {
+        screen: {
+          id: "landing",
+          name: "Landing",
+          profile: "marketing",
+          html: `<main>
+            <h1>Acme App</h1>
+            <figure>
+              <blockquote>The product is fast and reliable.</blockquote>
+              <figcaption>Bob Roberts</figcaption>
+            </figure>
+          </main>`,
+          components: [],
+        },
+      },
+    });
+
+    const res = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "screens" },
+    });
+
+    expect(res.isError).toBe(true);
+    const text = (res.content as Array<{ text: string }>)[0]?.text ?? "";
+    expect(text).toContain('Cannot open review gate "screens"');
+    const parsed = JSON.parse(text.slice(text.indexOf("\n\n") + 2)) as {
+      issues: Array<{ rule: string; severity: string }>;
+    };
+    expect(
+      parsed.issues.some(
+        (i) => i.rule === "invented-name" && i.severity === "error"
+      )
+    ).toBe(true);
+  });
+
   it("tokens_set refuses when approved review is followed by later submitted changes review", async () => {
     const validTokens = {
       color: {

@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   lintCopy,
   BANNED_PHRASES,
+  VIRTUE_PHRASES,
+  PROCESS_PHRASES,
+  STOCK_NAMES,
   crudeStem,
   type CopyContext,
 } from './copy.js';
@@ -469,6 +472,342 @@ describe('anti-slop copy linter', () => {
     it('appends label to "copy." when label is provided', () => {
       const result = lintCopy('Submit', { context: 'button', label: 'saveButton' });
       expect(result.issues[0]?.path).toBe('copy.saveButton');
+    });
+  });
+
+  describe('rule: contrast-frame', () => {
+    it('flags when contrast frames exceed cap of 1 in ui context', () => {
+      const text = 'Choose speed rather than bloat. We use Postgres instead of MongoDB.';
+      const result = lintCopy(text, { context: 'ui' });
+      expect(result.ok).toBe(true);
+      const frameIssues = result.issues.filter((i) => i.rule === 'contrast-frame');
+      expect(frameIssues).toHaveLength(1);
+      expect(frameIssues[0]).toEqual(
+        expect.objectContaining({
+          rule: 'contrast-frame',
+          severity: 'warning',
+          path: 'copy',
+          excerpt: 'rather than',
+          fix: 'State what the thing is, once, without setting it against something else.',
+        }),
+      );
+      expect(frameIssues[0]?.message).toContain('2');
+    });
+
+    it('passes when exactly one contrast frame is present', () => {
+      const r1 = lintCopy('Choose speed rather than bloat.', { context: 'ui' });
+      expect(r1.issues.find((i) => i.rule === 'contrast-frame')).toBeUndefined();
+
+      const r2 = lintCopy('It is not slow, but remarkably fast.', { context: 'ui' });
+      expect(r2.issues.find((i) => i.rule === 'contrast-frame')).toBeUndefined();
+
+      const r3 = lintCopy('Built for speed without the bloat.', { context: 'ui' });
+      expect(r3.issues.find((i) => i.rule === 'contrast-frame')).toBeUndefined();
+
+      const r4 = lintCopy('Use tables instead of cards.', { context: 'ui' });
+      expect(r4.issues.find((i) => i.rule === 'contrast-frame')).toBeUndefined();
+    });
+
+    it('passes when no contrast frames are present', () => {
+      const result = lintCopy('Our platform exports data in seconds.', { context: 'ui' });
+      expect(result.issues.find((i) => i.rule === 'contrast-frame')).toBeUndefined();
+    });
+
+    it('is silent for docs context even with multiple contrast frames', () => {
+      const text = 'Choose speed rather than bloat. We use Postgres instead of MongoDB.';
+      const result = lintCopy(text, { context: 'docs' });
+      expect(result.issues.find((i) => i.rule === 'contrast-frame')).toBeUndefined();
+    });
+  });
+
+  describe('rule: negation-run', () => {
+    it('flags three consecutive negative sentences with first sentence as excerpt', () => {
+      const text = 'There is no setup required. We never store personal data. You won\'t need an account.';
+      const result = lintCopy(text, { context: 'ui' });
+      expect(result.ok).toBe(true);
+      const runIssues = result.issues.filter((i) => i.rule === 'negation-run');
+      expect(runIssues).toHaveLength(1);
+      expect(runIssues[0]).toEqual(
+        expect.objectContaining({
+          rule: 'negation-run',
+          severity: 'warning',
+          path: 'copy',
+          excerpt: 'There is no setup required.',
+          fix: 'Say what it does instead of listing what it does not.',
+        }),
+      );
+    });
+
+    it('passes when only two consecutive negative sentences are present', () => {
+      const text = 'There is no setup required. We never store personal data. Start your project right away.';
+      const result = lintCopy(text, { context: 'ui' });
+      expect(result.issues.find((i) => i.rule === 'negation-run')).toBeUndefined();
+    });
+
+    it('passes when sentences contain no negations', () => {
+      const text = 'Install the CLI. Connect your cluster. Monitor events live.';
+      const result = lintCopy(text, { context: 'ui' });
+      expect(result.issues.find((i) => i.rule === 'negation-run')).toBeUndefined();
+    });
+
+    it('is silent for docs context even with three consecutive negative sentences', () => {
+      const text = 'There is no setup required. We never store personal data. You won\'t need an account.';
+      const result = lintCopy(text, { context: 'docs' });
+      expect(result.issues.find((i) => i.rule === 'negation-run')).toBeUndefined();
+    });
+  });
+
+  describe('rule: virtue-phrase', () => {
+    it('flags virtue phrases as warnings in ui context', () => {
+      const result = lintCopy('We are passionate about design and dedicated to excellence.', { context: 'ui' });
+      expect(result.ok).toBe(true);
+      const virtueIssues = result.issues.filter((i) => i.rule === 'virtue-phrase');
+      expect(virtueIssues).toHaveLength(2);
+      expect(virtueIssues[0]).toEqual(
+        expect.objectContaining({
+          rule: 'virtue-phrase',
+          severity: 'warning',
+          path: 'copy',
+          excerpt: 'dedicated to',
+          fix: 'Show the evidence (a fact, a name, a figure from the brief) instead of praising ourselves.',
+        }),
+      );
+      expect(virtueIssues[1]).toEqual(
+        expect.objectContaining({
+          rule: 'virtue-phrase',
+          severity: 'warning',
+          path: 'copy',
+          excerpt: 'passionate',
+          fix: 'Show the evidence (a fact, a name, a figure from the brief) instead of praising ourselves.',
+        }),
+      );
+    });
+
+    it('passes copy without virtue phrases', () => {
+      const result = lintCopy('Syncs SQLite databases to S3 every hour.', { context: 'ui' });
+      expect(result.issues.find((i) => i.rule === 'virtue-phrase')).toBeUndefined();
+    });
+
+    it('is silent for docs context', () => {
+      const result = lintCopy('We are passionate about design.', { context: 'docs' });
+      expect(result.issues.find((i) => i.rule === 'virtue-phrase')).toBeUndefined();
+    });
+
+    it('exports all expected VIRTUE_PHRASES', () => {
+      expect(VIRTUE_PHRASES).toContain('passionate');
+      expect(VIRTUE_PHRASES).toContain('dedicated to');
+      expect(VIRTUE_PHRASES).toContain('committed to');
+      expect(VIRTUE_PHRASES).toContain('obsessed with');
+      expect(VIRTUE_PHRASES).toContain('we care');
+      expect(VIRTUE_PHRASES).toContain('we believe');
+      expect(VIRTUE_PHRASES).toContain('trusted by');
+      expect(VIRTUE_PHRASES).toContain('innovative');
+      expect(VIRTUE_PHRASES).toContain('state-of-the-art');
+      expect(VIRTUE_PHRASES).toContain('top-notch');
+      expect(VIRTUE_PHRASES).toContain('premium quality');
+      expect(VIRTUE_PHRASES).toContain('industry-leading');
+      expect(VIRTUE_PHRASES).toContain('unparalleled');
+      expect(VIRTUE_PHRASES).toContain('unmatched');
+      expect(VIRTUE_PHRASES).toHaveLength(14);
+    });
+  });
+
+  describe('rule: process-talk', () => {
+    it('flags process narration phrases as warnings in ui context', () => {
+      const result = lintCopy("In this section, below you'll find the pricing table. Scroll down to see below.", {
+        context: 'ui',
+      });
+      expect(result.ok).toBe(true);
+      const processIssues = result.issues.filter((i) => i.rule === 'process-talk');
+      expect(processIssues.length).toBeGreaterThanOrEqual(4);
+      expect(processIssues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            rule: 'process-talk',
+            severity: 'warning',
+            excerpt: 'this section',
+            fix: 'Remove the narration and state the content.',
+          }),
+          expect.objectContaining({
+            rule: 'process-talk',
+            severity: 'warning',
+            excerpt: "below you'll find",
+            fix: 'Remove the narration and state the content.',
+          }),
+          expect.objectContaining({
+            rule: 'process-talk',
+            severity: 'warning',
+            excerpt: 'Scroll down',
+            fix: 'Remove the narration and state the content.',
+          }),
+          expect.objectContaining({
+            rule: 'process-talk',
+            severity: 'warning',
+            excerpt: 'see below',
+            fix: 'Remove the narration and state the content.',
+          }),
+        ]),
+      );
+    });
+
+    it('handles curly apostrophes in process phrases', () => {
+      const result = lintCopy('Below you’ll find the pricing table.', { context: 'ui' });
+      const issue = result.issues.find((i) => i.rule === 'process-talk');
+      expect(issue).toBeDefined();
+      expect(issue?.excerpt).toBe('Below you’ll find');
+    });
+
+    it('passes "Share this page" with no process-talk issue', () => {
+      const result = lintCopy('Share this page with your team.', { context: 'ui' });
+      expect(result.issues.find((i) => i.rule === 'process-talk')).toBeUndefined();
+    });
+
+    it('passes copy without process phrases', () => {
+      const result = lintCopy('Pricing starts at ten dollars per user.', { context: 'ui' });
+      expect(result.issues.find((i) => i.rule === 'process-talk')).toBeUndefined();
+    });
+
+    it('is silent for docs context', () => {
+      const result = lintCopy("Below you'll find the installation instructions.", { context: 'docs' });
+      expect(result.issues.find((i) => i.rule === 'process-talk')).toBeUndefined();
+    });
+
+    it('exports all expected PROCESS_PHRASES', () => {
+      expect(PROCESS_PHRASES).toContain('this section');
+      expect(PROCESS_PHRASES).not.toContain('this page');
+      expect(PROCESS_PHRASES).toContain("below you'll find");
+      expect(PROCESS_PHRASES).toContain('below you will find');
+      expect(PROCESS_PHRASES).toContain('scroll down');
+      expect(PROCESS_PHRASES).toContain('as shown below');
+      expect(PROCESS_PHRASES).toContain('see below');
+      expect(PROCESS_PHRASES).toContain('the following section');
+      expect(PROCESS_PHRASES).toHaveLength(7);
+    });
+  });
+
+  describe('rule: stock-name', () => {
+    it('flags stock names as errors in ui context', () => {
+      const result = lintCopy('Customer testimonial from Jane Doe at Acme Corp.', { context: 'ui' });
+      expect(result.ok).toBe(false);
+      const stockIssues = result.issues.filter((i) => i.rule === 'stock-name');
+      expect(stockIssues).toHaveLength(2);
+      expect(stockIssues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            rule: 'stock-name',
+            severity: 'error',
+            excerpt: 'Jane Doe',
+            fix: 'Use a real name from the brief or remove the attribution.',
+          }),
+          expect.objectContaining({
+            rule: 'stock-name',
+            severity: 'error',
+            excerpt: 'Acme Corp',
+            fix: 'Use a real name from the brief or remove the attribution.',
+          }),
+        ]),
+      );
+    });
+
+    it('passes stock names when listed in options.people', () => {
+      const result = lintCopy('Customer testimonial from Jane Doe at Acme Corp.', {
+        context: 'ui',
+        people: ['Jane Doe', 'Acme Corp'],
+      });
+      expect(result.issues.find((i) => i.rule === 'stock-name')).toBeUndefined();
+      expect(result.ok).toBe(true);
+    });
+
+    it('passes copy without stock names', () => {
+      const result = lintCopy('Customer testimonial from Maya Patel at Vanta.', { context: 'ui' });
+      expect(result.issues.find((i) => i.rule === 'stock-name')).toBeUndefined();
+    });
+
+    it('is silent for docs context', () => {
+      const result = lintCopy('Customer testimonial from Jane Doe at Acme Corp.', { context: 'docs' });
+      expect(result.issues.find((i) => i.rule === 'stock-name')).toBeUndefined();
+    });
+
+    it('exports all expected STOCK_NAMES', () => {
+      expect(STOCK_NAMES).toContain('jane doe');
+      expect(STOCK_NAMES).toContain('john doe');
+      expect(STOCK_NAMES).toContain('john smith');
+      expect(STOCK_NAMES).toContain('jane smith');
+      expect(STOCK_NAMES).toContain('sarah chen');
+      expect(STOCK_NAMES).toContain('sarah johnson');
+      expect(STOCK_NAMES).toContain('alex johnson');
+      expect(STOCK_NAMES).toContain('alex rivera');
+      expect(STOCK_NAMES).toContain('emily chen');
+      expect(STOCK_NAMES).toContain('michael chen');
+      expect(STOCK_NAMES).toContain('acme');
+      expect(STOCK_NAMES).toContain('acme corp');
+      expect(STOCK_NAMES).toContain('acme inc');
+      expect(STOCK_NAMES).toContain('globex');
+      expect(STOCK_NAMES).toContain('initech');
+      expect(STOCK_NAMES).toContain('contoso');
+      expect(STOCK_NAMES).toContain('umbrella corp');
+      expect(STOCK_NAMES).toContain('example inc');
+      expect(STOCK_NAMES).toContain('lorem ipsum');
+      expect(STOCK_NAMES).toHaveLength(19);
+    });
+  });
+
+  describe('rule: stale-copyright', () => {
+    it('flags stale copyright year when options.year is set and copyright is earlier', () => {
+      const result = lintCopy('© 2024 Design Agent. All rights reserved.', {
+        context: 'ui',
+        year: 2026,
+      });
+      expect(result.ok).toBe(true);
+      const copyrightIssues = result.issues.filter((i) => i.rule === 'stale-copyright');
+      expect(copyrightIssues).toHaveLength(1);
+      expect(copyrightIssues[0]).toEqual(
+        expect.objectContaining({
+          rule: 'stale-copyright',
+          severity: 'warning',
+          excerpt: '© 2024',
+          fix: 'Use the current year.',
+        }),
+      );
+    });
+
+    it('flags stale copyright year range when the last year is earlier than options.year', () => {
+      const result = lintCopy('Copyright (c) 2020-2023 Design Agent.', {
+        context: 'ui',
+        year: 2026,
+      });
+      const issue = result.issues.find((i) => i.rule === 'stale-copyright');
+      expect(issue).toBeDefined();
+      expect(issue?.excerpt).toBe('Copyright (c) 2020-2023');
+    });
+
+    it('is silent when options.year is omitted', () => {
+      const result = lintCopy('© 2020 Design Agent. All rights reserved.', {
+        context: 'ui',
+      });
+      expect(result.issues.find((i) => i.rule === 'stale-copyright')).toBeUndefined();
+    });
+
+    it('is silent when copyright year equals options.year', () => {
+      const r1 = lintCopy('© 2026 Design Agent. All rights reserved.', {
+        context: 'ui',
+        year: 2026,
+      });
+      expect(r1.issues.find((i) => i.rule === 'stale-copyright')).toBeUndefined();
+
+      const r2 = lintCopy('Copyright 2020–2026 Design Agent.', {
+        context: 'ui',
+        year: 2026,
+      });
+      expect(r2.issues.find((i) => i.rule === 'stale-copyright')).toBeUndefined();
+    });
+
+    it('is silent for docs context even with an earlier copyright year', () => {
+      const result = lintCopy('© 2020 Design Agent. All rights reserved.', {
+        context: 'docs',
+        year: 2026,
+      });
+      expect(result.issues.find((i) => i.rule === 'stale-copyright')).toBeUndefined();
     });
   });
 });
