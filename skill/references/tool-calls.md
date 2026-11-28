@@ -354,6 +354,24 @@ Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is a
         "$value": "4px",
         "$type": "dimension"
       }
+    },
+    "motion": {
+      "duration": {
+        "fast": {
+          "$value": "120ms",
+          "$type": "duration"
+        },
+        "base": {
+          "$value": "200ms",
+          "$type": "duration"
+        }
+      },
+      "easing": {
+        "standard": {
+          "$value": [0.2, 0, 0, 1],
+          "$type": "cubicBezier"
+        }
+      }
     }
   }
 }

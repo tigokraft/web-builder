@@ -90,6 +90,82 @@ describe("guardrails schema", () => {
       layout: { maxWhitespaceRatio: -0.1 },
     });
     expect(negativeMaxWhitespace.success).toBe(false);
+
+    // New layout threshold bounds: ratios between 0 and 5, imbalance non-negative integer
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { maxSectionHeightRatio: 5.1 },
+      }).success
+    ).toBe(false);
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { maxSectionHeightRatio: -0.1 },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { minSectionHeightRatio: 5.5 },
+      }).success
+    ).toBe(false);
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { minSectionHeightRatio: -0.2 },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { heroFoldRatio: 5.01 },
+      }).success
+    ).toBe(false);
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { heroFoldRatio: -1 },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { maxEdgeImbalancePx: -1 },
+      }).success
+    ).toBe(false);
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: { maxEdgeImbalancePx: 16.5 },
+      }).success
+    ).toBe(false);
+  });
+
+  it("accepts layout with section metrics thresholds", () => {
+    const file: GuardrailsFile = {
+      version: 1,
+      layout: {
+        profile: "marketing",
+        maxSectionHeightRatio: 1.2,
+        minSectionHeightRatio: 0.5,
+        heroFoldRatio: 0.85,
+        maxEdgeImbalancePx: 20,
+        profiles: {
+          marketing: {
+            maxSectionHeightRatio: 1.15,
+            minSectionHeightRatio: 0.6,
+            heroFoldRatio: 0.9,
+            maxEdgeImbalancePx: 16,
+          },
+        },
+      },
+    };
+    const parsed = GuardrailsFileSchema.safeParse(file);
+    expect(parsed.success).toBe(true);
   });
 
   it("accepts layout with per-profile overrides", () => {
@@ -172,6 +248,61 @@ describe("guardrails schema", () => {
       },
     });
     expect(overOneFirstViewport.success).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: {
+          profiles: {
+            marketing: { maxSectionHeightRatio: 5.5 },
+          },
+        },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: {
+          profiles: {
+            marketing: { minSectionHeightRatio: -0.1 },
+          },
+        },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: {
+          profiles: {
+            marketing: { heroFoldRatio: 6 },
+          },
+        },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: {
+          profiles: {
+            marketing: { maxEdgeImbalancePx: -1 },
+          },
+        },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        layout: {
+          profiles: {
+            marketing: { maxEdgeImbalancePx: 8.5 },
+          },
+        },
+      }).success
+    ).toBe(false);
   });
 });
 

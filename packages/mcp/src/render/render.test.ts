@@ -66,7 +66,8 @@ describe("renderTarget", () => {
       evaluate: vi.fn().mockImplementation(async (fn: unknown) => {
         if (
           typeof fn === "function" &&
-          fn.toString().includes("document.fonts")
+          (fn.name === "settleAnimations" ||
+            fn.toString().includes("document.fonts"))
         ) {
           return undefined;
         }
@@ -440,6 +441,94 @@ describe("renderTarget", () => {
     expect(layoutIssues).toHaveLength(0);
   });
 
+  it("skips edge-balance when the stored deal's rhythm is editorial", async () => {
+    currentLayout = {
+      viewport: { width: 1440, height: 900 },
+      documentHeight: 900,
+      elements: [
+        {
+          x: 100,
+          y: 100,
+          width: 200,
+          height: 40,
+          kind: "text",
+          fontSize: 16,
+          color: "#111111",
+          text: "Sample",
+        },
+      ],
+      sections: [
+        {
+          id: "features",
+          top: 0,
+          height: 900,
+          contentLeft: 100,
+          contentRight: 1300,
+        },
+      ],
+    };
+
+    await store.upsertScreen({
+      id: "landing",
+      name: "Landing",
+      profile: "marketing",
+      html: '<main><section data-section="features">Features</section></main>',
+      components: [],
+    });
+
+    // 1. Without editorial rhythm (centred) -> edge-balance warning is produced
+    await store.writeLanding({
+      kind: "software",
+      parts: {
+        hero: "ui-full",
+        nav: "minimal",
+        footer: "columns",
+        close: "card",
+        rhythm: "centred",
+        button: "solid-pill",
+      },
+      vetoes: [],
+      dealtAt: new Date().toISOString(),
+    });
+
+    const resultCentred = await renderTarget(store, {
+      target: { kind: "screen", id: "landing" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const edgeIssuesCentred = resultCentred.issues.filter(
+      (i) => i.rule === "edge-balance"
+    );
+    expect(edgeIssuesCentred).toHaveLength(1);
+
+    // 2. With editorial rhythm -> edge-balance is skipped
+    await store.writeLanding({
+      kind: "software",
+      parts: {
+        hero: "ui-full",
+        nav: "minimal",
+        footer: "columns",
+        close: "card",
+        rhythm: "editorial",
+        button: "solid-pill",
+      },
+      vetoes: [],
+      dealtAt: new Date().toISOString(),
+    });
+
+    const resultEditorial = await renderTarget(store, {
+      target: { kind: "screen", id: "landing" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const edgeIssuesEditorial = resultEditorial.issues.filter(
+      (i) => i.rule === "edge-balance"
+    );
+    expect(edgeIssuesEditorial).toHaveLength(0);
+  });
+
   it("browser close on mkdir failure (mock)", async () => {
     vi.mocked(launchBrowser).mockClear();
     const rendersDir = path.join(store.designDir, "renders");
@@ -605,7 +694,8 @@ describe("renderTarget", () => {
         evaluate: vi.fn().mockImplementation(async (fn: unknown) => {
           if (
             typeof fn === "function" &&
-            fn.toString().includes("document.fonts")
+            (fn.name === "settleAnimations" ||
+              fn.toString().includes("document.fonts"))
           ) {
             return undefined;
           }
@@ -821,7 +911,8 @@ describe("timeout and retry", () => {
       evaluate: vi.fn().mockImplementation(async (fn: unknown) => {
         if (
           typeof fn === "function" &&
-          fn.toString().includes("document.fonts")
+          (fn.name === "settleAnimations" ||
+            fn.toString().includes("document.fonts"))
         ) {
           return undefined;
         }
@@ -1496,5 +1587,153 @@ describe("renderTarget fonts (real Chromium)", realChromium, () => {
   it("renders without fonts.json as before", async () => {
     const result = await render();
     expect(result.issues.filter((i) => i.rule === "font-not-loaded")).toEqual([]);
+  });
+});
+
+describe("renderTarget sections and animations (real Chromium)", realChromium, () => {
+  let tempDir: string;
+  let store: DesignStore;
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-sections-test-")
+    );
+    store = new DesignStore(tempDir);
+    const actual = await vi.importActual<typeof import("../capture/browser.js")>(
+      "../capture/browser.js"
+    );
+    vi.mocked(launchBrowser).mockImplementation(actual.launchBrowser);
+    await store.writeProject({
+      name: "Sections",
+      platforms: ["web"],
+      stage: "screens",
+      inspiration: [],
+    });
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  it("reports a hero-fold issue at desktop for a marketing screen with a short hero followed by another section", async () => {
+    await store.upsertScreen({
+      id: "landing",
+      name: "Landing",
+      profile: "marketing",
+      html: `<main>
+        <section data-section="hero" style="height: 300px">
+          <h1>Hero Title</h1>
+          <div data-section="hero-inner">
+            <p>Nested detail inside hero</p>
+          </div>
+        </section>
+        <section data-section="features" style="height: 800px">
+          <h2>Features</h2>
+        </section>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "landing" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const heroFoldIssues = result.issues.filter((i) => i.rule === "hero-fold");
+    expect(heroFoldIssues).toHaveLength(1);
+    expect(heroFoldIssues[0]!.severity).toBe("warning");
+    expect(heroFoldIssues[0]!.message).toContain(
+      'Hero shares the first screen with the next section "features"'
+    );
+    expect(result.entries[0]!.metrics?.sections).toBeDefined();
+    expect(result.entries[0]!.metrics?.sections).toHaveLength(2);
+    expect(
+      result.entries[0]!.metrics?.sections?.map((s) => s.id)
+    ).toEqual(["hero", "features"]);
+  });
+
+  it("renders the end state for a page whose hero animates from opacity 0 over 10 seconds", async () => {
+    await store.upsertScreen({
+      id: "animated",
+      name: "Animated",
+      profile: "marketing",
+      html: `<style>
+        @keyframes hero-fade {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        .hero {
+          animation: hero-fade 10s ease forwards;
+        }
+      </style>
+      <main>
+        <section data-section="hero" class="hero" style="height: 800px">
+          <h1>Animated Hero Headline</h1>
+        </section>
+      </main>`,
+      components: [],
+    });
+
+    await store.upsertScreen({
+      id: "static",
+      name: "Static",
+      profile: "marketing",
+      html: `<style>
+        .hero {
+          opacity: 1;
+        }
+      </style>
+      <main>
+        <section data-section="hero" class="hero" style="height: 800px">
+          <h1>Animated Hero Headline</h1>
+        </section>
+      </main>`,
+      components: [],
+    });
+
+    const animatedResult = await renderTarget(store, {
+      target: { kind: "screen", id: "animated" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const staticResult = await renderTarget(store, {
+      target: { kind: "screen", id: "static" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    expect(animatedResult.pngBuffers[0]).toEqual(staticResult.pngBuffers[0]);
+    expect(animatedResult.entries[0]!.metrics?.textInkRatio).toBeGreaterThan(0);
+  });
+
+  it("omits sections for a page without data-section", async () => {
+    await store.upsertScreen({
+      id: "plain",
+      name: "Plain",
+      profile: "marketing",
+      html: `<main>
+        <div style="height: 600px">
+          <h1>Plain Title</h1>
+          <p>Some plain content without sections.</p>
+        </div>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "plain" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const entry = result.entries[0]!;
+    expect(entry.metrics?.sections).toBeUndefined();
   });
 });

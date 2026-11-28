@@ -177,6 +177,12 @@ Marketing screens use those components, keep their `data-part` and `data-option`
 | `outline` | Border only, filled on hover. |
 | `text-arrow` | Text with an arrow, no box. |
 
+## Layout and motion
+
+`render_check` on marketing screens measures each `data-section`. Rules check `hero-fold` (the section after the hero starting before the fold), `section-height` (a section other than the hero being too tall, though sections spanning multiple viewports are not flagged), `section-fill` (a section other than the hero and the last one being too short), and `edge-balance` (the content column's left and right gaps differing; full-bleed media is ignored; skipped when the dealt rhythm is `editorial`). Desktop runs all four; mobile runs only `hero-fold`. See [guardrails.md](guardrails.md) for the defaults and how to set them. Before the screenshot, the render finishes every animation so the still frame shows the end state.
+
+A marketing screen gives the hero section an entrance marked with `data-entrance` and one or two moments marked with `data-moment`. Durations and easings must be drawn from motion tokens via `var(--motion-...)`, never raw literals. Any movement (keyframes, animations, or transitions of transform, position, inset, or margin) must include an `@media (prefers-reduced-motion: reduce)` block that turns movement off.
+
 ## Brief
 
 At the brief stage, ask the user:

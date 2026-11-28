@@ -10,7 +10,7 @@ Guardrails define machine-enforced constraints in `design/guardrails.json`. They
 - `fonts`: `maxFamilies` (number), `allowedFamilies` (string array, normally unset), `severity` (`"error"` | `"warning"`).
 - `radius`: `maxPx` (number), `allowedPx` (number array), `severity` (`"error"` | `"warning"`). Pill radii (>= 9999px) are exempt.
 - `color`: `maxAccents` (number), `severity` (`"error"` | `"warning"`).
-- `layout`: `profile` (`"marketing"` | `"dashboard"` | `"mobile"` as project default), optional `profiles` map (`marketing`, `dashboard`, `mobile`) for per-profile threshold overrides, `minWhitespaceRatio` (number 0 to 1), `maxDistinctFontSizes` (number), `maxAlignmentEdges` (number), `maxDistinctColors` (number), `severity` (`"error"` | `"warning"`).
+- `layout`: `profile` (`"marketing"` | `"dashboard"` | `"mobile"` as project default), optional `profiles` map (`marketing`, `dashboard`, `mobile`) for per-profile threshold overrides, `minWhitespaceRatio` (number 0 to 1), `maxDistinctFontSizes` (number), `maxAlignmentEdges` (number), `maxDistinctColors` (number), `maxSectionHeightRatio` (number), `minSectionHeightRatio` (number), `heroFoldRatio` (number), `maxEdgeImbalancePx` (number), `severity` (`"error"` | `"warning"`).
 - `forbid`: Array of objects with `id` (string), `description` (string), optional `pattern` (regex source string), and optional `severity` (`"error"` | `"warning"`).
 - `notes`: Array of plain-language strings.
 
@@ -23,6 +23,11 @@ Rules not modeled as explicit schema fields (such as font weight counts or banni
   - `marketing`: `minWhitespaceRatio` 0.45 (first viewport 0.30), 6 font sizes, 10 alignment edges, 5 text colors.
   - `dashboard`: `minWhitespaceRatio` 0.35, 8 font sizes, 20 alignment edges, 7 text colors.
   - `mobile`: `minWhitespaceRatio` 0.40, 7 font sizes, 8 alignment edges, 6 text colors.
+- Marketing section layout fields:
+  - `heroFoldRatio`: default `0.9`; the section after the hero starts at or below 0.9 viewport heights (checked at desktop and mobile).
+  - `maxSectionHeightRatio`: default `1.15`; a section other than the hero taller than 1.15 viewport heights (sections over 3 viewports are not flagged).
+  - `minSectionHeightRatio`: default `0.6`; a section other than the hero and the last one shorter than 0.6 viewport heights.
+  - `maxEdgeImbalancePx`: default `16`; the content column's left and right gaps differ by more than 16px (full-bleed media ignored; skipped when the dealt rhythm is editorial).
 - Per-screen layout profile: `screen_upsert` takes `screen.profile` (`marketing`, `dashboard`, or `mobile`).
 - `guardrails` `layout.profile` is the project default.
 - `guardrails` `layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`.

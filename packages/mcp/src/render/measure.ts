@@ -1,6 +1,22 @@
-import type { MeasuredElement, MeasuredLayout } from "@design-agent/rules";
+import type {
+  MeasuredElement,
+  MeasuredLayout,
+  MeasuredSection,
+} from "@design-agent/rules";
 
-export function measureDocument(): MeasuredLayout {
+export interface MeasureDocumentOptions {
+  isComponent?: boolean;
+}
+
+export function measureDocument(
+  options?: MeasureDocumentOptions
+): MeasuredLayout {
+  try {
+    window.scrollTo(0, 0);
+  } catch {
+    // ignore
+  }
+
   const root =
     document.querySelector<HTMLElement>("[data-design-agent-root]") ||
     document.body;
@@ -87,6 +103,12 @@ export function measureDocument(): MeasuredLayout {
   ]);
 
   const elements: MeasuredElement[] = [];
+  const candidateBoxes: Array<{
+    el: HTMLElement;
+    x: number;
+    width: number;
+    kind: "text" | "media";
+  }> = [];
 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node: Node): number {
@@ -144,6 +166,12 @@ export function measureDocument(): MeasuredLayout {
         height,
         kind: "media",
       });
+      candidateBoxes.push({
+        el,
+        x: rect.left,
+        width,
+        kind: "media",
+      });
       currentNode = walker.nextNode();
       continue;
     }
@@ -174,6 +202,12 @@ export function measureDocument(): MeasuredLayout {
             fontSize,
             color,
             text: val.trim(),
+          });
+          candidateBoxes.push({
+            el,
+            x: r.left,
+            width: r.width,
+            kind: "text",
           });
           hasEmittedText = true;
         }
@@ -217,9 +251,80 @@ export function measureDocument(): MeasuredLayout {
     currentNode = walker.nextNode();
   }
 
-  return {
+  const rawSectionEls: HTMLElement[] = [];
+  if (root.hasAttribute("data-section")) {
+    rawSectionEls.push(root);
+  }
+  rawSectionEls.push(
+    ...Array.from(root.querySelectorAll<HTMLElement>("[data-section]"))
+  );
+  const sectionEls = rawSectionEls.filter((el) => {
+    if (
+      el.hasAttribute("data-design-agent-chrome") ||
+      el.closest("[data-design-agent-chrome]") !== null
+    ) {
+      return false;
+    }
+    if (
+      el.parentElement &&
+      el.parentElement.closest("[data-section]") !== null
+    ) {
+      return false;
+    }
+    const secStyle = window.getComputedStyle(el);
+    if (secStyle.display === "none" || secStyle.visibility !== "visible") {
+      return false;
+    }
+    if (secStyle.position === "fixed") {
+      return false;
+    }
+    return true;
+  });
+
+  const layout: MeasuredLayout = {
     viewport,
     documentHeight,
     elements,
   };
+
+  if (!options?.isComponent && sectionEls.length > 0) {
+    const sections: MeasuredSection[] = [];
+    for (const secEl of sectionEls) {
+      const id = secEl.getAttribute("data-section") || secEl.id || "";
+      const secRect = secEl.getBoundingClientRect();
+      const top = secRect.top + scrollY;
+      const height = secRect.height;
+
+      let contentLeft: number | null = null;
+      let contentRight: number | null = null;
+
+      for (const box of candidateBoxes) {
+        if (!secEl.contains(box.el)) {
+          continue;
+        }
+        if (box.kind === "media" && box.width >= 0.98 * viewport.width) {
+          continue;
+        }
+        const right = box.x + box.width;
+        if (contentLeft === null || box.x < contentLeft) {
+          contentLeft = box.x;
+        }
+        if (contentRight === null || right > contentRight) {
+          contentRight = right;
+        }
+      }
+
+      sections.push({
+        id,
+        top,
+        height,
+        contentLeft,
+        contentRight,
+      });
+    }
+
+    layout.sections = sections;
+  }
+
+  return layout;
 }

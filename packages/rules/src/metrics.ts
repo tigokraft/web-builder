@@ -11,6 +11,14 @@ export type MeasuredElement = {
   text?: string;
 };
 
+export type MeasuredSection = {
+  id: string;
+  top: number;
+  height: number;
+  contentLeft: number | null;
+  contentRight: number | null;
+};
+
 export type MeasuredLayout = {
   viewport: {
     width: number;
@@ -18,6 +26,7 @@ export type MeasuredLayout = {
   };
   documentHeight: number;
   elements: MeasuredElement[];
+  sections?: MeasuredSection[];
 };
 
 export type LayoutBand = {
@@ -44,6 +53,11 @@ export type LayoutMetrics = {
   fontSizes: number[];
   edges: number[];
   bands?: LayoutBand[];
+  sections?: MeasuredSection[];
+  viewport?: {
+    width: number;
+    height: number;
+  };
 };
 
 export type LayoutProfileName = "marketing" | "dashboard" | "mobile";
@@ -55,6 +69,10 @@ export type LayoutProfileValues = {
   maxDistinctFontSizes: number;
   maxAlignmentEdges: number;
   maxDistinctColors: number;
+  maxSectionHeightRatio?: number;
+  minSectionHeightRatio?: number;
+  heroFoldRatio?: number;
+  maxEdgeImbalancePx?: number;
 };
 
 export const LAYOUT_PROFILES: Record<LayoutProfileName, LayoutProfileValues> = {
@@ -65,6 +83,10 @@ export const LAYOUT_PROFILES: Record<LayoutProfileName, LayoutProfileValues> = {
     maxDistinctFontSizes: 6,
     maxAlignmentEdges: 10,
     maxDistinctColors: 5,
+    maxSectionHeightRatio: 1.15,
+    minSectionHeightRatio: 0.6,
+    heroFoldRatio: 0.9,
+    maxEdgeImbalancePx: 16,
   },
   dashboard: {
     minWhitespaceRatio: 0.35,
@@ -99,6 +121,10 @@ export type LayoutThresholds = {
   maxDistinctFontSizes?: number;
   maxAlignmentEdges?: number;
   maxDistinctColors?: number;
+  maxSectionHeightRatio?: number;
+  minSectionHeightRatio?: number;
+  heroFoldRatio?: number;
+  maxEdgeImbalancePx?: number;
   severity?: IssueSeverity;
 };
 
@@ -114,7 +140,17 @@ export type ResolvedThreshold = {
 
 export type ResolvedLayoutThresholds = {
   profile: LayoutProfileName;
-} & Record<LayoutThresholdField, ResolvedThreshold>;
+  minWhitespaceRatio: ResolvedThreshold;
+  firstViewportMinWhitespaceRatio: ResolvedThreshold;
+  maxWhitespaceRatio: ResolvedThreshold;
+  maxDistinctFontSizes: ResolvedThreshold;
+  maxAlignmentEdges: ResolvedThreshold;
+  maxDistinctColors: ResolvedThreshold;
+  maxSectionHeightRatio?: ResolvedThreshold;
+  minSectionHeightRatio?: ResolvedThreshold;
+  heroFoldRatio?: ResolvedThreshold;
+  maxEdgeImbalancePx?: ResolvedThreshold;
+};
 
 export interface ResolveLayoutThresholdsOptions {
   /** Profile set on the screen itself. */
@@ -124,13 +160,17 @@ export interface ResolveLayoutThresholdsOptions {
   defaultProfile?: LayoutProfileName;
 }
 
-const LAYOUT_THRESHOLD_FIELDS: readonly LayoutThresholdField[] = [
+export const LAYOUT_THRESHOLD_FIELDS: readonly LayoutThresholdField[] = [
   "minWhitespaceRatio",
   "firstViewportMinWhitespaceRatio",
   "maxWhitespaceRatio",
   "maxDistinctFontSizes",
   "maxAlignmentEdges",
   "maxDistinctColors",
+  "maxSectionHeightRatio",
+  "minSectionHeightRatio",
+  "heroFoldRatio",
+  "maxEdgeImbalancePx",
 ];
 
 /**
@@ -175,17 +215,39 @@ export function resolveLayoutThresholds(
   const resolved: Partial<Record<LayoutThresholdField, ResolvedThreshold>> = {};
   for (const field of LAYOUT_THRESHOLD_FIELDS) {
     const fv = field === "firstViewportMinWhitespaceRatio";
-    resolved[field] =
+    const builtInVal = builtIn[field];
+    const builtInThreshold: ResolvedThreshold | undefined =
+      builtInVal !== undefined
+        ? builtInIsGuardrail
+          ? { value: builtInVal, severity: guardrailSeverity, source: "guardrails" }
+          : { value: builtInVal, severity: "warning", source: "defaults" }
+        : undefined;
+
+    const val =
       fromOverride(field) ??
       fromGuardrails(field) ??
       (fv ? fromOverride("minWhitespaceRatio") : undefined) ??
       (fv ? fromGuardrails("minWhitespaceRatio") : undefined) ??
-      (builtInIsGuardrail
-        ? { value: builtIn[field], severity: guardrailSeverity, source: "guardrails" }
-        : { value: builtIn[field], severity: "warning", source: "defaults" });
+      builtInThreshold;
+
+    if (val !== undefined) {
+      resolved[field] = val;
+    }
   }
 
-  return { profile, ...(resolved as Record<LayoutThresholdField, ResolvedThreshold>) };
+  return {
+    profile,
+    minWhitespaceRatio: resolved.minWhitespaceRatio!,
+    firstViewportMinWhitespaceRatio: resolved.firstViewportMinWhitespaceRatio!,
+    maxWhitespaceRatio: resolved.maxWhitespaceRatio!,
+    maxDistinctFontSizes: resolved.maxDistinctFontSizes!,
+    maxAlignmentEdges: resolved.maxAlignmentEdges!,
+    maxDistinctColors: resolved.maxDistinctColors!,
+    maxSectionHeightRatio: resolved.maxSectionHeightRatio,
+    minSectionHeightRatio: resolved.minSectionHeightRatio,
+    heroFoldRatio: resolved.heroFoldRatio,
+    maxEdgeImbalancePx: resolved.maxEdgeImbalancePx,
+  };
 }
 
 export interface EvaluateLayoutOptions {
@@ -193,6 +255,8 @@ export interface EvaluateLayoutOptions {
   defaultProfile?: LayoutProfileName;
   /** Pre-resolved thresholds; when omitted they are resolved from the arguments. */
   resolvedThresholds?: ResolvedLayoutThresholds;
+  viewport?: "desktop" | "mobile";
+  skipEdgeBalance?: boolean;
 }
 
 function normalizeHexColor(raw: string): string | undefined {
@@ -485,6 +549,8 @@ export function computeLayoutMetrics(layout: MeasuredLayout): LayoutMetrics {
     fontSizes: pageFontSizes.fontSizes,
     edges: pageEdges.edges,
     bands,
+    sections: layout.sections,
+    viewport: layout.viewport,
   };
 }
 
@@ -721,6 +787,111 @@ export function evaluateLayout(
       message: `Distinct text colors (${worstColorsBand.distinctColors}) in band ${worstColorsBand.index} (y: ${worstColorsBand.top}-${worstColorsBand.bottom}) exceeds maximum threshold ${limitText(colors)}.`,
       fix: "Reduce text color variants.",
     });
+  }
+
+  if (metrics.sections && metrics.sections.length > 0) {
+    const viewportMode = options?.viewport ?? "desktop";
+    const isDesktop = viewportMode === "desktop";
+    const firstBand = bands[0];
+    const firstBandHeight =
+      firstBand && firstBand.bottom > firstBand.top
+        ? firstBand.bottom - firstBand.top
+        : 800;
+    const rawHeight = metrics.viewport?.height;
+    const viewportHeight =
+      typeof rawHeight === "number" && Number.isFinite(rawHeight) && rawHeight > 0
+        ? rawHeight
+        : firstBandHeight > 0
+          ? firstBandHeight
+          : 800;
+
+    const rawWidth = metrics.viewport?.width;
+    const viewportWidth =
+      typeof rawWidth === "number" && Number.isFinite(rawWidth) && rawWidth > 0
+        ? rawWidth
+        : 1440;
+
+    // a. hero-fold (checked at desktop and mobile)
+    const heroFold = resolved.heroFoldRatio;
+    if (heroFold !== undefined && metrics.sections.length > 1) {
+      const firstSection = metrics.sections[0]!;
+      const nextSection = metrics.sections[1]!;
+      if (firstSection.id === "hero" && nextSection) {
+        const ratio = nextSection.top / viewportHeight;
+        if (ratio < heroFold.value) {
+          const displayRatio = Math.round(ratio * 100) / 100;
+          issues.push({
+            rule: "hero-fold",
+            severity: heroFold.severity,
+            path: `${path}.sections.${firstSection.id}`,
+            message: `Hero shares the first screen with the next section "${nextSection.id}" (ratio ${displayRatio} is below minimum threshold ${limitText(heroFold)}).`,
+            fix: "Give the hero the first screen alone or move content out of it.",
+          });
+        }
+      }
+    }
+
+    if (isDesktop) {
+      // b. section-height (desktop)
+      const sectionHeight = resolved.maxSectionHeightRatio;
+      if (sectionHeight !== undefined) {
+        for (const section of metrics.sections) {
+          if (section.id === "hero") continue;
+          const ratio = section.height / viewportHeight;
+          if (ratio > sectionHeight.value && ratio <= 3) {
+            const displayRatio = Math.round(ratio * 100) / 100;
+            issues.push({
+              rule: "section-height",
+              severity: sectionHeight.severity,
+              path: `${path}.sections.${section.id}`,
+              message: `Section "${section.id}" height ratio ${displayRatio} exceeds maximum threshold ${limitText(sectionHeight)}.`,
+              fix: "Split it or tighten it to fit one screen.",
+            });
+          }
+        }
+      }
+
+      // c. section-fill (desktop)
+      const sectionFill = resolved.minSectionHeightRatio;
+      if (sectionFill !== undefined) {
+        for (let i = 0; i < metrics.sections.length - 1; i++) {
+          const section = metrics.sections[i]!;
+          if (section.id === "hero") continue;
+          const ratio = section.height / viewportHeight;
+          if (ratio < sectionFill.value) {
+            const displayRatio = Math.round(ratio * 100) / 100;
+            issues.push({
+              rule: "section-fill",
+              severity: sectionFill.severity,
+              path: `${path}.sections.${section.id}`,
+              message: `Section "${section.id}" height ratio ${displayRatio} is below minimum threshold ${limitText(sectionFill)}.`,
+              fix: "Give the section enough content or room to fill most of a screen, or merge it with a neighbour.",
+            });
+          }
+        }
+      }
+
+      // d. edge-balance (desktop)
+      const edgeBalance = resolved.maxEdgeImbalancePx;
+      if (edgeBalance !== undefined && !options?.skipEdgeBalance) {
+        for (const section of metrics.sections) {
+          if (section.contentLeft !== null && section.contentRight !== null) {
+            const leftGap = section.contentLeft;
+            const rightGap = viewportWidth - section.contentRight;
+            const imbalance = Math.abs(leftGap - rightGap);
+            if (imbalance > edgeBalance.value) {
+              issues.push({
+                rule: "edge-balance",
+                severity: edgeBalance.severity,
+                path: `${path}.sections.${section.id}`,
+                message: `Section "${section.id}" edge imbalance (${imbalance}px; left gap ${leftGap}px, right gap ${rightGap}px) exceeds maximum threshold ${limitText(edgeBalance)}.`,
+                fix: "Centre the content column or give both sides the same margin token.",
+              });
+            }
+          }
+        }
+      }
+    }
   }
 
   return issues;

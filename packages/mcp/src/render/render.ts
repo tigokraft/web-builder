@@ -190,6 +190,51 @@ function measureStateClips(): Array<{
 }
 
 /**
+ * Finishes every finite animation and cancels infinite ones so the still frame
+ * shows the end state. Runs after fonts are ready, before screenshot and measuring.
+ */
+export async function settleAnimations(): Promise<void> {
+  if (typeof document.getAnimations !== "function") {
+    return;
+  }
+  for (let round = 0; round < 5; round++) {
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 16);
+      }
+    });
+    let animations: Animation[];
+    try {
+      animations = document.getAnimations();
+    } catch {
+      break;
+    }
+    const running = animations.filter((anim) => anim.playState === "running");
+    if (running.length === 0) {
+      break;
+    }
+    for (const anim of running) {
+      try {
+        const timing = anim.effect?.getTiming?.();
+        const isInfinite =
+          timing?.iterations === Infinity ||
+          (typeof timing?.iterations === "number" &&
+            !Number.isFinite(timing.iterations));
+        if (isInfinite) {
+          anim.cancel();
+        } else {
+          anim.finish();
+        }
+      } catch {
+        // wrap each call so one failing animation does not stop the rest
+      }
+    }
+  }
+}
+
+/**
  * Screenshots each state's content element and reports non-default states whose
  * PNG bytes equal the default state's PNG. Identical bytes imply identical
  * pixels (same Chromium encoder, no timestamps or metadata in the PNG), so the
@@ -452,13 +497,16 @@ export async function renderOnce(
       );
     }
     await page.evaluate(() => document.fonts?.ready);
+    await page.evaluate(settleAnimations);
 
     screenshotBuffer = (await page.screenshot({
       fullPage: true,
       type: "png",
     })) as Buffer;
 
-    layout = await page.evaluate(measureDocument);
+    layout = await page.evaluate(measureDocument, {
+      isComponent: params.isComponent,
+    });
     defects = await page.evaluate(detectTextDefects);
 
     if (params.isComponent) {
@@ -495,6 +543,8 @@ export async function renderTarget(
   const componentsFile = await store.readComponents();
   const screens = await store.readScreens();
   const guardrails = await store.readGuardrails();
+  const landingDeal = await store.readLanding();
+  const skipEdgeBalance = landingDeal?.parts.rhythm === "editorial";
 
   const firstPlatform = project?.platforms[0] ?? "web";
   const defaultProfile =
@@ -735,10 +785,17 @@ export async function renderTarget(
             metrics,
             guardrails?.layout,
             evalPath,
-            {
-              targetKind: doc.isComponent ? "component" : "screen",
-              resolvedThresholds,
-            }
+            doc.isComponent
+              ? {
+                  targetKind: "component",
+                  resolvedThresholds,
+                }
+              : {
+                  targetKind: "screen",
+                  resolvedThresholds,
+                  viewport,
+                  skipEdgeBalance,
+                }
           );
 
           const docGuardrailIssues = targetGuardrailIssues.filter((i) => {

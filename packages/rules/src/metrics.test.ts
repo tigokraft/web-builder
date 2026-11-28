@@ -7,6 +7,7 @@ import {
   LAYOUT_PROFILES,
   type MeasuredLayout,
   type LayoutMetrics,
+  type MeasuredSection,
 } from "./metrics.js";
 
 describe("metrics", () => {
@@ -905,6 +906,529 @@ describe("metrics", () => {
       expect(colorIssue).toBeDefined();
       expect(colorIssue?.message).toContain('profile "marketing"');
       expect(colorIssue?.message).toContain("defaults");
+    });
+  });
+
+  describe("section metrics", () => {
+    const baseMetrics: LayoutMetrics = {
+      whitespaceRatio: 0.5,
+      distinctFontSizes: 2,
+      alignmentEdges: 2,
+      distinctColors: 2,
+      fontSizes: [14, 16],
+      edges: [100, 200],
+      bands: [
+        {
+          index: 0,
+          top: 0,
+          bottom: 800,
+          whitespaceRatio: 0.5,
+          textInkRatio: 0.2,
+          mediaRatio: 0.3,
+          distinctFontSizes: 2,
+          alignmentEdges: 2,
+          distinctColors: 2,
+          fontSizes: [14, 16],
+          edges: [100, 200],
+        },
+      ],
+    };
+
+    it("passes sections through unchanged in computeLayoutMetrics", () => {
+      const sections: MeasuredSection[] = [
+        { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+        { id: "features", top: 800, height: 700, contentLeft: 100, contentRight: 1340 },
+      ];
+      const layout: MeasuredLayout = {
+        viewport: { width: 1440, height: 800 },
+        documentHeight: 1500,
+        elements: [],
+        sections,
+      };
+      const metrics = computeLayoutMetrics(layout);
+      expect(metrics.sections).toBe(sections);
+    });
+
+    describe("hero-fold", () => {
+      it("fires when next section top / viewport height is below heroFoldRatio (0.9)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 700, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const heroIssue = issues.find((i) => i.rule === "hero-fold");
+        expect(heroIssue).toBeDefined();
+        expect(heroIssue?.severity).toBe("warning");
+        expect(heroIssue?.path).toBe("screens/home.sections.hero");
+        expect(heroIssue?.message).toMatch(
+          /hero shares the first screen with the next section/i
+        );
+        expect(heroIssue?.message).toContain("0.88");
+        expect(heroIssue?.message).toContain("defaults");
+        expect(heroIssue?.fix).toBe(
+          "Give the hero the first screen alone or move content out of it."
+        );
+      });
+
+      it("stays silent at boundary (ratio == 0.9)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 720, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "hero-fold")).toBeUndefined();
+      });
+
+      it("is exempt when first section is not hero", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "intro", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 500, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "hero-fold")).toBeUndefined();
+      });
+
+      it("is exempt when there is no next section", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "hero-fold")).toBeUndefined();
+      });
+
+      it("is checked on mobile", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 20, contentRight: 370 },
+            { id: "features", top: 700, height: 800, contentLeft: 20, contentRight: 370 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+          viewport: "mobile",
+        });
+        expect(issues.find((i) => i.rule === "hero-fold")).toBeDefined();
+      });
+    });
+
+    describe("section-height", () => {
+      it("fires when section height exceeds maxSectionHeightRatio (1.15) and <= 3", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 960, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const heightIssue = issues.find((i) => i.rule === "section-height");
+        expect(heightIssue).toBeDefined();
+        expect(heightIssue?.severity).toBe("warning");
+        expect(heightIssue?.path).toBe("screens/home.sections.features");
+        expect(heightIssue?.message).toContain('"features"');
+        expect(heightIssue?.message).toContain("1.2");
+        expect(heightIssue?.message).toContain("defaults");
+        expect(heightIssue?.fix).toBe("Split it or tighten it to fit one screen.");
+      });
+
+      it("rounds section-height ratio in message to two decimals", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 950, contentLeft: 100, contentRight: 1340 }, // 950/800 = 1.1875
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const heightIssue = issues.find((i) => i.rule === "section-height");
+        expect(heightIssue?.message).toContain("1.19");
+      });
+
+      it("stays silent at boundary (ratio == 1.15)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 920, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-height")).toBeUndefined();
+      });
+
+      it("hero is exempt from section-height", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 1200, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 1200, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-height")).toBeUndefined();
+      });
+
+      it("sections taller than 3 viewports skip section-height", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "faq", top: 800, height: 2500, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-height")).toBeUndefined();
+      });
+
+      it("fires when section height is exactly 3 viewports (ratio == 3)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "pricing", top: 800, height: 2400, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-height")).toBeDefined();
+      });
+
+      it("is skipped on mobile", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 960, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+          viewport: "mobile",
+        });
+        expect(issues.find((i) => i.rule === "section-height")).toBeUndefined();
+      });
+    });
+
+    describe("section-fill", () => {
+      it("fires when section height is below minSectionHeightRatio (0.6)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 400, contentLeft: 100, contentRight: 1340 },
+            { id: "footer", top: 1200, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const fillIssue = issues.find((i) => i.rule === "section-fill");
+        expect(fillIssue).toBeDefined();
+        expect(fillIssue?.severity).toBe("warning");
+        expect(fillIssue?.path).toBe("screens/home.sections.features");
+        expect(fillIssue?.message).toContain('"features"');
+        expect(fillIssue?.message).toContain("0.5");
+        expect(fillIssue?.message).toContain("defaults");
+        expect(fillIssue?.fix).toBe(
+          "Give the section enough content or room to fill most of a screen, or merge it with a neighbour."
+        );
+      });
+
+      it("rounds section-fill ratio in message to two decimals", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 450, contentLeft: 100, contentRight: 1340 }, // 450/800 = 0.5625
+            { id: "footer", top: 1250, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const fillIssue = issues.find((i) => i.rule === "section-fill");
+        expect(fillIssue?.message).toContain("0.56");
+      });
+
+      it("stays silent at boundary (ratio == 0.6)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 480, contentLeft: 100, contentRight: 1340 },
+            { id: "footer", top: 1280, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-fill")).toBeUndefined();
+      });
+
+      it("hero is exempt from section-fill", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 400, contentLeft: 100, contentRight: 1340 },
+            { id: "footer", top: 800, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-fill")).toBeUndefined();
+      });
+
+      it("last section is exempt from section-fill", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "footer", top: 800, height: 300, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-fill")).toBeUndefined();
+      });
+
+      it("is skipped on mobile", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 400, contentLeft: 100, contentRight: 1340 },
+            { id: "footer", top: 1200, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+          viewport: "mobile",
+        });
+        expect(issues.find((i) => i.rule === "section-fill")).toBeUndefined();
+      });
+    });
+
+    describe("edge-balance", () => {
+      it("fires when content left and right gaps differ by more than maxEdgeImbalancePx (16)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "features", top: 800, height: 800, contentLeft: 100, contentRight: 1300 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const edgeIssue = issues.find((i) => i.rule === "edge-balance");
+        expect(edgeIssue).toBeDefined();
+        expect(edgeIssue?.severity).toBe("warning");
+        expect(edgeIssue?.path).toBe("screens/home.sections.features");
+        expect(edgeIssue?.message).toContain('"features"');
+        expect(edgeIssue?.message).toContain("left gap 100px");
+        expect(edgeIssue?.message).toContain("right gap 140px");
+        expect(edgeIssue?.message).toContain("defaults");
+        expect(edgeIssue?.fix).toBe(
+          "Centre the content column or give both sides the same margin token."
+        );
+      });
+
+      it("stays silent at boundary (imbalance == 16)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "features", top: 800, height: 800, contentLeft: 100, contentRight: 1324 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "edge-balance")).toBeUndefined();
+      });
+
+      it("skips sections without content (null contentLeft / contentRight)", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "spacer", top: 800, height: 800, contentLeft: null, contentRight: null },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "edge-balance")).toBeUndefined();
+      });
+
+      it("is skipped on mobile", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "features", top: 800, height: 800, contentLeft: 100, contentRight: 1300 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+          viewport: "mobile",
+        });
+        expect(issues.find((i) => i.rule === "edge-balance")).toBeUndefined();
+      });
+
+      it("skips edge-balance when skipEdgeBalance is true, and checks it when omitted or false", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "features", top: 800, height: 800, contentLeft: 100, contentRight: 1300 },
+          ],
+        };
+        const issuesSkipped = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+          skipEdgeBalance: true,
+        });
+        expect(issuesSkipped.find((i) => i.rule === "edge-balance")).toBeUndefined();
+
+        const issuesNormal = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issuesNormal.find((i) => i.rule === "edge-balance")).toBeDefined();
+      });
+    });
+
+    describe("profile and guardrail overrides", () => {
+      it("dashboard profile runs none of the section metrics", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 1200, contentLeft: 100, contentRight: 1300 },
+            { id: "features", top: 500, height: 300, contentLeft: 100, contentRight: 1300 },
+            { id: "footer", top: 800, height: 800, contentLeft: 100, contentRight: 1300 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "dashboard",
+        });
+        expect(
+          issues.filter((i) =>
+            ["hero-fold", "section-height", "section-fill", "edge-balance"].includes(i.rule)
+          )
+        ).toHaveLength(0);
+      });
+
+      it("guardrails override changes the value and makes it an error with source guardrails", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 1000, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(
+          metrics,
+          { maxSectionHeightRatio: 1.2 },
+          "screens/home",
+          { defaultProfile: "marketing" }
+        );
+        const heightIssue = issues.find((i) => i.rule === "section-height");
+        expect(heightIssue).toBeDefined();
+        expect(heightIssue?.severity).toBe("error");
+        expect(heightIssue?.message).toContain("guardrails");
+        expect(heightIssue?.message).toContain("1.2");
+      });
+    });
+
+    describe("viewport fallbacks in section checks", () => {
+      it("falls back to first band height when metrics.viewport is missing", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          bands: [
+            {
+              ...baseMetrics.bands![0]!,
+              top: 0,
+              bottom: 1000,
+            },
+          ],
+          sections: [
+            { id: "hero", top: 0, height: 1000, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 1000, height: 1100, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        expect(issues.find((i) => i.rule === "section-height")).toBeUndefined();
+      });
+
+      it("falls back to first band height and 1440 width when viewport dimensions are 0 or less", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          viewport: { width: 0, height: 0 },
+          bands: [
+            {
+              ...baseMetrics.bands![0]!,
+              top: 0,
+              bottom: 800,
+            },
+          ],
+          sections: [
+            { id: "features", top: 800, height: 800, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        // 1440 width fallback means leftGap (100) == rightGap (1440 - 1340 = 100), so no edge-balance issue
+        expect(issues.find((i) => i.rule === "edge-balance")).toBeUndefined();
+      });
+
+      it("falls back to 800 height and 1440 width when viewport is missing and bands have no height", () => {
+        const metrics: LayoutMetrics = {
+          ...baseMetrics,
+          viewport: undefined,
+          bands: [],
+          sections: [
+            { id: "hero", top: 0, height: 800, contentLeft: 100, contentRight: 1340 },
+            { id: "features", top: 800, height: 960, contentLeft: 100, contentRight: 1340 },
+          ],
+        };
+        const issues = evaluateLayout(metrics, undefined, "screens/home", {
+          defaultProfile: "marketing",
+        });
+        const heightIssue = issues.find((i) => i.rule === "section-height");
+        expect(heightIssue).toBeDefined();
+        expect(heightIssue?.message).toContain("1.2");
+      });
     });
   });
 });
