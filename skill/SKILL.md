@@ -123,7 +123,7 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 ## Reviews
 
-- `await_review` blocks until the user presses "Send to agent" on the canvas.
+- `await_review` blocks until the user presses Approve or Request changes on the canvas.
 - When `await_review` returns pending, call `await_review` again.
 - After a changes decision, call `get_feedback` before editing and again right before calling `await_review`; reply to every open thread with `reply_comment`.
 - `await_review` refuses to open a gate while user comments are unanswered and lists them.
