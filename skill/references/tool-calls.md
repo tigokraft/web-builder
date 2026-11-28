@@ -91,6 +91,27 @@ Save guardrails during stage 3 (Guardrails).
 }
 ```
 
+## landing_deal
+
+Deal landing parts during stage 3 (Guardrails) after `project_set` has a brief kind. Avoids options dealt to recent projects of the same kind and stores the deal in `design/landing.json`. When an inspiration trait or guardrail rules a dealt option out, pass `veto` with `part` and `reason` to deal that part again.
+
+```json
+{}
+```
+
+Veto an option:
+
+```json
+{
+  "veto": [
+    {
+      "part": "button",
+      "reason": "Guardrails cap radius at 4px; solid-pill needs full rounding"
+    }
+  ]
+}
+```
+
 ## fonts_search
 
 Search the curated catalog (about 100 open-licensed Google Fonts families) during stage 4 (Fonts). All parameters are optional. `class` is one of `humanist-sans`, `geometric-sans`, `neo-grotesque`, `grotesque`, `transitional-serif`, `old-style-serif`, `didone`, `slab-serif`, `glyphic`, `mono`, `display`, `script`. `role` is one of `text`, `ui`, `display`, `mono`, `data`. `voice` tags: `neutral`, `technical`, `friendly`, `editorial`, `elegant`, `warm`, `playful`, `authoritative`, `calm`, `bold`, `retro`, `literary`, `geometric`, `humanist`. Entries carry `id`, `family`, `class`, `roles`, `voice`, `weightRange`, `hasItalic`, `xHeightRatio`, `axes`, and `notes`.

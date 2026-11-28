@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CommentSchema, type GuardrailsFile, type LayoutMetrics, type Review } from "@design-agent/rules";
+import { CommentSchema, LANDING_PART_NAMES, type GuardrailsFile, type LandingDeal, type LayoutMetrics, type Review } from "@design-agent/rules";
 import type { CaptureOptions, CaptureResult } from "./capture/index.js";
 import { startHttpServer } from "./http.js";
 import { versionHash } from "./render/hash.js";
@@ -18,6 +18,7 @@ import { addImageInspiration, setInspirationRegions } from "./inspiration.js";
 import type { FetchFontSources } from "./fonts/source.js";
 import { interSubset, interVariant } from "./fonts/testfont.js";
 import { fakeLoadIconSet } from "./icons/fixtures.js";
+import { readLandingHistory } from "./landing-history.js";
 
 async function waitForPendingReview(
   reviews: ReviewService,
@@ -177,6 +178,7 @@ describe("design-agent MCP server", () => {
       capture: (opts) => mockCapture(opts),
       fontCatalog: fixtureCatalog,
       downloadFonts: fakeDownloadFonts,
+      landingHistoryPath: path.join(tempDir, "landing-history.json"),
     });
 
     [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -201,6 +203,7 @@ describe("design-agent MCP server", () => {
       "inspiration_add",
       "inspiration_get",
       "guardrails_set",
+      "landing_deal",
       "fonts_search",
       "fonts_pair",
       "fonts_set",
@@ -808,6 +811,7 @@ describe("design-agent MCP server", () => {
       getCanvasUrl: async () => "http://localhost:4777",
       capture: (opts) => mockCapture(opts),
       captureWaitMs: 50,
+      landingHistoryPath: path.join(tempDir, "landing-history.json"),
     });
     const [cTransport, sTransport] = InMemoryTransport.createLinkedPair();
     const slowClient = new Client({
@@ -2379,7 +2383,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(30);
+      expect(listResult.tools.length).toBe(31);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];
@@ -2555,6 +2559,7 @@ describe("design-agent MCP server", () => {
         getCanvasUrl: async () => "http://localhost:4777",
         capture: (opts) => mockCapture(opts),
         renderTarget: stub,
+        landingHistoryPath: path.join(tempDir, "landing-history.json"),
       });
       const [cTransport, sTransport] = InMemoryTransport.createLinkedPair();
       const testClient = new Client({ name: "render-test-client", version: "1.0.0" });
@@ -3210,6 +3215,7 @@ describe("design-agent MCP server fonts", () => {
       getCanvasUrl: async () => "http://localhost:4777",
       fontCatalog: fixtureCatalog,
       downloadFonts: (...args) => downloadFonts(...args),
+      landingHistoryPath: path.join(tempDir, "landing-history.json"),
       ...extra,
     });
     const [clientTransport, serverTransport] =
@@ -3722,6 +3728,7 @@ describe("design-agent MCP server font customization", () => {
       fontCatalog: fixtureCatalog,
       downloadFonts: fakeDownloadFonts,
       fetchFontSources: fetchSources,
+      landingHistoryPath: path.join(tempDir, "landing-history.json"),
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     client = new Client({ name: "test-client", version: "1.0.0" });
@@ -3970,6 +3977,7 @@ describe("design-agent MCP server icons", () => {
       fontCatalog: fixtureCatalog,
       downloadFonts: fakeDownloadFonts,
       loadIconSet: fakeLoadIconSet(),
+      landingHistoryPath: path.join(tempDir, "landing-history.json"),
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     client = new Client({ name: "test-client", version: "1.0.0" });
@@ -4029,5 +4037,499 @@ describe("design-agent MCP server icons", () => {
 
     const plain = await client.callTool({ name: "icons_add", arguments: { names: "magnifying-glass" } });
     expect(jsonOf(plain)["total"]).toBe(3);
+  });
+
+  it("after an approved guardrails review, calling landing_deal with a veto makes the fonts gate refuse", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Landing Gate Test",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    await client.callTool({
+      name: "landing_deal",
+      arguments: {},
+    });
+
+    await setAndApproveGuardrails(client, reviews);
+
+    const fontsRes = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Initial typography.",
+      },
+    });
+    expect(fontsRes.isError).toBeFalsy();
+
+    const vetoRes = await client.callTool({
+      name: "landing_deal",
+      arguments: {
+        veto: [{ part: "button", reason: "Radius conflict with button style" }],
+      },
+    });
+    expect(vetoRes.isError).toBeFalsy();
+
+    const reviewRes = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "fonts" },
+    });
+    expect(reviewRes.isError).toBe(true);
+    const content = reviewRes.content[0] as { text: string };
+    expect(content.text).toContain("guardrails are not approved");
+
+    const fontsSetRes = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Re-set typography.",
+      },
+    });
+    expect(fontsSetRes.isError).toBe(true);
+    const fontsSetContent = fontsSetRes.content[0] as { text: string };
+    expect(fontsSetContent.text).toContain("guardrails changed after approval");
+  });
+});
+
+describe("landing_deal", () => {
+  let tempDir: string;
+  let tempHistoryDir: string;
+  let historyPath: string;
+  let store: DesignStore;
+  let reviews: ReviewService;
+  let client: Client;
+  const fixedRng = (): number => 0;
+
+  function textOf(res: Awaited<ReturnType<Client["callTool"]>>): string {
+    const content = res.content as Array<{ text: string }>;
+    return content[0]?.text ?? "";
+  }
+
+  function parseData(res: Awaited<ReturnType<Client["callTool"]>>): {
+    deal: LandingDeal;
+    descriptions: Record<string, string>;
+  } {
+    const text = textOf(res);
+    const jsonStr = text.slice(text.indexOf("\n\n") + 2);
+    return JSON.parse(jsonStr) as {
+      deal: LandingDeal;
+      descriptions: Record<string, string>;
+    };
+  }
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-mcp-landing-")
+    );
+    tempHistoryDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-mcp-landing-hist-")
+    );
+    historyPath = path.join(tempHistoryDir, "landing-history.json");
+    store = new DesignStore(tempDir);
+    reviews = new ReviewService(store);
+    const server = createServer({
+      store,
+      reviews,
+      getCanvasUrl: async () => "http://localhost:4777",
+      landingHistoryPath: historyPath,
+      landingRng: fixedRng,
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([
+      client.connect(clientTransport),
+      server.connect(serverTransport),
+    ]);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+    await fsPromises.rm(tempHistoryDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  it("landing_deal refused without a brief", async () => {
+    const res = await client.callTool({
+      name: "landing_deal",
+      arguments: {},
+    });
+    expect(res.isError).toBe(true);
+    const text = textOf(res);
+    expect(text).toContain("project_set");
+    expect(text).toContain("brief.kind");
+  });
+
+  it("deals all six parts and writes design/landing.json and a history entry", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "SaaS",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    const res = await client.callTool({
+      name: "landing_deal",
+      arguments: {},
+    });
+    expect(res.isError).toBeFalsy();
+
+    const text = textOf(res);
+    for (const part of LANDING_PART_NAMES) {
+      expect(text).toContain(part);
+    }
+
+    const data = parseData(res);
+    expect(data.deal.kind).toBe("software");
+    for (const part of LANDING_PART_NAMES) {
+      expect(typeof data.deal.parts[part]).toBe("string");
+      expect(data.deal.parts[part]?.length).toBeGreaterThan(0);
+      expect(typeof data.descriptions[part]).toBe("string");
+      expect(data.descriptions[part]?.length).toBeGreaterThan(0);
+    }
+
+    const savedDeal = await store.readLanding();
+    expect(savedDeal).toEqual(data.deal);
+
+    const history = await readLandingHistory(historyPath);
+    expect(history).toHaveLength(1);
+    const entry = history[0];
+    expect(entry).toBeDefined();
+    const expectedProject = await fsPromises
+      .realpath(store.designDir)
+      .catch(() => path.resolve(store.designDir));
+    expect(entry?.project).toBe(expectedProject);
+    expect(entry?.kind).toBe("software");
+    expect(entry?.parts).toEqual(data.deal.parts);
+    expect(entry?.dealtAt).toBe(data.deal.dealtAt);
+  });
+
+  it("a veto replaces only that part and records the reason", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "SaaS",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    const firstRes = await client.callTool({
+      name: "landing_deal",
+      arguments: {},
+    });
+    expect(firstRes.isError).toBeFalsy();
+    const firstData = parseData(firstRes);
+    const firstButton = firstData.deal.parts.button;
+
+    const vetoRes = await client.callTool({
+      name: "landing_deal",
+      arguments: {
+        veto: [
+          {
+            part: "button",
+            reason: "Guardrails require outline button",
+          },
+        ],
+      },
+    });
+    expect(vetoRes.isError).toBeFalsy();
+    const vetoData = parseData(vetoRes);
+
+    expect(vetoData.deal.parts.button).not.toBe(firstButton);
+    expect(vetoData.deal.parts.hero).toBe(firstData.deal.parts.hero);
+    expect(vetoData.deal.parts.nav).toBe(firstData.deal.parts.nav);
+    expect(vetoData.deal.parts.footer).toBe(firstData.deal.parts.footer);
+    expect(vetoData.deal.parts.close).toBe(firstData.deal.parts.close);
+    expect(vetoData.deal.parts.rhythm).toBe(firstData.deal.parts.rhythm);
+
+    expect(vetoData.deal.vetoes).toHaveLength(1);
+    const vetoRecord = vetoData.deal.vetoes[0];
+    expect(vetoRecord?.part).toBe("button");
+    expect(vetoRecord?.option).toBe(firstButton);
+    expect(vetoRecord?.reason).toBe("Guardrails require outline button");
+
+    const saved = await store.readLanding();
+    expect(saved?.parts.button).toBe(vetoData.deal.parts.button);
+    const history = await readLandingHistory(historyPath);
+    expect(history).toHaveLength(1);
+    expect(history[0]?.parts.button).toBe(vetoData.deal.parts.button);
+  });
+
+  it("a veto with no current deal is refused", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "SaaS",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    const res = await client.callTool({
+      name: "landing_deal",
+      arguments: {
+        veto: [{ part: "button", reason: "Cannot veto yet" }],
+      },
+    });
+    expect(res.isError).toBe(true);
+    const text = textOf(res);
+    expect(text).toContain('Cannot veto part "button" with no current deal');
+  });
+
+  it("vetoing every option of a part is refused with the part named", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "SaaS",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    await client.callTool({ name: "landing_deal", arguments: {} });
+
+    for (let i = 0; i < 3; i++) {
+      const res = await client.callTool({
+        name: "landing_deal",
+        arguments: {
+          veto: [{ part: "button", reason: `Veto round ${i + 1}` }],
+        },
+      });
+      expect(res.isError).toBeFalsy();
+    }
+
+    const failedRes = await client.callTool({
+      name: "landing_deal",
+      arguments: {
+        veto: [{ part: "button", reason: "Final veto" }],
+      },
+    });
+    expect(failedRes.isError).toBe(true);
+    const text = textOf(failedRes);
+    expect(text).toContain('All options for part "button" are vetoed');
+    expect(text).toContain("button");
+  });
+
+  it("a second project of the same kind avoids the first project's options", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "Project 1",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+    const res1 = await client.callTool({ name: "landing_deal", arguments: {} });
+    expect(res1.isError).toBeFalsy();
+    const data1 = parseData(res1);
+
+    const tempDir2 = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-mcp-p2-")
+    );
+    try {
+      const store2 = new DesignStore(tempDir2);
+      const reviews2 = new ReviewService(store2);
+      const server2 = createServer({
+        store: store2,
+        reviews: reviews2,
+        getCanvasUrl: async () => "http://localhost:4777",
+        landingHistoryPath: historyPath,
+        landingRng: fixedRng,
+      });
+      const [cTransport2, sTransport2] = InMemoryTransport.createLinkedPair();
+      const client2 = new Client({ name: "test-client-2", version: "1.0.0" });
+      await Promise.all([
+        client2.connect(cTransport2),
+        server2.connect(sTransport2),
+      ]);
+
+      try {
+        await client2.callTool({
+          name: "project_set",
+          arguments: {
+            name: "Project 2",
+            platforms: ["web"],
+            brief: {
+              kind: "software",
+              trade: "analytics",
+              audience: "analysts",
+            },
+          },
+        });
+        const res2 = await client2.callTool({
+          name: "landing_deal",
+          arguments: {},
+        });
+        expect(res2.isError).toBeFalsy();
+        const data2 = parseData(res2);
+
+        for (const part of LANDING_PART_NAMES) {
+          expect(data2.deal.parts[part]).not.toBe(data1.deal.parts[part]);
+        }
+
+        const history = await readLandingHistory(historyPath);
+        expect(history).toHaveLength(2);
+        const expectedProject1 = await fsPromises
+          .realpath(store.designDir)
+          .catch(() => path.resolve(store.designDir));
+        const expectedProject2 = await fsPromises
+          .realpath(store2.designDir)
+          .catch(() => path.resolve(store2.designDir));
+        expect(history.map((e) => e.project)).toContain(expectedProject1);
+        expect(history.map((e) => e.project)).toContain(expectedProject2);
+      } finally {
+        await client2.close();
+      }
+    } finally {
+      await fsPromises.rm(tempDir2, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    }
+  });
+
+  it("after an approved guardrails review, calling landing_deal with a veto makes the fonts gate refuse", async () => {
+    await client.callTool({
+      name: "project_set",
+      arguments: {
+        name: "SaaS App",
+        platforms: ["web"],
+        brief: { kind: "software", trade: "crm", audience: "teams" },
+      },
+    });
+
+    await client.callTool({
+      name: "landing_deal",
+      arguments: {},
+    });
+
+    await setAndApproveGuardrails(client, reviews);
+
+    const fontsSetRes = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Clean fonts.",
+      },
+    });
+    expect(fontsSetRes.isError).toBeFalsy();
+
+    const vetoRes = await client.callTool({
+      name: "landing_deal",
+      arguments: {
+        veto: [{ part: "button", reason: "Button style changed" }],
+      },
+    });
+    expect(vetoRes.isError).toBeFalsy();
+
+    const fontsGateRes = await client.callTool({
+      name: "await_review",
+      arguments: { gate: "fonts" },
+    });
+    expect(fontsGateRes.isError).toBe(true);
+    const text = (fontsGateRes.content as Array<{ text: string }>)[0]?.text ?? "";
+    expect(text).toContain('Cannot open review gate "fonts": guardrails are not approved');
+
+    const fontsSetAfterVeto = await client.callTool({
+      name: "fonts_set",
+      arguments: {
+        heading: "inter",
+        body: "inter",
+        rationale: "Clean fonts.",
+      },
+    });
+    expect(fontsSetAfterVeto.isError).toBe(true);
+    const fontsSetText =
+      (fontsSetAfterVeto.content as Array<{ text: string }>)[0]?.text ?? "";
+    expect(fontsSetText).toContain("guardrails changed after approval");
+  });
+
+  it("a history write failure still returns the deal when landingHistoryPath parent is a regular file", async () => {
+    const regularFile = path.join(tempDir, "file-not-dir.json");
+    await fsPromises.writeFile(regularFile, "not a directory", "utf-8");
+    const badHistoryPath = path.join(regularFile, "landing-history.json");
+
+    const badStore = new DesignStore(
+      await fsPromises.mkdtemp(
+        path.join(os.tmpdir(), "design-agent-mcp-bad-hist-")
+      )
+    );
+    try {
+      const badReviews = new ReviewService(badStore);
+      const badServer = createServer({
+        store: badStore,
+        reviews: badReviews,
+        getCanvasUrl: async () => "http://localhost:4777",
+        landingHistoryPath: badHistoryPath,
+        landingRng: fixedRng,
+      });
+      const [cTransport, sTransport] = InMemoryTransport.createLinkedPair();
+      const testClient = new Client({
+        name: "test-client-bad-hist",
+        version: "1.0.0",
+      });
+      await Promise.all([
+        testClient.connect(cTransport),
+        badServer.connect(sTransport),
+      ]);
+
+      try {
+        await testClient.callTool({
+          name: "project_set",
+          arguments: {
+            name: "SaaS Fail Hist",
+            platforms: ["web"],
+            brief: { kind: "software", trade: "crm", audience: "teams" },
+          },
+        });
+
+        const res = await testClient.callTool({
+          name: "landing_deal",
+          arguments: {},
+        });
+
+        expect(res.isError).toBeFalsy();
+        const data = parseData(res);
+        expect(data.deal).toBeDefined();
+        expect(data.deal.kind).toBe("software");
+
+        const savedDeal = await badStore.readLanding();
+        expect(savedDeal).toEqual(data.deal);
+
+        const text = textOf(res);
+        expect(text).toContain("Dealt landing parts:");
+        expect(text).toContain("History could not be updated");
+      } finally {
+        await testClient.close();
+      }
+    } finally {
+      await fsPromises.rm(badStore.root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    }
   });
 });

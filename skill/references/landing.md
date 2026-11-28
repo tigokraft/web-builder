@@ -24,9 +24,13 @@ Mark embedded product UI (sample rows, sample names, sample numbers) with the `d
 | `close` | yes | How do I start? |
 
 ### Hero options
-- Real product UI built from the kit, populated with representative data and active controls. Never a stock photograph.
-- Value proposition and primary action on the left, interactive demo workflow on the right.
-- Live canvas viewport showing the core workspace and tool panels in use.
+
+| Option | What the first screen shows |
+| :--- | :--- |
+| `ui-full` | The product UI fills the first screen under a one-line headline. |
+| `split-ui` | Headline and one action on the left, the live product UI on the right. |
+| `ui-detail` | One cropped detail of the UI at large scale beside a short headline. |
+| `ui-sequence` | Headline over three UI states in a row, one task from start to finish. |
 
 ## product
 
@@ -42,9 +46,13 @@ Mark embedded product UI (sample rows, sample names, sample numbers) with the `d
 | `close` | yes | How do I order? |
 
 ### Hero options
-- Physical product presentation with primary material callouts and prominent order action.
-- Split view pairing the full object silhouette with an exploded construction detail.
-- Direct angle view focusing on scale, tactile controls, and finish.
+
+| Option | What the first screen shows |
+| :--- | :--- |
+| `object` | The product large on a plain ground with its name and price. |
+| `in-use` | The product in use, in its place, with the headline over the image. |
+| `material` | A close-up of material or detail beside the headline. |
+| `split-buy` | The product on the left, price and buy action on the right. |
 
 ## service
 
@@ -60,9 +68,13 @@ Mark embedded product UI (sample rows, sample names, sample numbers) with the `d
 | `contact` | yes | How do I reach you? |
 
 ### Hero options
-- Statement of service offering and target client alongside an interactive booking form.
-- Outcome summary with clear turnaround figures and an intake contact action.
-- Deliverable overview showing sample output alongside the primary consultation button.
+
+| Option | What the first screen shows |
+| :--- | :--- |
+| `portrait` | Headline beside a portrait of the people who do the work. |
+| `result` | A finished job fills the screen under the headline. |
+| `split-book` | Headline on the left, booking or contact panel on the right. |
+| `statement` | A large type statement of what you do and for whom, with the contact line and no image. |
 
 ## place
 
@@ -78,9 +90,13 @@ Mark embedded product UI (sample rows, sample names, sample numbers) with the `d
 | `close` | no | How do I book or visit? |
 
 ### Hero options
-- Interior atmosphere view with current opening status and address badge.
-- Split layout showing the interior space next to today's specials board.
-- Entrance view with transit directions, weekly schedule badge, and reservation action.
+
+| Option | What the first screen shows |
+| :--- | :--- |
+| `room` | The interior fills the screen with the name, today's hours and the address. |
+| `street` | The entrance or street view with the address and directions. |
+| `menu-first` | Today's menu or offer leads, with a strip of photographs. |
+| `map-first` | Map, address and hours lead, with one photograph. |
 
 ## game
 
@@ -96,9 +112,70 @@ Mark embedded product UI (sample rows, sample names, sample numbers) with the `d
 | `close` | yes | How do I get it or wishlist it? |
 
 ### Hero options
-- Direct gameplay capture with active HUD elements, platform badges, and wishlist button.
-- In-engine scene highlighting the main character and core mechanic alongside release platforms.
-- Playable moment or gameplay clip viewport framed by key art and store links.
+
+| Option | What the first screen shows |
+| :--- | :--- |
+| `key-art` | Key art fills the screen with the logo and store buttons. |
+| `gameplay` | A gameplay capture or looping clip leads, with the logo over it. |
+| `character` | The main character over world art, with the logo and platforms. |
+| `split-store` | Gameplay on the left, platforms and wishlist on the right. |
+
+## Dealt parts
+
+At the guardrails stage, call `landing_deal` after `project_set` has a brief kind. The server deals one option per part (`hero`, `nav`, `footer`, `close`, `rhythm`, `button`), avoids options dealt to recent projects of the same kind, and stores the deal in `design/landing.json`.
+
+When an inspiration trait or a guardrail rules a dealt option out, call `landing_deal` with `veto`, a list of `part` and `reason`. The server deals that part again and shows the reason to the reviewer.
+
+The `guardrails` gate approves the deal with the guardrails. Dealing again after approval needs a new approval.
+
+At the kit stage, build the dealt `hero`, `nav`, `footer`, `close`, and `button` as components whose root carries `data-part` with the part name and `data-option` with the dealt option id.
+
+Marketing screens use those components, keep their `data-part` and `data-option` attributes, and set `data-rhythm` with the dealt rhythm on the screen root. `validate` returns `landing-deal` errors when a part differs from the deal, a marketing screen lacks `nav` or `footer` (the hero part is required only on a screen that has a hero section (data-section hero), so secondary marketing pages such as pricing need no dealt hero; `close` when it has a close or contact section), lacks the dealt `data-rhythm`, or the project has no deal.
+
+### nav
+
+| Option | What it looks like |
+| :--- | :--- |
+| `bar-left` | Logo on the left, links on the right, one action at the end. |
+| `bar-split` | Logo centred, links split on either side. |
+| `minimal` | Logo and one action; other links behind a menu button. |
+| `rail` | A vertical rail on the left edge at desktop, a top bar at mobile. |
+
+### footer
+
+| Option | What it looks like |
+| :--- | :--- |
+| `columns` | Link columns with the legal line under them. |
+| `single-line` | One row with the name, the legal line and a few links. |
+| `wordmark` | An oversized wordmark with contact details. |
+| `contact-card` | Address, hours and contact as a card; links come second. |
+
+### close
+
+| Option | What it looks like |
+| :--- | :--- |
+| `action-band` | A full-width band with one line and one action. |
+| `inline-form` | The signup, booking or order form inline on the page. |
+| `contact-split` | Contact details on one side, a map or form on the other. |
+| `last-answer` | A last answer to the most common doubt, then one action. |
+
+### rhythm
+
+| Option | What it looks like |
+| :--- | :--- |
+| `alternating` | Text and media swap sides section by section. |
+| `centred` | Every section in one centred column. |
+| `editorial` | Asymmetric columns with a wide margin for labels. |
+| `bands` | Sections sit on alternating background bands. |
+
+### button
+
+| Option | What it looks like |
+| :--- | :--- |
+| `solid-pill` | Solid fill, fully rounded. |
+| `solid-square` | Solid fill, corners from the radius token. |
+| `outline` | Border only, filled on hover. |
+| `text-arrow` | Text with an arrow, no box. |
 
 ## Brief
 

@@ -16,6 +16,8 @@ import type {
   GuardrailsFile,
   Inspiration,
   Issue,
+  LandingDeal,
+  LandingPartName,
   LayoutMetrics,
   ProjectFile,
   Review,
@@ -29,12 +31,15 @@ import {
   CritiqueSchema,
   CustomSetSpecSchema,
   CustomizeOperationsSchema,
+  dealLanding,
   bodyTextWeight,
   FontClassSchema,
   FontRoleSchema,
   FontVoiceSchema,
   GuardrailsFileSchema,
   InspirationKindSchema,
+  LANDING_PART_NAMES,
+  partOptions,
   PlatformSchema,
   ReviewGateSchema,
   StageSchema,
@@ -83,6 +88,11 @@ import {
   startUrlInspiration,
 } from "./inspiration.js";
 import { cropPng, suggestColors } from "./image/index.js";
+import {
+  defaultLandingHistoryPath,
+  readLandingHistory,
+  upsertLandingHistory,
+} from "./landing-history.js";
 export { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 
 
@@ -98,6 +108,8 @@ export interface ServerContext {
   fetchFontSources?: FetchFontSources;
   loadIconSet?: LoadIconSet;
   loadLogoSet?: LoadLogoSet;
+  landingHistoryPath?: string;
+  landingRng?: () => number;
 }
 
 export function isRecord(val: unknown): val is Record<string, unknown> {
@@ -324,6 +336,8 @@ export function createServer({
   fetchFontSources: fetchSources = fetchFontSources,
   loadIconSet = createIconSource(),
   loadLogoSet = createLogoSource(),
+  landingHistoryPath = defaultLandingHistoryPath(),
+  landingRng = Math.random,
 }: ServerContext): McpServer {
   const catalogFamilies = (): FontRecord[] =>
     (fontCatalog ?? getFontCatalog()).families;
@@ -765,6 +779,124 @@ export function createServer({
   );
 
   server.registerTool(
+    "landing_deal",
+    {
+      title: "Deal Landing Parts",
+      description:
+        'Deal one option per landing part (hero, nav, footer, close, rhythm, button) for the brief\'s kind, avoiding options dealt to recent projects of the same kind. Call at the guardrails stage after project_set has a brief. Pass veto with part and reason to deal a part again when an inspiration trait or guardrail rules its option out.\nExample: {}\nExample: {"veto": [{"part": "button", "reason": "Guardrail requires an outline button"}]}',
+      inputSchema: {
+        veto: z
+          .array(
+            z.object({
+              part: z
+                .enum(LANDING_PART_NAMES)
+                .describe("Landing part to veto and re-deal"),
+              reason: z
+                .string()
+                .min(1)
+                .describe("Reason the dealt option is ruled out"),
+            })
+          )
+          .optional()
+          .describe(
+            "Optional vetoes to re-deal specific parts ruled out by inspiration traits or guardrails"
+          ),
+      },
+    },
+    async (args) => {
+      try {
+        const project = await store.readProject();
+        const kind = project?.brief?.kind;
+        if (!kind) {
+          return formatError(
+            "No brief kind configured. Call project_set with brief.kind before calling landing_deal."
+          );
+        }
+
+        const current = await store.readLanding();
+        const history = await readLandingHistory(landingHistoryPath);
+        let projectPath: string;
+        try {
+          projectPath = await fsPromises.realpath(store.designDir);
+        } catch {
+          projectPath = path.resolve(store.designDir);
+        }
+        const now = new Date().toISOString();
+
+        let deal: LandingDeal;
+        try {
+          deal = dealLanding({
+            kind,
+            history,
+            project: projectPath,
+            current: current ?? undefined,
+            veto: args.veto,
+            rng: landingRng,
+            now,
+          });
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : String(err);
+          return formatError(message);
+        }
+
+        await store.writeLanding(deal);
+        let historyError: string | null = null;
+        try {
+          await upsertLandingHistory(landingHistoryPath, {
+            project: projectPath,
+            kind: deal.kind,
+            parts: deal.parts,
+            dealtAt: deal.dealtAt,
+          });
+        } catch (err: unknown) {
+          historyError = err instanceof Error ? err.message : String(err);
+        }
+
+        const descriptions: Record<LandingPartName, string> = {
+          hero:
+            partOptions("hero", kind).find((o) => o.id === deal.parts.hero)
+              ?.description ?? "",
+          nav:
+            partOptions("nav", kind).find((o) => o.id === deal.parts.nav)
+              ?.description ?? "",
+          footer:
+            partOptions("footer", kind).find((o) => o.id === deal.parts.footer)
+              ?.description ?? "",
+          close:
+            partOptions("close", kind).find((o) => o.id === deal.parts.close)
+              ?.description ?? "",
+          rhythm:
+            partOptions("rhythm", kind).find((o) => o.id === deal.parts.rhythm)
+              ?.description ?? "",
+          button:
+            partOptions("button", kind).find((o) => o.id === deal.parts.button)
+              ?.description ?? "",
+        };
+
+        const summaryParts = LANDING_PART_NAMES.map(
+          (part) => `${part}: ${deal.parts[part]}`
+        ).join(", ");
+        let summary = `Dealt landing parts: ${summaryParts}.`;
+        if (historyError) {
+          const errText = historyError.endsWith(".")
+            ? historyError
+            : `${historyError}.`;
+          summary += ` History could not be updated: ${errText}`;
+        }
+
+        return formatResult(summary, {
+          deal,
+          ...deal,
+          descriptions,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to deal landing parts: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
     "fonts_search",
     {
       title: "Search Fonts",
@@ -1002,7 +1134,8 @@ export function createServer({
             'Call await_review with gate "guardrails".'
           );
         }
-        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails)) {
+        const landing = await store.readLanding();
+        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)) {
           return formatError(
             'Cannot set fonts: guardrails changed after approval; call await_review with gate guardrails.',
             [],
@@ -1770,7 +1903,8 @@ export function createServer({
           );
         }
 
-        const currentGuardrailsHash = guardrailsHash(guardrails);
+        const landing = await store.readLanding();
+        const currentGuardrailsHash = guardrailsHash(guardrails, landing);
         const commentsFile = await store.readComments();
         const latestGuardrailsReview = findLatestSubmittedReview(
           commentsFile.reviews,
@@ -2327,7 +2461,8 @@ export function createServer({
               "Call guardrails_set first to configure guardrails before requesting review."
             );
           }
-          subjectHash = guardrailsHash(guardrails);
+          const landing = await store.readLanding();
+          subjectHash = guardrailsHash(guardrails, landing);
         }
 
         if (args.gate === "fonts") {
@@ -2344,10 +2479,11 @@ export function createServer({
             (await store.readComments()).reviews,
             "guardrails"
           );
+          const landing = await store.readLanding();
           if (
             !guardrails ||
             guardrailsReview?.decision !== "approved" ||
-            guardrailsReview.subjectHash !== guardrailsHash(guardrails)
+            guardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)
           ) {
             return formatError(
               'Cannot open review gate "fonts": guardrails are not approved. Call await_review with gate "guardrails".',

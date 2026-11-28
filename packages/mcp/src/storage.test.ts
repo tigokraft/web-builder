@@ -6,6 +6,7 @@ import type {
   CommentsFile,
   Component,
   Inspiration,
+  LandingDeal,
   ProjectFile,
   TokensFile,
 } from "@design-agent/rules";
@@ -50,6 +51,7 @@ describe("DesignStore", () => {
     expect(await store.readComponents()).toEqual({ components: [] });
     expect(await store.readComments()).toEqual({ comments: [], reviews: [] });
     expect(await store.readScreens()).toEqual([]);
+    expect(await store.readLanding()).toBeNull();
   });
 
   it("storage round-trips every file", async () => {
@@ -152,6 +154,30 @@ describe("DesignStore", () => {
     };
     await store.writeComments(comments);
     expect(await store.readComments()).toEqual(comments);
+
+    // 5. LandingDeal
+    const deal: LandingDeal = {
+      kind: "software",
+      parts: {
+        hero: "ui-full",
+        nav: "bar-left",
+        footer: "columns",
+        close: "action-band",
+        rhythm: "alternating",
+        button: "solid-pill",
+      },
+      vetoes: [
+        {
+          part: "button",
+          option: "solid-square",
+          reason: "Radius conflict",
+          at: "2026-11-19T10:00:00.000Z",
+        },
+      ],
+      dealtAt: "2026-11-19T10:00:00.000Z",
+    };
+    await store.writeLanding(deal);
+    expect(await store.readLanding()).toEqual(deal);
   });
 
   it("rejects an invalid project", async () => {
@@ -469,7 +495,7 @@ describe("DesignStore", () => {
     const noBrief = await store.validate();
     expect(plan(noBrief).length).toBeGreaterThan(0);
     expect(plan(noBrief).every((i) => i.severity === "warning" && i.path.includes("landing"))).toBe(true);
-    expect(noBrief.components.ok).toBe(true);
+    expect(plan(noBrief).some((i) => i.severity === "error")).toBe(false);
 
     await store.writeProject({ name: "X", platforms: ["web"], stage: "brief", inspiration: [], brief: { kind: "software", trade: "crm", audience: "teams", facts: [], people: [] } });
     await store.upsertScreen({
@@ -479,6 +505,51 @@ describe("DesignStore", () => {
       components: [],
     });
     expect(plan(await store.validate())).toEqual([]);
+  });
+
+  it("validate reports a landing-deal error for a marketing screen when no deal exists, and none when parts and rhythm match", async () => {
+    await store.writeGuardrails({ version: 1, layout: { profile: "marketing" } });
+    const matchingHtml = `<main data-rhythm="alternating">
+      <nav data-part="nav" data-option="bar-left"></nav>
+      <header data-part="hero" data-option="ui-full"></header>
+      <footer data-part="footer" data-option="columns"></footer>
+    </main>`;
+    await store.upsertScreen({ id: "landing", name: "Landing", html: matchingHtml, components: [] });
+
+    // 1. When no deal exists: error for marketing screen
+    const noDealRes = await store.validate();
+    const noDealLandingIssues = noDealRes.components.issues.filter((i) => i.rule === "landing-deal");
+    expect(noDealLandingIssues).toEqual([
+      {
+        rule: "landing-deal",
+        severity: "error",
+        path: "screens.landing",
+        message: "no parts dealt",
+        fix: "call landing_deal at the guardrails stage",
+      },
+    ]);
+    expect(noDealRes.components.ok).toBe(false);
+
+    // 2. When deal exists and screen parts and rhythm match: no landing-deal issues
+    const deal: LandingDeal = {
+      kind: "software",
+      parts: {
+        hero: "ui-full",
+        nav: "bar-left",
+        footer: "columns",
+        close: "action-band",
+        rhythm: "alternating",
+        button: "solid-pill",
+      },
+      vetoes: [],
+      dealtAt: "2026-11-19T10:00:00.000Z",
+    };
+    await store.writeLanding(deal);
+
+    const dealRes = await store.validate();
+    const dealLandingIssues = dealRes.components.issues.filter((i) => i.rule === "landing-deal");
+    expect(dealLandingIssues).toEqual([]);
+    expect(dealRes.components.ok).toBe(true);
   });
 
   it("stage fonts with no tokens gives no missing-tokens issue", async () => {
@@ -566,6 +637,7 @@ describe("deriveKind", () => {
     expect(deriveKind("comments.json")).toBe("comments");
     expect(deriveKind("critiques.json")).toBe("critiques");
     expect(deriveKind("guardrails.json")).toBe("guardrails");
+    expect(deriveKind("landing.json")).toBe("guardrails");
 
     // Screens
     expect(deriveKind("screens/home.json")).toBe("screens");
@@ -585,6 +657,7 @@ describe("deriveKind", () => {
 
     // Nested / full paths
     expect(deriveKind("design/guardrails.json")).toBe("guardrails");
+    expect(deriveKind("design/landing.json")).toBe("guardrails");
     expect(deriveKind("design/critiques.json")).toBe("critiques");
     expect(deriveKind("design/tokens.json")).toBe("tokens");
     expect(deriveKind("design/components.json")).toBe("components");

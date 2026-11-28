@@ -51,8 +51,8 @@ ID mode:
 - **Exit Condition**: User confirms which concrete traits to retain.
 
 ### 3. Guardrails
-Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). Set `fonts.maxFamilies`; leave `fonts.allowedFamilies` unset unless the user named required families, since the `fonts` gate decides the families. `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`.
-- **Tools**: Call `guardrails_set`. Call `await_review` for gate `guardrails`.
+Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). Set `fonts.maxFamilies`; leave `fonts.allowedFamilies` unset unless the user named required families, since the `fonts` gate decides the families. `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`. Call `landing_deal` after `guardrails_set` when the brief has a kind. Veto a dealt option only with a reason drawn from an inspiration trait or a guardrail. Present the deal with the guardrails.
+- **Tools**: Call `guardrails_set`. Call `landing_deal` when the brief has a kind. Call `await_review` for gate `guardrails`.
 - **Exit Condition**: User approves the `guardrails` gate before fonts are set.
 
 ### 4. Fonts
@@ -100,6 +100,7 @@ Build components in this exact order:
 12. toast
 13. empty state
 14. skeleton
+Build the dealt parts as components with `data-part` and `data-option`.
 Icons in components are the SVG markup `icons_add` or `icons_create` returned, and logos the markup `logos_add` returned; `validate` reports icons that were not added, come from another library, or break the custom icon rules, and logos that were not added.
 Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default.
 
@@ -110,7 +111,7 @@ End with: call `render_check` with viewports desktop and mobile so components ar
 - **Exit Condition**: `validate` passes, kit critique is submitted for the current render hash, and user approves the `kit` gate.
 
 ### 8. Screens
-Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). A marketing screen follows the section plan for the brief's kind in [references/landing.md](references/landing.md) and marks each top-level section with `data-section`. To drop an unneeded screen, call `screen_remove` instead of reusing its id. End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
+Compose screens exclusively from approved kit components. Pass `screen.profile` (`marketing`, `dashboard`, or `mobile`). A marketing screen follows the section plan for the brief's kind in [references/landing.md](references/landing.md) and marks each top-level section with `data-section`. Marketing screens keep the part attributes and set `data-rhythm`. To drop an unneeded screen, call `screen_remove` instead of reusing its id. End with: call `render_check`, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for each screen, then call `await_review`.
 - **Tools**: Call `screen_upsert` for each screen. Call `render_check`. Call `critique_submit` for each screen with its latest render hash. Call `await_review` for gate `screens`.
 - **Exit Condition**: Critique is submitted for each screen for the current render hash, and user approves the `screens` gate.
 
@@ -132,7 +133,7 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `landing_deal`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
 
 ## Platform Overlays
 
