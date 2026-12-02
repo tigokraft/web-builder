@@ -246,6 +246,47 @@ describe("HistoryStore", () => {
     });
   });
 
+  it("planRestore and restore skip excluded paths and list them in unchanged", async () => {
+    const tokensV1 = '{"color":{"bg":{"$value":"#ffffff"}}}';
+    const notesV1 = '{"note":"v1"}';
+    const notesV2 = '{"note":"v2"}';
+    const stateContent = '{"version":1,"nodes":{},"proposals":[]}';
+
+    await writeFileEnsuringDir(designDir, "tokens.json", tokensV1);
+    await writeFileEnsuringDir(designDir, "notes.json", notesV1);
+    const c1 = await store.checkpoint({ label: "v1", reason: "manual" });
+
+    // Mutate tracked files and add state.json after the checkpoint.
+    await writeFileEnsuringDir(
+      designDir,
+      "tokens.json",
+      '{"color":{"bg":{"$value":"#000000"}}}'
+    );
+    await writeFileEnsuringDir(designDir, "notes.json", notesV2);
+    await writeFileEnsuringDir(designDir, "state.json", stateContent);
+
+    const options = { exclude: ["state.json", "notes.json"] };
+    const planned = await store.planRestore(c1.manifest.id, options);
+    expect(planned).toEqual({
+      write: ["tokens.json"],
+      remove: [],
+      unchanged: ["notes.json", "state.json"],
+    });
+
+    const applied = await store.restore(c1.manifest.id, options);
+    expect(applied).toEqual(planned);
+
+    expect(
+      await fsPromises.readFile(path.join(designDir, "tokens.json"), "utf-8")
+    ).toBe(tokensV1);
+    expect(
+      await fsPromises.readFile(path.join(designDir, "notes.json"), "utf-8")
+    ).toBe(notesV2);
+    expect(
+      await fsPromises.readFile(path.join(designDir, "state.json"), "utf-8")
+    ).toBe(stateContent);
+  });
+
   it("diffs two checkpoints and against current including tokens diff, and returns null tokens on parse failure", async () => {
     const tokensV1 = JSON.stringify({
       color: { text: { primary: { $value: "#111111" } } },

@@ -56,6 +56,10 @@ export interface RestorePlan {
   unchanged: string[];
 }
 
+export interface RestoreOptions {
+  exclude?: readonly string[];
+}
+
 export interface CheckpointDiff {
   added: string[];
   removed: string[];
@@ -334,17 +338,25 @@ export class HistoryStore {
     return result;
   }
 
-  async planRestore(id: string): Promise<RestorePlan> {
+  async planRestore(id: string, options?: RestoreOptions): Promise<RestorePlan> {
     const manifest = await this.read(id);
-    return this.buildRestorePlan(manifest);
+    return this.buildRestorePlan(manifest, options);
   }
 
-  private async buildRestorePlan(manifest: CheckpointManifest): Promise<RestorePlan> {
+  private async buildRestorePlan(
+    manifest: CheckpointManifest,
+    options?: RestoreOptions
+  ): Promise<RestorePlan> {
+    const excluded = new Set(options?.exclude ?? []);
     const write: string[] = [];
     const unchanged: string[] = [];
     const remove: string[] = [];
 
     for (const [relPath, expectedHash] of Object.entries(manifest.files)) {
+      if (excluded.has(relPath)) {
+        unchanged.push(relPath);
+        continue;
+      }
       const targetPath = this.resolveSafeDesignPath(relPath);
       try {
         const liveBytes = await fsPromises.readFile(targetPath);
@@ -365,7 +377,11 @@ export class HistoryStore {
     const liveTracked = await this.trackedFiles();
     for (const relPath of liveTracked) {
       if (!Object.hasOwn(manifest.files, relPath)) {
-        remove.push(relPath);
+        if (excluded.has(relPath)) {
+          unchanged.push(relPath);
+        } else {
+          remove.push(relPath);
+        }
       }
     }
 
@@ -375,9 +391,9 @@ export class HistoryStore {
     return { write, remove, unchanged };
   }
 
-  async restore(id: string): Promise<RestorePlan> {
+  async restore(id: string, options?: RestoreOptions): Promise<RestorePlan> {
     const manifest = await this.read(id);
-    const plan = await this.buildRestorePlan(manifest);
+    const plan = await this.buildRestorePlan(manifest, options);
 
     // Preload all objects and validate all target paths before mutating the workspace.
     const writes: Array<{ targetPath: string; bytes: Buffer }> = [];
