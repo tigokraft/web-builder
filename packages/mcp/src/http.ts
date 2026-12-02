@@ -4,6 +4,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { z } from "zod";
 import type {
+  ArtDirectionFile,
   CommentsFile,
   FontsFile,
   GuardrailsFile,
@@ -106,7 +107,8 @@ export type GuardrailsStatus =
 export function computeGuardrailsStatus(
   guardrails: GuardrailsFile | null,
   comments: CommentsFile,
-  deal?: LandingDeal | null
+  deal?: LandingDeal | null,
+  artDirection?: ArtDirectionFile | null
 ): GuardrailsStatus {
   if (!guardrails) {
     return "none";
@@ -129,7 +131,7 @@ export function computeGuardrailsStatus(
     return "changes-requested";
   }
 
-  const currentHash = guardrailsHash(guardrails, deal);
+  const currentHash = guardrailsHash(guardrails, deal, artDirection);
   if (latestReview.subjectHash === currentHash) {
     return "approved";
   }
@@ -338,6 +340,8 @@ export async function startHttpServer(
           validation,
           pendingReview,
           guardrails,
+          effectiveGuardrails,
+          artDirection,
           fonts,
           critiquesFile,
           renderIndex,
@@ -351,6 +355,8 @@ export async function startHttpServer(
           store.validate(),
           reviews.pendingReview(),
           store.readGuardrails(),
+          store.readEffectiveGuardrails(),
+          store.readArtDirection(),
           store.readFonts(),
           store.readCritiques(),
           readRenderIndex(store),
@@ -364,15 +370,16 @@ export async function startHttpServer(
           .filter((part) => part !== "")
           .join("\n");
 
-        const guardrailsIssues: Issue[] = guardrails
-          ? validateGuardrails(guardrails, tokens ?? {}, componentsFile, screens)
+        const guardrailsIssues: Issue[] = effectiveGuardrails
+          ? validateGuardrails(effectiveGuardrails, tokens ?? {}, componentsFile, screens)
               .issues
           : [];
 
         const guardrailsStatus = computeGuardrailsStatus(
           guardrails,
           comments,
-          landing
+          landing,
+          artDirection
         );
 
         const fontsStatus = computeFontsStatus(fonts, comments);

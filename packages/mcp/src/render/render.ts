@@ -542,7 +542,7 @@ export async function renderTarget(
   const tokens = await store.readTokens();
   const componentsFile = await store.readComponents();
   const screens = await store.readScreens();
-  const guardrails = await store.readGuardrails();
+  const guardrails = await store.readEffectiveGuardrails();
   const landingDeal = await store.readLanding();
   const skipEdgeBalance = landingDeal?.parts.rhythm === "editorial";
 

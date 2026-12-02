@@ -26,6 +26,8 @@ import type {
   TokensFile,
 } from "@design-agent/rules";
 import {
+  allowedLandingOptions,
+  ArtDirectionFileSchema,
   ComponentSchema,
   BriefSchema,
   CritiqueSchema,
@@ -41,6 +43,7 @@ import {
   LANDING_PART_NAMES,
   partOptions,
   PlatformSchema,
+  resolveArtDirection,
   ReviewGateSchema,
   StageSchema,
   getFontCatalog,
@@ -745,21 +748,30 @@ export function createServer({
     {
       title: "Set Guardrails",
       description:
-        'Write guardrails configuration. Return validation issues against current tokens and components. Must be approved at the guardrails review gate before tokens can be set.\nExample: {"guardrails": {"version": 1}}',
+        'Write guardrails configuration. Return validation issues against current tokens and components. Must be approved at the guardrails review gate before tokens can be set.\nExample: {"guardrails": {"version": 1}, "artDirection": {"version": 1, "meta": {"posture": "editorial_print"}}}',
       inputSchema: {
         guardrails: GuardrailsFileSchema.describe(
           "Guardrails configuration"
+        ),
+        artDirection: ArtDirectionFileSchema.optional().describe(
+          "Art direction programme for design/art-direction.json: posture plus optional overrides. A passed value replaces the stored one; omitted keeps it."
         ),
       },
     },
     async (args) => {
       try {
         await store.writeGuardrails(args.guardrails);
+        if (args.artDirection !== undefined) {
+          await store.writeArtDirection(args.artDirection);
+        }
+        const artDirection = await store.readArtDirection();
+        const effectiveGuardrails =
+          (await store.readEffectiveGuardrails()) ?? args.guardrails;
         const tokens = await store.readTokens();
         const components = await store.readComponents();
         const screens = await store.readScreens();
         const validation = validateGuardrails(
-          args.guardrails,
+          effectiveGuardrails,
           tokens ?? {},
           components,
           screens
@@ -768,6 +780,9 @@ export function createServer({
         return formatResult(summary, {
           ok: validation.ok,
           issues: validation.issues,
+          ...(artDirection
+            ? { resolvedArtDirection: resolveArtDirection(artDirection) }
+            : {}),
           note: 'The guardrails review gate must be (re)approved before tokens can be set. Call await_review with gate "guardrails".',
           instruction: 'Call await_review with gate "guardrails".',
         });
@@ -822,6 +837,10 @@ export function createServer({
           projectPath = path.resolve(store.designDir);
         }
         const now = new Date().toISOString();
+        const artDirection = await store.readArtDirection();
+        const allowed = artDirection
+          ? allowedLandingOptions(artDirection, kind)
+          : undefined;
 
         let deal: LandingDeal;
         try {
@@ -831,6 +850,7 @@ export function createServer({
             project: projectPath,
             current: current ?? undefined,
             veto: args.veto,
+            ...(allowed ? { allowed } : {}),
             rng: landingRng,
             now,
           });
@@ -877,6 +897,9 @@ export function createServer({
           (part) => `${part}: ${deal.parts[part]}`
         ).join(", ");
         let summary = `Dealt landing parts: ${summaryParts}.`;
+        if (artDirection) {
+          summary += ` Options were limited to the ${artDirection.meta.posture} posture.`;
+        }
         if (historyError) {
           const errText = historyError.endsWith(".")
             ? historyError
@@ -1135,7 +1158,8 @@ export function createServer({
           );
         }
         const landing = await store.readLanding();
-        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)) {
+        const artDirection = await store.readArtDirection();
+        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails, landing, artDirection)) {
           return formatError(
             'Cannot set fonts: guardrails changed after approval; call await_review with gate guardrails.',
             [],
@@ -1904,7 +1928,8 @@ export function createServer({
         }
 
         const landing = await store.readLanding();
-        const currentGuardrailsHash = guardrailsHash(guardrails, landing);
+        const artDirection = await store.readArtDirection();
+        const currentGuardrailsHash = guardrailsHash(guardrails, landing, artDirection);
         const commentsFile = await store.readComments();
         const latestGuardrailsReview = findLatestSubmittedReview(
           commentsFile.reviews,
@@ -1970,11 +1995,12 @@ export function createServer({
         const platforms = project?.platforms ?? ["web"];
         const tokenValidation = validateTokens(finalTokens, platforms);
         const fontIssues = validateFontsApproved(finalTokens, fontsFile);
+        const effectiveGuardrails = await store.readEffectiveGuardrails();
         let guardrailTokenIssues: Issue[] = [];
-        if (guardrails) {
+        if (effectiveGuardrails) {
           const emptyComponents: ComponentsFile = { components: [] };
           const guardrailRes = validateGuardrails(
-            guardrails,
+            effectiveGuardrails,
             finalTokens,
             emptyComponents
           );
@@ -2462,7 +2488,8 @@ export function createServer({
             );
           }
           const landing = await store.readLanding();
-          subjectHash = guardrailsHash(guardrails, landing);
+          const artDirection = await store.readArtDirection();
+          subjectHash = guardrailsHash(guardrails, landing, artDirection);
         }
 
         if (args.gate === "fonts") {
@@ -2480,10 +2507,11 @@ export function createServer({
             "guardrails"
           );
           const landing = await store.readLanding();
+          const artDirection = await store.readArtDirection();
           if (
             !guardrails ||
             guardrailsReview?.decision !== "approved" ||
-            guardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)
+            guardrailsReview.subjectHash !== guardrailsHash(guardrails, landing, artDirection)
           ) {
             return formatError(
               'Cannot open review gate "fonts": guardrails are not approved. Call await_review with gate "guardrails".',
@@ -2515,7 +2543,7 @@ export function createServer({
         );
 
         if (args.gate === "tokens") {
-          const guardrails = await store.readGuardrails();
+          const guardrails = await store.readEffectiveGuardrails();
           let guardrailTokenErrors: Issue[] = [];
           if (guardrails) {
             const tokens = await store.readTokens();
@@ -2545,7 +2573,7 @@ export function createServer({
           const componentsFile = await store.readComponents();
           const compCopyErrors = componentCopyErrors(componentsFile, copyCtx);
 
-          const guardrails = await store.readGuardrails();
+          const guardrails = await store.readEffectiveGuardrails();
           let guardrailErrors: Issue[] = [];
           if (guardrails) {
             const tokens = await store.readTokens();
@@ -2631,7 +2659,7 @@ export function createServer({
             screenCopyIssues(s, copyCtx).filter((i) => i.severity === "error")
           );
 
-          const guardrails = await store.readGuardrails();
+          const guardrails = await store.readEffectiveGuardrails();
           let guardrailErrors: Issue[] = [];
           if (guardrails) {
             const tokens = await store.readTokens();
