@@ -5,13 +5,17 @@ import type {
   Issue,
   LayoutMetrics,
   MeasuredLayout,
+  SlopFindings,
 } from "@design-agent/rules";
 import {
   buildComponentDoc,
   buildScreenDoc,
   computeLayoutMetrics,
   evaluateLayout,
+  resolveArtDirection,
   resolveLayoutThresholds,
+  slopIssues,
+  specDriftIssues,
   validateGuardrails,
 } from "@design-agent/rules";
 import type { Browser, Page } from "playwright-core";
@@ -32,6 +36,7 @@ import {
 } from "./defects.js";
 import { type RenderTargetKind, versionHash } from "./hash.js";
 import { measureDocument } from "./measure.js";
+import { collectSlopFindings } from "./slop.js";
 
 export type ViewportName = "desktop" | "mobile";
 export type ThemeChoice = "light" | "dark" | "both";
@@ -388,6 +393,7 @@ export interface RenderOnceResult {
   layout: MeasuredLayout;
   stateIssues: Issue[];
   defects: TextDefectFindings;
+  slop: SlopFindings;
   fontFailures: FontLoadFailure[];
 }
 
@@ -485,6 +491,7 @@ export async function renderOnce(
   let layout: MeasuredLayout;
   let stateIssues: Issue[] = [];
   let defects: TextDefectFindings;
+  let slop: SlopFindings;
   let fontFailures: FontLoadFailure[] = [];
 
   try {
@@ -508,6 +515,7 @@ export async function renderOnce(
       isComponent: params.isComponent,
     });
     defects = await page.evaluate(detectTextDefects);
+    slop = await page.evaluate(collectSlopFindings);
 
     if (params.isComponent) {
       stateIssues = await findIdenticalStates(
@@ -527,6 +535,7 @@ export async function renderOnce(
     layout,
     stateIssues,
     defects,
+    slop,
     fontFailures,
   };
 }
@@ -543,6 +552,9 @@ export async function renderTarget(
   const componentsFile = await store.readComponents();
   const screens = await store.readScreens();
   const guardrails = await store.readEffectiveGuardrails();
+  const artDirection = await store.readArtDirection();
+  const resolved = artDirection ? resolveArtDirection(artDirection) : null;
+  const antiReferences = project?.brief?.antiReferences;
   const landingDeal = await store.readLanding();
   const skipEdgeBalance = landingDeal?.parts.rhythm === "editorial";
 
@@ -773,6 +785,7 @@ export async function renderTarget(
             layout,
             stateIssues,
             defects,
+            slop,
             fontFailures,
           } = renderResult;
 
@@ -798,6 +811,29 @@ export async function renderTarget(
                 }
           );
 
+          const where = `at ${viewport} ${theme}`;
+          const isScreen = !doc.isComponent;
+          const slopCheckIssues = slopIssues(slop, {
+            path: evalPath,
+            where,
+            isScreen,
+            ...(resolved ? { banned: resolved.antiDrift.bannedPatterns } : {}),
+            ...(antiReferences ? { antiReferences } : {}),
+            ...(resolved
+              ? {
+                  allowEyebrowNumbers:
+                    resolved.surface.ornament.allowEyebrowNumbers,
+                }
+              : {}),
+            ...(resolved && isScreen
+              ? { exceptionBudget: resolved.antiDrift.exceptionBudget }
+              : {}),
+          });
+          const driftIssues =
+            resolved && isScreen
+              ? specDriftIssues(layout, resolved, { path: evalPath, where })
+              : [];
+
           const docGuardrailIssues = targetGuardrailIssues.filter((i) => {
             if (doc.isComponent) {
               return (
@@ -819,11 +855,19 @@ export async function renderTarget(
 
           const entryIssues = [
             ...layoutIssues,
+            ...slopCheckIssues,
+            ...driftIssues,
             ...docGuardrailIssues,
             ...stateIssues,
             ...textIssues,
           ];
-          allIssues.push(...layoutIssues, ...stateIssues, ...textIssues);
+          allIssues.push(
+            ...layoutIssues,
+            ...slopCheckIssues,
+            ...driftIssues,
+            ...stateIssues,
+            ...textIssues
+          );
           kitStateIssues.push(...stateIssues);
           if (doc.isComponent) kitStateIssues.push(...textIssues);
 

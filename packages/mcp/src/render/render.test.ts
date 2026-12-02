@@ -3,11 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  Component,
-  GuardrailsFile,
-  MeasuredLayout,
-  TokensFile,
+import {
+  EMPTY_SLOP_FINDINGS,
+  type Component,
+  type GuardrailsFile,
+  type MeasuredLayout,
+  type TokensFile,
 } from "@design-agent/rules";
 import { launchBrowser } from "../capture/browser.js";
 import { DesignStore, type Screen } from "../storage.js";
@@ -73,6 +74,9 @@ describe("renderTarget", () => {
         }
         if (typeof fn === "function" && fn.name === "detectTextDefects") {
           return noDefects;
+        }
+        if (typeof fn === "function" && fn.name === "collectSlopFindings") {
+          return EMPTY_SLOP_FINDINGS;
         }
         return currentLayout;
       }),
@@ -702,6 +706,9 @@ describe("renderTarget", () => {
           if (typeof fn === "function" && fn.name === "detectTextDefects") {
             return noDefects;
           }
+          if (typeof fn === "function" && fn.name === "collectSlopFindings") {
+            return EMPTY_SLOP_FINDINGS;
+          }
           if (typeof fn === "function" && fn.name === "measureStateClips") {
             return stateShots.map((_, i) => ({
               x: 24,
@@ -918,6 +925,9 @@ describe("timeout and retry", () => {
         }
         if (typeof fn === "function" && fn.name === "detectTextDefects") {
           return noDefects;
+        }
+        if (typeof fn === "function" && fn.name === "collectSlopFindings") {
+          return EMPTY_SLOP_FINDINGS;
         }
         return defaultLayout;
       }),
@@ -1735,5 +1745,119 @@ describe("renderTarget sections and animations (real Chromium)", realChromium, (
 
     const entry = result.entries[0]!;
     expect(entry.metrics?.sections).toBeUndefined();
+  });
+});
+
+describe("renderTarget slop and spec-drift (real Chromium)", realChromium, () => {
+  let tempDir: string;
+  let store: DesignStore;
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-slop-test-")
+    );
+    store = new DesignStore(tempDir);
+    const actual = await vi.importActual<typeof import("../capture/browser.js")>(
+      "../capture/browser.js"
+    );
+    vi.mocked(launchBrowser).mockImplementation(actual.launchBrowser);
+    await store.writeProject({
+      name: "Slop Check",
+      platforms: ["web"],
+      stage: "screens",
+      inspiration: [],
+    });
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  it("reports slop findings as warnings without art direction and escalates gradient-text to error under classical_swiss", async () => {
+    await store.upsertScreen({
+      id: "slop-screen",
+      name: "Slop Screen",
+      html: `<main>
+        <h2 style="background-image: linear-gradient(90deg, #ff0000, #0000ff); -webkit-background-clip: text; background-clip: text; color: transparent;">Gradient Heading</h2>
+        <div style="border-left: 4px solid #2563eb; border-radius: 8px; padding: 16px;">Card with stripe</div>
+        <div style="box-shadow: 0 0 24px rgba(99, 102, 241, 0.6); padding: 16px;">Glow element</div>
+        <span>01 — Overview</span>
+        <a href="#">Read more →</a>
+      </main>`,
+      components: [],
+    });
+
+    const withoutArtDirection = await renderTarget(store, {
+      target: { kind: "screen", id: "slop-screen" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const expectedRules = [
+      "slop-gradient-text",
+      "slop-side-tab-stripe",
+      "slop-glow-shadow",
+      "slop-eyebrow-number",
+    ];
+    for (const rule of expectedRules) {
+      const matching = withoutArtDirection.issues.filter((i) => i.rule === rule);
+      expect(matching).toHaveLength(1);
+      expect(matching[0]!.severity).toBe("warning");
+    }
+    expect(
+      withoutArtDirection.issues.find((i) => i.rule === "slop-eyebrow-number")!
+        .message
+    ).toContain("Read more →");
+
+    await store.writeArtDirection({
+      version: 1,
+      meta: { posture: "classical_swiss" },
+    });
+
+    const withArtDirection = await renderTarget(store, {
+      target: { kind: "screen", id: "slop-screen" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const gradientIssues = withArtDirection.issues.filter(
+      (i) => i.rule === "slop-gradient-text"
+    );
+    expect(gradientIssues).toHaveLength(1);
+    expect(gradientIssues[0]!.severity).toBe("error");
+  });
+
+  it("reports no slop issues for a plain screen with neutral grey shadow and no stripes", async () => {
+    await store.upsertScreen({
+      id: "plain-screen",
+      name: "Plain Screen",
+      html: `<main>
+        <h2>Plain Heading</h2>
+        <div style="box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2); border: 1px solid #d4d4d4; border-radius: 8px; padding: 16px;">
+          <p>Neutral card content without stripes or glow.</p>
+          <a href="#">Read more</a>
+        </div>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "plain-screen" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const slopRules = new Set([
+      "slop-gradient-text",
+      "slop-side-tab-stripe",
+      "slop-glow-shadow",
+      "slop-eyebrow-number",
+    ]);
+    expect(result.issues.filter((i) => slopRules.has(i.rule))).toEqual([]);
   });
 });
