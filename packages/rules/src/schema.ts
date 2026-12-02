@@ -121,6 +121,39 @@ export const BriefKindSchema = z
 export type BriefKind = z.infer<typeof BriefKindSchema>;
 export const BriefKind = BriefKindSchema;
 
+export const ThisNotThatSchema = z
+  .object({
+    trait: z.string().min(1),
+    isThis: z.string().min(1),
+    notThat: z.string().min(1),
+  })
+  .describe("A brand trait as a behavioral contrast, e.g. confident, not loud");
+export type ThisNotThat = z.infer<typeof ThisNotThatSchema>;
+export const ThisNotThat = ThisNotThatSchema;
+
+export const AntiReferenceSchema = z.object({
+  label: z.string().min(1),
+  forbiddenTraits: z.array(z.string()).default([]),
+  rationale: z.string().optional(),
+});
+export type AntiReference = z.infer<typeof AntiReferenceSchema>;
+export const AntiReference = AntiReferenceSchema;
+
+export const GutTestItemSchema = z.object({
+  refId: z.string(),
+  score: z.number().int().min(1).max(5),
+  traits: z.array(z.string()).default([]),
+});
+export type GutTestItem = z.infer<typeof GutTestItemSchema>;
+export const GutTestItem = GutTestItemSchema;
+
+export const GutTestSchema = z.object({
+  items: z.array(GutTestItemSchema).min(1),
+  contradictions: z.array(z.string()).default([]),
+});
+export type GutTest = z.infer<typeof GutTestSchema>;
+export const GutTest = GutTestSchema;
+
 export const BriefSchema = z.object({
   kind: BriefKindSchema.describe(
     "Business kind determining the landing section plan: software, product, service, place, or game"
@@ -140,6 +173,28 @@ export const BriefSchema = z.object({
     .array(z.string())
     .default([])
     .describe("Names the copy may use"),
+  onlyness: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The single ownable positioning claim: what only this business delivers in its category."
+    ),
+  thisNotThat: z
+    .array(ThisNotThatSchema)
+    .max(5)
+    .optional()
+    .describe("Brand traits expressed as behavioral contrasts"),
+  antiReferences: z
+    .array(AntiReferenceSchema)
+    .max(4)
+    .optional()
+    .describe(
+      "What the interface must never become; compiled into drift checks."
+    ),
+  gutTest: GutTestSchema.optional().describe(
+    "Scored visual gut-test items and detected contradictions"
+  ),
 });
 export type Brief = z.infer<typeof BriefSchema>;
 export const Brief = BriefSchema;

@@ -442,5 +442,106 @@ describe("schema", () => {
       expect(BriefKindSchema.safeParse("automobile").success).toBe(false);
       expect(BriefKindSchema.safeParse("").success).toBe(false);
     });
+
+    it("parses an old brief with only kind and has no new keys", () => {
+      const result = BriefSchema.safeParse({ kind: "software" });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.kind).toBe("software");
+        expect(result.data.facts).toEqual([]);
+        expect(result.data.people).toEqual([]);
+        expect("onlyness" in result.data).toBe(false);
+        expect("thisNotThat" in result.data).toBe(false);
+        expect("antiReferences" in result.data).toBe(false);
+        expect("gutTest" in result.data).toBe(false);
+      }
+    });
+
+    it("parses a full brief with all creative-intake fields", () => {
+      const fullBrief = {
+        kind: "service",
+        trade: "architecture studio",
+        audience: "public cultural institutions",
+        facts: ["founded 2018", "14 completed museums"],
+        people: ["Elena"],
+        onlyness: "The only civic studio pairing mass timber with passive cooling",
+        thisNotThat: [
+          {
+            trait: "confident",
+            isThis: "measured proportions and clear typography",
+            notThat: "oversized display slogans and neon gradients",
+          },
+          {
+            trait: "tactile",
+            isThis: "warm paper grain and crisp hairlines",
+            notThat: "glossy 3D glass cards",
+          },
+        ],
+        antiReferences: [
+          {
+            label: "Generic SaaS template",
+            forbiddenTraits: ["purple gradient hero", "floating dashboard mockup"],
+            rationale: "Erases physical architectural craft",
+          },
+          {
+            label: "Brutalist manifesto blog",
+          },
+        ],
+        gutTest: {
+          items: [
+            {
+              refId: "ref-1",
+              score: 5,
+              traits: ["editorial grid", "restrained palette"],
+            },
+            {
+              refId: "ref-2",
+              score: 1,
+            },
+          ],
+          contradictions: ["Scored dense tables 5 while rejecting data-heavy UI"],
+        },
+      };
+
+      const result = BriefSchema.safeParse(fullBrief);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.onlyness).toBe(
+          "The only civic studio pairing mass timber with passive cooling"
+        );
+        expect(result.data.thisNotThat).toHaveLength(2);
+        expect(result.data.thisNotThat?.[0]?.trait).toBe("confident");
+        expect(result.data.antiReferences).toHaveLength(2);
+        expect(result.data.antiReferences?.[1]?.forbiddenTraits).toEqual([]);
+        expect(result.data.antiReferences?.[1]?.rationale).toBeUndefined();
+        expect(result.data.gutTest?.items).toHaveLength(2);
+        expect(result.data.gutTest?.items[1]?.traits).toEqual([]);
+        expect(result.data.gutTest?.contradictions).toEqual([
+          "Scored dense tables 5 while rejecting data-heavy UI",
+        ]);
+      }
+    });
+
+    it("fails when a gut test score is 6", () => {
+      const result = BriefSchema.safeParse({
+        kind: "product",
+        gutTest: {
+          items: [{ refId: "ref-1", score: 6 }],
+        },
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("fails when thisNotThat has 6 entries", () => {
+      const result = BriefSchema.safeParse({
+        kind: "product",
+        thisNotThat: Array.from({ length: 6 }, (_, i) => ({
+          trait: `trait-${i}`,
+          isThis: `this-${i}`,
+          notThat: `that-${i}`,
+        })),
+      });
+      expect(result.success).toBe(false);
+    });
   });
 });
