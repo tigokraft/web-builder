@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokensFile } from "@design-agent/rules";
+import { parseCssColor, toSrgbHex } from "@design-agent/rules";
 import { exportTokens, toIdentifier, toLowerCamelCase } from "./export.js";
 
 describe("exportTokens", () => {
@@ -104,5 +105,154 @@ describe("exportTokens", () => {
     expect(result.content).toContain("val _4 = 16.dp");
     expect(result.content).toContain("val md = 8.dp");
     expect(result.content).toContain("val body = 16.sp");
+  });
+
+  it("exports Tailwind format byte-identically without @supports for hex tokens", () => {
+    const result = exportTokens(sampleTokens, "tailwind");
+    expect(result.content).toBe(
+      [
+        "@theme {",
+        "  --color-text-primary: #111111;",
+        "  --spacing-4: 16px;",
+        "  --radius-md: 8px;",
+        "  --text-body: 16px;",
+        "}",
+        "",
+        ":root[data-theme=dark] {",
+        "  --color-text-primary: #f5f5f5;",
+        "}",
+        "",
+        "@media (prefers-color-scheme: dark) {",
+        "  :root:not([data-theme=light]) {",
+        "    --color-text-primary: #f5f5f5;",
+        "  }",
+        "}",
+        "",
+      ].join("\n")
+    );
+  });
+
+  it("exports Tailwind format with sRGB hex fallbacks and @supports overrides for oklch and oklab tokens", () => {
+    const lightOklch = "oklch(0.7 0.4 150)";
+    const darkOklab = "oklab(0.3 -0.05 0.05)";
+    const parsedLight = parseCssColor(lightOklch);
+    const parsedDark = parseCssColor(darkOklab);
+    expect(parsedLight).not.toBeNull();
+    expect(parsedDark).not.toBeNull();
+
+    const lightHex = toSrgbHex(parsedLight!.oklch, parsedLight!.alpha);
+    const darkHex = toSrgbHex(parsedDark!.oklch, parsedDark!.alpha);
+
+    const tokens: TokensFile = {
+      color: {
+        accent: {
+          $value: lightOklch,
+          $type: "color",
+          $extensions: {
+            "design-agent": {
+              modes: {
+                dark: darkOklab,
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const result = exportTokens(tokens, "tailwind");
+    expect(result.content).toBe(
+      [
+        "@theme {",
+        `  --color-accent: ${lightHex};`,
+        "}",
+        "",
+        ":root[data-theme=dark] {",
+        `  --color-accent: ${darkHex};`,
+        "}",
+        "",
+        "@media (prefers-color-scheme: dark) {",
+        "  :root:not([data-theme=light]) {",
+        `    --color-accent: ${darkHex};`,
+        "  }",
+        "}",
+        "",
+        "@supports (color: oklch(0 0 0)) {",
+        "  :root {",
+        `    --color-accent: ${lightOklch};`,
+        "  }",
+        "",
+        "  :root[data-theme=dark] {",
+        `    --color-accent: ${darkOklab};`,
+        "  }",
+        "",
+        "  @media (prefers-color-scheme: dark) {",
+        "    :root:not([data-theme=light]) {",
+        `      --color-accent: ${darkOklab};`,
+        "    }",
+        "  }",
+        "}",
+        "",
+      ].join("\n")
+    );
+  });
+
+  it("exports Swift and Compose formats for oklch tokens using gamut-mapped sRGB literals", () => {
+    const lightOklch = "oklch(0.7 0.4 150)";
+    const darkOklch = "oklch(0.8 0.2 150)";
+    const parsedLight = parseCssColor(lightOklch);
+    const parsedDark = parseCssColor(darkOklch);
+    expect(parsedLight).not.toBeNull();
+    expect(parsedDark).not.toBeNull();
+
+    const lightHex = toSrgbHex(parsedLight!.oklch, parsedLight!.alpha);
+    const darkHex = toSrgbHex(parsedDark!.oklch, parsedDark!.alpha);
+
+    const toSwiftDoubleFromHexByte = (hexByte: string): string => {
+      const n = parseInt(hexByte, 16);
+      const d = Math.round((n / 255) * 10000) / 10000;
+      const s = d.toString();
+      return s.includes(".") ? s : `${s}.0`;
+    };
+
+    const rLight = toSwiftDoubleFromHexByte(lightHex.slice(1, 3));
+    const gLight = toSwiftDoubleFromHexByte(lightHex.slice(3, 5));
+    const bLight = toSwiftDoubleFromHexByte(lightHex.slice(5, 7));
+    const rDark = toSwiftDoubleFromHexByte(darkHex.slice(1, 3));
+    const gDark = toSwiftDoubleFromHexByte(darkHex.slice(3, 5));
+    const bDark = toSwiftDoubleFromHexByte(darkHex.slice(5, 7));
+
+    const tokens: TokensFile = {
+      color: {
+        brand: {
+          accent: {
+            $value: lightOklch,
+            $type: "color",
+            $extensions: {
+              "design-agent": {
+                modes: {
+                  dark: darkOklch,
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const swift = exportTokens(tokens, "swift");
+    expect(swift.content).toContain(
+      `static let brandAccent = SwiftUI.Color(UIColor { traits in traits.userInterfaceStyle == .dark ? UIColor(red: ${rDark}, green: ${gDark}, blue: ${bDark}, alpha: 1.0) : UIColor(red: ${rLight}, green: ${gLight}, blue: ${bLight}, alpha: 1.0) })`
+    );
+    expect(swift.content).toContain(
+      `static let brandAccent = SwiftUI.Color(red: ${rLight}, green: ${gLight}, blue: ${bLight})`
+    );
+
+    const compose = exportTokens(tokens, "compose");
+    expect(compose.content).toContain(
+      `val brandAccent = Color(0xFF${lightHex.slice(1).toUpperCase()})`
+    );
+    expect(compose.content).toContain(
+      `val brandAccentDark = Color(0xFF${darkHex.slice(1).toUpperCase()})`
+    );
   });
 });
