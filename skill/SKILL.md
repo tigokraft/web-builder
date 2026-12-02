@@ -25,7 +25,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 ## Workflow Stages
 
 ### 1. Brief
-Ask the user what the product is, who uses it, and which platforms to target (`web`, `ios`, `android`, `desktop`; multiple selections allowed). Ask also what kind of business it is and the trade, the audience, and the facts and names the page may state. Ask directly; do not assume.
+Ask the user what the product is, who uses it, and which platforms to target (`web`, `ios`, `android`, `desktop`; multiple selections allowed). Ask also what kind of business it is and the trade, the audience, and the facts and names the page may state. Run the creative intake from [references/process.md](references/process.md) and pass those answers in `brief`. Ask directly; do not assume.
 - **Tools**: Call `project_set` with `name`, `platforms` and `brief`.
 - **Exit Condition**: Project configuration is stored.
 
@@ -51,7 +51,7 @@ ID mode:
 - **Exit Condition**: User confirms which concrete traits to retain.
 
 ### 3. Guardrails
-Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). Set `fonts.maxFamilies`; leave `fonts.allowedFamilies` unset unless the user named required families, since the `fonts` gate decides the families. `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`. Call `landing_deal` after `guardrails_set` when the brief has a kind. Veto a dealt option only with a reason drawn from an inspiration trait or a guardrail. Present the deal with the guardrails.
+Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). Derive `artDirection` (`meta.posture` and any field overrides, without showing raw numeric sliders to the client) from the brief and pass it to `guardrails_set` before calling `landing_deal`. Set `fonts.maxFamilies`; leave `fonts.allowedFamilies` unset unless the user named required families, since the `fonts` gate decides the families. `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`. Call `landing_deal` after `guardrails_set` when the brief has a kind. Veto a dealt option only with a reason drawn from an inspiration trait or a guardrail. Present the deal with the guardrails.
 - **Tools**: Call `guardrails_set`. Call `landing_deal` when the brief has a kind. Call `await_review` for gate `guardrails`.
 - **Exit Condition**: User approves the `guardrails` gate before fonts are set.
 

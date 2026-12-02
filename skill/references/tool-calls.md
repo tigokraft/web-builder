@@ -15,7 +15,22 @@ Configure project name and target platforms during stage 1 (Brief).
     "trade": "cafe",
     "audience": "Neighbourhood regulars and remote workers",
     "facts": ["Open 8-16 Tue-Sun", "Since 2019"],
-    "people": ["Marta Silva"]
+    "people": ["Marta Silva"],
+    "onlyness": "Roasts single-origin beans in-house every Tuesday for the neighborhood.",
+    "thisNotThat": [
+      { "trait": "tone", "isThis": "warm and unhurried", "notThat": "folksy or precious" }
+    ],
+    "antiReferences": [
+      {
+        "label": "Generic third-wave chain",
+        "forbiddenTraits": ["gradient-text", "repeated-3col-cards"],
+        "rationale": "Feels templated and impersonal."
+      }
+    ],
+    "gutTest": {
+      "items": [{ "refId": "ref-1", "score": 5, "traits": ["generous margins", "sharp corners"] }],
+      "contradictions": []
+    }
   }
 }
 ```
@@ -52,7 +67,7 @@ ID mode:
 
 ## guardrails_set
 
-Save guardrails during stage 3 (Guardrails).
+Save guardrails (and optional `artDirection`, stored in `design/art-direction.json`; omitted keeps the existing file) during stage 3 (Guardrails).
 
 ```json
 {
@@ -87,13 +102,23 @@ Save guardrails during stage 3 (Guardrails).
       },
       "severity": "error"
     }
+  },
+  "artDirection": {
+    "version": 1,
+    "meta": {
+      "posture": "editorial_print",
+      "metaphor": "Neighborhood broadsheet"
+    },
+    "pacing": {
+      "densityProfile": "balanced"
+    }
   }
 }
 ```
 
 ## landing_deal
 
-Deal landing parts during stage 3 (Guardrails) after `project_set` has a brief kind. Avoids options dealt to recent projects of the same kind and stores the deal in `design/landing.json`. When an inspiration trait or guardrail rules a dealt option out, pass `veto` with `part` and `reason` to deal that part again.
+Deal landing parts during stage 3 (Guardrails) after `project_set` has a brief kind. Avoids options dealt to recent projects of the same kind, filters options by `meta.posture` and `surface.shapePosture` when `design/art-direction.json` exists, and stores the deal in `design/landing.json`. When an inspiration trait or guardrail rules a dealt option out, pass `veto` with `part` and `reason` to deal that part again.
 
 ```json
 {}

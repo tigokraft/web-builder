@@ -16,6 +16,45 @@ Guardrails define machine-enforced constraints in `design/guardrails.json`. They
 
 Rules not modeled as explicit schema fields (such as font weight counts or banning pure black surfaces) belong in `notes` or rely on `validate`, which enforces core design rules like `font-weights`.
 
+## Art direction
+
+Pass `artDirection` to `guardrails_set` to store `design/art-direction.json`. Passing `artDirection` replaces the file; omitting it keeps the existing file. It is approved at the `guardrails` gate (the approval hash covers it), and `guardrails_set` returns `resolvedArtDirection`.
+
+`design/art-direction.json` requires `version: 1` and `meta.posture`, with optional `meta.metaphor`, `meta.mayaNoveltyBudget` (`0.15` to `0.70`), `notes`, and optional override sections (`spatial`, `typography`, `color`, `surface`, `pacing`, `motion`, `antiDrift`) that override the posture preset field by field:
+
+- `classical_swiss`: Single-family grotesk, achromatic neutrals, `0–4px` radii, flat hairlines, no gradients or drop shadows, productive motion.
+- `editorial_print`: Serif display + sans UI, `3x` display-to-body ratio, brand-tinted neutrals, `0–2px` radii, spacious editorial pacing, committed longform scan.
+- `expressive_consumer`: High-chroma tension (up to 3 accents), soft concentric pill radii (`8–24px`, `9999`), gradients and drop shadows allowed, expressive spring motion.
+- `utilitarian_dense`: 16-column 4px grid, compact utility density, mono/technical + sans, `1.6x` type ratio, `2–6px` radii, zero expressive moments or exception budget.
+- `controlled_antidesign`: 24-column condensed grid, low-key dark polarity, `4x` type ratio, contrasting `0px`/`9999px` shape tension, eyebrow numbers allowed, snappy spring motion.
+
+`compileArtDirectionToGuardrails` fills only `guardrails` fields left unset; explicit `guardrails` values always win:
+- `fonts.maxFamilies` <- `typography.maxTypeFamilies`
+- `radius.allowedPx` <- `surface.radiusScalePx` excluding pill (`>= 9999`); `radius.maxPx` <- max of those non-pill values
+- `color.maxAccents` <- `color.accentStrategy` (`monochrome_plus_one` = `1`, `analogous_pair` = `2`, `high_chroma_tension` = `3`)
+- `forbid` <- adds `gradient` (`error`) when `surface.ornament.allowGradients` is `false`; adds `box-shadow` (`warning`) when `surface.ornament.allowDropShadows` is `false`
+- `layout.minWhitespaceRatio` <- `pacing.densityProfile` (`compact_utility` = `0.3`, `balanced` = `0.4`, `spacious_editorial` = `0.5`)
+
+`landing_deal` filters part options by `meta.posture` and `surface.shapePosture` (falling back to all options only if exclusions leave zero) and reports the active filter in its summary.
+
+## Anti-drift checks
+
+`render_check` evaluates slop and drift rules against rendered components and screens:
+
+- **Slop rules** (default `warning`; promoted to `error` when the id is in `antiDrift.bannedPatterns` or listed as `<id>` or `slop-<id>` in any brief `antiReferences[].forbiddenTraits`):
+  - `slop-side-tab-stripe`: Thick colored side-tab stripe on an element.
+  - `slop-glow-shadow`: Chromatic glow shadow.
+  - `slop-gradient-text`: Gradient-clipped text.
+  - `slop-eyebrow-number`: Numbered eyebrows (e.g. `01 —`) or decorative trailing arrows; skipped when `surface.ornament.allowEyebrowNumbers` is `true`.
+  - `slop-monotonous-spacing`: Screens only; 12 or more spaced elements using 3 or fewer distinct spacing values.
+  - `slop-repeated-3col-cards`: Screens only; equal 3-column card rows in two consecutive sections.
+- **Drift rules**:
+  - `drift-spec` (`warning`): Rendered display-to-body font size ratio is below `typography.h1ToBodyMinRatio`.
+  - `drift-exception-budget` (`error`): More elements carry `data-art-exception` than `antiDrift.exceptionBudget`.
+  - `drift-exception-kind` (`warning`): `data-art-exception` uses a value other than `focal-bleed`, `scale-rupture`, or `asymmetric-overlap`.
+
+Mark intentional rule-breaking focal moments with `data-art-exception="<kind>"` using `focal-bleed`, `scale-rupture`, or `asymmetric-overlap`, within `antiDrift.exceptionBudget`.
+
 ## Layout Measurement and Profiles
 
 - Layout metrics are measured per viewport-height band; the worst band across the rendered document is reported.
@@ -226,5 +265,34 @@ Project default layout profile is `dashboard`. Screens override profile via `scr
     "No pure black #000000 background surfaces.",
     "Limit typography to at most 3 font weights."
   ]
+}
+```
+
+### `guardrails_set` Input (Editorial Posture with Override)
+
+```json
+{
+  "guardrails": {
+    "version": 1,
+    "layout": {
+      "profile": "marketing",
+      "severity": "error"
+    }
+  },
+  "artDirection": {
+    "version": 1,
+    "meta": {
+      "posture": "editorial_print",
+      "metaphor": "Architectural monograph",
+      "mayaNoveltyBudget": 0.35
+    },
+    "typography": {
+      "h1ToBodyMinRatio": 3.2
+    },
+    "antiDrift": {
+      "bannedPatterns": ["side-tab-stripe", "glow-shadow", "gradient-text", "eyebrow-number"],
+      "exceptionBudget": 1
+    }
+  }
 }
 ```

@@ -18,6 +18,21 @@ Ask the user the unknowns; propose an answer for each and let them correct it. D
 - **Brand.** Existing marks, voice, and what the brand must never look or sound like. Ask for 2 to 4 concrete traits per reference (already required by `SKILL.md`).
 - **Non-goals.** What will this product refuse to do? ([Figma on Linear](https://www.figma.com/blog/karri-saarinens-10-rules-for-crafting-products-that-stand-out/) [F]: opinionated design for a specific user and purpose; products for everyone rarely excel.)
 
+### Creative intake
+Ask these four conversational questions during the brief; derive the art direction posture and overrides yourself, and never show raw numeric sliders to the client:
+
+- **Onlyness** -> `brief.onlyness`: "What is the one thing this product or business does or stands for that competitors cannot claim?" (one ownable positioning claim).
+- **This, not that** -> `brief.thisNotThat`: "Pick up to five pairs where the product is one thing and specifically not its neighbor — for example, crisp not sterile, warm not folksy." (up to 5 `{ trait, isThis, notThat }` objects).
+- **Anti-references** -> `brief.antiReferences`: "Name up to four products, sites, or styles this must never resemble, and say what to avoid in each." (up to 4 `{ label, forbiddenTraits, rationale }` objects). Any `forbiddenTraits` entry matching a slop rule id (`side-tab-stripe`, `glow-shadow`, `gradient-text`, `eyebrow-number`, `monotonous-spacing`, `repeated-3col-cards`, or `slop-<id>`) becomes a hard `error` check in `render_check`.
+- **Gut test (optional)** -> `brief.gutTest`: "React quickly from 1 to 5 to a few reference sites or screenshots and name what works or jars in each." (`items` of `{ refId, score, traits }`, plus `contradictions` when reactions clash).
+
+Choose one `meta.posture` from the answers:
+- `classical_swiss`: Precision engineering, developer tools, B2B SaaS, or institutions where clarity and grid discipline carry trust.
+- `editorial_print`: Publishing, architecture, legal, hospitality, or craft brands that lead with longform voice and typographic poise.
+- `expressive_consumer`: Consumer apps, retail, food, or lifestyle brands that win on warmth, color tension, and kinetic moments.
+- `utilitarian_dense`: Trading desks, ops consoles, analytics, or back-office tools where information density and speed beat whitespace.
+- `controlled_antidesign`: Cultural venues, experimental studios, fashion, or music releases that break symmetry on purpose within a tight rule set.
+
 ### 1.2 Framing the concept
 - Restate the brief as a problem statement in one sentence, then a concept in one sentence. The Double Diamond separates understanding the problem (Discover, Define) from generating answers (Develop, Deliver); do not mix them. ([Design Council](https://www.designcouncil.org.uk/our-resources/the-double-diamond/) [F])
 - A concept is a rule that decides later choices, not a mood. Test: can it answer "should this card have a shadow?" If not, it is a mood. [Syn]
