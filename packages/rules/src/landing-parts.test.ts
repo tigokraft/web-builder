@@ -538,6 +538,114 @@ describe("landing parts catalog and deal", () => {
       const placeHeroOptions = LANDING_PARTS.hero.place.map((o) => o.id);
       expect(placeHeroOptions).toContain(deal3.parts.hero);
     });
+
+    it("allowed restricts the dealt button option", () => {
+      const deal = dealLanding({
+        kind: "software",
+        history: [],
+        project: "p1",
+        allowed: { button: ["outline", "text-arrow"] },
+        rng: () => 0,
+        now: "2026-01-01T00:00:00Z",
+      });
+
+      expect(["outline", "text-arrow"]).toContain(deal.parts.button);
+      expect(deal.parts.button).toBe("outline");
+    });
+
+    it("re-deals a current option outside allowed without recording a veto", () => {
+      const deal1 = dealLanding({
+        kind: "software",
+        history: [],
+        project: "p1",
+        rng: () => 0,
+        now: "2026-01-01T00:00:00Z",
+      });
+      expect(deal1.parts.button).toBe("solid-pill");
+
+      const deal2 = dealLanding({
+        kind: "software",
+        history: [],
+        project: "p1",
+        current: deal1,
+        allowed: { button: ["outline", "text-arrow"] },
+        rng: () => 0,
+        now: "2026-01-02T00:00:00Z",
+      });
+
+      expect(["outline", "text-arrow"]).toContain(deal2.parts.button);
+      expect(deal2.parts.button).not.toBe("solid-pill");
+      expect(deal2.vetoes).toEqual([]);
+      expect(deal2.parts.hero).toBe(deal1.parts.hero);
+      expect(deal2.parts.nav).toBe(deal1.parts.nav);
+      expect(deal2.parts.footer).toBe(deal1.parts.footer);
+      expect(deal2.parts.close).toBe(deal1.parts.close);
+      expect(deal2.parts.rhythm).toBe(deal1.parts.rhythm);
+    });
+
+    it("ignores an empty allowed list for a part", () => {
+      const deal1 = dealLanding({
+        kind: "software",
+        history: [],
+        project: "p1",
+        allowed: { button: [] },
+        rng: () => 0,
+        now: "2026-01-01T00:00:00Z",
+      });
+
+      expect(deal1.parts.button).toBe("solid-pill");
+
+      const deal2 = dealLanding({
+        kind: "software",
+        history: [],
+        project: "p1",
+        current: deal1,
+        allowed: { button: [] },
+        rng: () => 0.99,
+        now: "2026-01-02T00:00:00Z",
+      });
+
+      expect(deal2.parts.button).toBe("solid-pill");
+    });
+
+    it("throws when allowed plus vetoes exhaust all options for a part", () => {
+      const deal1 = dealLanding({
+        kind: "software",
+        history: [],
+        project: "p1",
+        allowed: { button: ["outline", "text-arrow"] },
+        rng: () => 0,
+        now: "2026-01-01T00:00:00Z",
+      });
+      expect(deal1.parts.button).toBe("outline");
+
+      const deal2 = dealLanding({
+        kind: "software",
+        history: [],
+        project: "p1",
+        current: deal1,
+        veto: [{ part: "button", reason: "no outline" }],
+        allowed: { button: ["outline", "text-arrow"] },
+        rng: () => 0,
+        now: "2026-01-02T00:00:00Z",
+      });
+      expect(deal2.parts.button).toBe("text-arrow");
+
+      expect(() => {
+        dealLanding({
+          kind: "software",
+          history: [],
+          project: "p1",
+          current: deal2,
+          veto: [{ part: "button", reason: "no text-arrow" }],
+          allowed: { button: ["outline", "text-arrow"] },
+          rng: () => 0,
+          now: "2026-01-03T00:00:00Z",
+        });
+      }).toThrow(
+        'All options for part "button" are vetoed or excluded by the art direction'
+      );
+    });
   });
 
   describe("validateLandingDeal", () => {
