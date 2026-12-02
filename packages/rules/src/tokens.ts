@@ -7,6 +7,8 @@ import type {
 } from "./schema.js";
 import { flattenTokens, getDarkModeValue, resolveDarkMode } from "./schema.js";
 import { strictest } from "./platforms.js";
+import { gamutMapOklch, oklchToRgb, parseCssColor } from "./color/oklch.js";
+import { colorTokenIssues } from "./color/token-checks.js";
 
 const MIN_FONT_SIZE_PX = 12;
 
@@ -44,32 +46,37 @@ export interface RGB {
 }
 
 export function parseColor(color: string): RGB | null {
+  if (typeof color !== "string") return null;
   const str = color.trim().toLowerCase();
   if (str === "black") return { r: 0, g: 0, b: 0 };
   if (str === "white") return { r: 255, g: 255, b: 255 };
 
   if (str.startsWith("#")) {
     const hex = str.slice(1);
-    if (hex.length === 3 || hex.length === 4) {
-      const h0 = hex[0];
-      const h1 = hex[1];
-      const h2 = hex[2];
-      if (h0 !== undefined && h1 !== undefined && h2 !== undefined) {
-        const r = parseInt(h0 + h0, 16);
-        const g = parseInt(h1 + h1, 16);
-        const b = parseInt(h2 + h2, 16);
+    if (/^[0-9a-f]+$/.test(hex)) {
+      if (hex.length === 3 || hex.length === 4) {
+        const h0 = hex[0];
+        const h1 = hex[1];
+        const h2 = hex[2];
+        if (hex.length === 4 && hex[3] === "0") return null;
+        if (h0 !== undefined && h1 !== undefined && h2 !== undefined) {
+          const r = parseInt(h0 + h0, 16);
+          const g = parseInt(h1 + h1, 16);
+          const b = parseInt(h2 + h2, 16);
+          if (!isNaN(r) && !isNaN(g) && !isNaN(b)) return { r, g, b };
+        }
+      } else if (hex.length === 6 || hex.length === 8) {
+        if (hex.length === 8 && hex.slice(6, 8) === "00") return null;
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
         if (!isNaN(r) && !isNaN(g) && !isNaN(b)) return { r, g, b };
       }
-    } else if (hex.length === 6 || hex.length === 8) {
-      const r = parseInt(hex.slice(0, 2), 16);
-      const g = parseInt(hex.slice(2, 4), 16);
-      const b = parseInt(hex.slice(4, 6), 16);
-      if (!isNaN(r) && !isNaN(g) && !isNaN(b)) return { r, g, b };
     }
   }
 
   const rgbMatch = str.match(
-    /^rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)/
+    /^rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)\s*\)$/
   );
   if (rgbMatch) {
     const m1 = rgbMatch[1];
@@ -79,11 +86,32 @@ export function parseColor(color: string): RGB | null {
       const r = parseInt(m1, 10);
       const g = parseInt(m2, 10);
       const b = parseInt(m3, 10);
-      if (!isNaN(r) && !isNaN(g) && !isNaN(b)) return { r, g, b };
+      if (
+        !isNaN(r) &&
+        !isNaN(g) &&
+        !isNaN(b) &&
+        r <= 255 &&
+        g <= 255 &&
+        b <= 255
+      ) {
+        return { r, g, b };
+      }
     }
   }
 
-  return null;
+  const parsed = parseCssColor(str);
+  if (!parsed || parsed.alpha <= 0) return null;
+
+  const rgb = parsed.inGamut
+    ? parsed.rgb
+    : oklchToRgb(gamutMapOklch(parsed.oklch));
+  const toByte = (v: number): number =>
+    Math.round(Math.min(1, Math.max(0, v)) * 255);
+  return {
+    r: toByte(rgb.r),
+    g: toByte(rgb.g),
+    b: toByte(rgb.b),
+  };
 }
 
 export function relativeLuminance(rgb: RGB): number {
@@ -629,6 +657,8 @@ export function validateTokens(
       fix: `Add at least one token per missing group (for example ${examples}) with tokens_set; it merges into existing tokens.`,
     });
   }
+
+  issues.push(...colorTokenIssues(flattened, tokenMap));
 
   const ok = issues.every((i) => i.severity !== "error");
   return { ok, issues };
