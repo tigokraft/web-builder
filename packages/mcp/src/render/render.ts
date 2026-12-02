@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import type {
+  CraftFindings,
   Issue,
   LayoutMetrics,
   MeasuredLayout,
@@ -11,7 +12,9 @@ import {
   buildComponentDoc,
   buildScreenDoc,
   computeLayoutMetrics,
+  craftIssues,
   evaluateLayout,
+  insetScalingIssues,
   resolveArtDirection,
   resolveLayoutThresholds,
   slopIssues,
@@ -28,12 +31,14 @@ import {
   type FontLoadFailure,
 } from "../fonts/embed.js";
 import type { DesignStore } from "../storage.js";
+import { collectCraftFindings } from "./craft.js";
 import {
   MEASURE_ERROR_ABOVE,
   MEASURE_WARN_ABOVE,
   detectTextDefects,
   type TextDefectFindings,
 } from "./defects.js";
+import { loadCraftFontMetrics } from "./font-metrics.js";
 import { type RenderTargetKind, versionHash } from "./hash.js";
 import { measureDocument } from "./measure.js";
 import { collectSlopFindings } from "./slop.js";
@@ -394,6 +399,7 @@ export interface RenderOnceResult {
   stateIssues: Issue[];
   defects: TextDefectFindings;
   slop: SlopFindings;
+  craft: CraftFindings;
   fontFailures: FontLoadFailure[];
 }
 
@@ -492,6 +498,7 @@ export async function renderOnce(
   let stateIssues: Issue[] = [];
   let defects: TextDefectFindings;
   let slop: SlopFindings;
+  let craft: CraftFindings;
   let fontFailures: FontLoadFailure[] = [];
 
   try {
@@ -516,6 +523,7 @@ export async function renderOnce(
     });
     defects = await page.evaluate(detectTextDefects);
     slop = await page.evaluate(collectSlopFindings);
+    craft = await page.evaluate(collectCraftFindings);
 
     if (params.isComponent) {
       stateIssues = await findIdenticalStates(
@@ -536,6 +544,7 @@ export async function renderOnce(
     stateIssues,
     defects,
     slop,
+    craft,
     fontFailures,
   };
 }
@@ -564,6 +573,7 @@ export async function renderTarget(
       ? "mobile"
       : "dashboard";
   const fonts = await store.readFonts();
+  const fontMetrics = await loadCraftFontMetrics(store.root, fonts);
   const fontFaceCss = await buildEmbeddedFontCss(store.root, fonts);
   const familiesToCheck = approvedFamiliesInTokens(tokens, fonts);
   const cssVars = [fontFaceCss, tokens ? tokensToCss(tokens) : ""]
@@ -699,6 +709,14 @@ export async function renderTarget(
         guardrails: guardrails?.layout,
         defaultProfile,
       });
+      const scalingTheme: "light" | "dark" = themes.includes("light")
+        ? "light"
+        : "dark";
+      const scalingRenders: Array<{
+        viewportWidth: number;
+        findings: CraftFindings;
+      }> = [];
+      const docEntries: RenderIndexEntry[] = [];
 
       for (const viewport of viewports) {
         const size = doc.isComponent
@@ -786,6 +804,7 @@ export async function renderTarget(
             stateIssues,
             defects,
             slop,
+            craft,
             fontFailures,
           } = renderResult;
 
@@ -829,6 +848,16 @@ export async function renderTarget(
               ? { exceptionBudget: resolved.antiDrift.exceptionBudget }
               : {}),
           });
+          const craftCheckIssues = craftIssues(craft, {
+            path: evalPath,
+            where,
+            isScreen,
+            fontMetrics,
+            ...(resolved ? { resolved } : {}),
+          });
+          if (!doc.isComponent && theme === scalingTheme) {
+            scalingRenders.push({ viewportWidth: size.width, findings: craft });
+          }
           const driftIssues =
             resolved && isScreen
               ? specDriftIssues(layout, resolved, { path: evalPath, where })
@@ -856,6 +885,7 @@ export async function renderTarget(
           const entryIssues = [
             ...layoutIssues,
             ...slopCheckIssues,
+            ...craftCheckIssues,
             ...driftIssues,
             ...docGuardrailIssues,
             ...stateIssues,
@@ -864,6 +894,7 @@ export async function renderTarget(
           allIssues.push(
             ...layoutIssues,
             ...slopCheckIssues,
+            ...craftCheckIssues,
             ...driftIssues,
             ...stateIssues,
             ...textIssues
@@ -881,7 +912,7 @@ export async function renderTarget(
 
           pngBuffers.push(screenshotBuffer);
 
-          newEntries.push({
+          const entry: RenderIndexEntry = {
             kind: doc.kind,
             id: doc.id,
             hash: targetHash,
@@ -891,7 +922,25 @@ export async function renderTarget(
             metrics,
             issues: entryIssues,
             createdAt: new Date().toISOString(),
-          });
+          };
+          docEntries.push(entry);
+          newEntries.push(entry);
+        }
+      }
+
+      if (!doc.isComponent && scalingRenders.length > 0) {
+        const scalingIssues = insetScalingIssues(scalingRenders, {
+          path: `screens.${doc.id}`,
+          where: "across viewports",
+          isScreen: true,
+          fontMetrics,
+          ...(resolved ? { resolved } : {}),
+        });
+        if (scalingIssues.length > 0) {
+          allIssues.push(...scalingIssues);
+          for (const entry of docEntries) {
+            entry.issues.push(...scalingIssues);
+          }
         }
       }
     }
