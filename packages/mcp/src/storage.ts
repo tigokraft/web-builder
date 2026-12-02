@@ -119,24 +119,27 @@ export function deriveKind(
   const parts = normalized.split("/").filter(Boolean);
   const first = parts[0] ?? "";
 
+  if (first === ".history") return null;
+  if (first === "state.json") return null;
   if (first === "project.json") return "project";
   if (first === "tokens.json") return "tokens";
   if (first === "components.json") return "components";
   if (first === "comments.json") return "comments";
   if (first === "critiques.json") return "critiques";
-  if (first === "guardrails.json" || first === "landing.json") return "guardrails";
+  if (first === "guardrails.json" || first === "landing.json" || first === "art-direction.json") return "guardrails";
   if (first === "fonts.json" || first === "fonts") return "fonts";
   if (first === "icons.json" || first === "icons" || first === "logos.json" || first === "logos") return "icons";
   if (first === "screens") return "screens";
   if (first === "inspiration") return "inspiration";
   if (first === "renders") return "renders";
 
+  if (normalized === "state.json" || normalized.endsWith("/state.json")) return null;
   if (normalized.endsWith("project.json")) return "project";
   if (normalized.endsWith("tokens.json")) return "tokens";
   if (normalized.endsWith("components.json")) return "components";
   if (normalized.endsWith("comments.json")) return "comments";
   if (normalized.endsWith("critiques.json")) return "critiques";
-  if (normalized.endsWith("guardrails.json") || normalized.endsWith("landing.json")) return "guardrails";
+  if (normalized.endsWith("guardrails.json") || normalized.endsWith("landing.json") || normalized.endsWith("art-direction.json")) return "guardrails";
   if (normalized.endsWith("fonts.json")) return "fonts";
   if (normalized.endsWith("icons.json") || normalized.endsWith("logos.json")) return "icons";
   if (normalized.includes("screens/")) return "screens";
@@ -153,6 +156,8 @@ export function deriveKind(
       "critiques.json",
       "guardrails.json",
       "landing.json",
+      "art-direction.json",
+      "state.json",
       "fonts.json",
       "icons.json",
       "logos.json",

@@ -741,6 +741,14 @@ describe("deriveKind", () => {
     expect(deriveKind("critiques.json")).toBe("critiques");
     expect(deriveKind("guardrails.json")).toBe("guardrails");
     expect(deriveKind("landing.json")).toBe("guardrails");
+    expect(deriveKind("art-direction.json")).toBe("guardrails");
+    expect(deriveKind("design/art-direction.json")).toBe("guardrails");
+
+    // Ignored history and DAG state files
+    expect(deriveKind("state.json")).toBeNull();
+    expect(deriveKind("design/state.json")).toBeNull();
+    expect(deriveKind(".history/objects/ab/x.json")).toBeNull();
+    expect(deriveKind(".history/checkpoints/y.json")).toBeNull();
 
     // Screens
     expect(deriveKind("screens/home.json")).toBe("screens");
