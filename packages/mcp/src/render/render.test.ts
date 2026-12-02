@@ -2079,5 +2079,36 @@ describe("renderTarget craft (real Chromium)", realChromium, () => {
           i.rule.startsWith("srf-"))
     );
     expect(craftErrors).toEqual([]);
+
+    const colorErrors = result.issues.filter(
+      (i) =>
+        i.severity === "error" &&
+        (i.rule === "color-vivid-area" || i.rule === "color-colorfulness")
+    );
+    expect(colorErrors).toEqual([]);
+  });
+
+  it("reports color-vivid-area error on a screen with #ff2d55 body background and white text", async () => {
+    await store.upsertScreen({
+      id: "vivid-bg",
+      name: "Vivid Background",
+      html: `<style>body { background: #ff2d55; color: #ffffff; }</style>
+      <main style="padding: 24px;">
+        <h1 style="font-size: 32px; line-height: 1.2; margin: 0 0 16px 0;">Vivid Screen</h1>
+        <p style="font-size: 16px; line-height: 1.5; margin: 0;">White text on a vivid background.</p>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "vivid-bg" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const vividErrors = result.issues.filter(
+      (i) => i.rule === "color-vivid-area" && i.severity === "error"
+    );
+    expect(vividErrors.length).toBeGreaterThanOrEqual(1);
   });
 });

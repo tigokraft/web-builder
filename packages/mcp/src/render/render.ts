@@ -12,9 +12,11 @@ import {
   buildComponentDoc,
   buildScreenDoc,
   computeLayoutMetrics,
+  computePixelStats,
   craftIssues,
   evaluateLayout,
   insetScalingIssues,
+  pixelIssues,
   resolveArtDirection,
   resolveLayoutThresholds,
   slopIssues,
@@ -30,6 +32,7 @@ import {
   checkFontsLoaded,
   type FontLoadFailure,
 } from "../fonts/embed.js";
+import { decodePng } from "../image/png.js";
 import type { DesignStore } from "../storage.js";
 import { collectCraftFindings } from "./craft.js";
 import {
@@ -863,6 +866,34 @@ export async function renderTarget(
               ? specDriftIssues(layout, resolved, { path: evalPath, where })
               : [];
 
+          let colorAreaIssues: Issue[] = [];
+          if (isScreen) {
+            try {
+              const decoded = decodePng(screenshotBuffer);
+              const dpr = viewport === "mobile" ? 2 : 1;
+              const stats = computePixelStats(
+                decoded.data,
+                decoded.width,
+                decoded.height,
+                { maxHeight: size.height * dpr, step: 2 }
+              );
+              const colorCaps = {
+                ...(guardrails?.color?.maxVividAreaPct !== undefined
+                  ? { maxVividAreaPct: guardrails.color.maxVividAreaPct }
+                  : {}),
+                ...(guardrails?.color?.maxColorfulness !== undefined
+                  ? { maxColorfulness: guardrails.color.maxColorfulness }
+                  : {}),
+              };
+              colorAreaIssues = pixelIssues(stats, colorCaps, {
+                path: evalPath,
+                where,
+              });
+            } catch {
+              // Skip silently when screenshot decoding fails (e.g., mocked renders).
+            }
+          }
+
           const docGuardrailIssues = targetGuardrailIssues.filter((i) => {
             if (doc.isComponent) {
               return (
@@ -887,6 +918,7 @@ export async function renderTarget(
             ...slopCheckIssues,
             ...craftCheckIssues,
             ...driftIssues,
+            ...colorAreaIssues,
             ...docGuardrailIssues,
             ...stateIssues,
             ...textIssues,
@@ -896,6 +928,7 @@ export async function renderTarget(
             ...slopCheckIssues,
             ...craftCheckIssues,
             ...driftIssues,
+            ...colorAreaIssues,
             ...stateIssues,
             ...textIssues
           );
