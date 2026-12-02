@@ -33,14 +33,23 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Rule of thumb: if removing the line would hide what is clickable or its state, it is a border; otherwise it is a divider [Design system practice].
 - Do not use pure black `#000` for dark backgrounds of large surfaces unless OLED is the intent [Material 3] [Apple HIG].
 - Avoid pure gray text on colored backgrounds; tint neutral text toward the background hue [Material 3].
+- Write palettes as OKLCH ramps (`oklch()`; exports add sRGB fallbacks), validated by `validate` and `tokens_set` (`color-ramp-lightness`, `color-ramp-hue`, `color-ramp-alignment`, `color-gamut`).
+- Numeric color ramps (`>= 3` steps) must step lightness monotonically (`error`) with `>= 0.025 L` between adjacent steps (`warning`) (`color-ramp-lightness`).
+- Chromatic ramp steps (`C >= 0.03`) stay within `5°` of the middle step (`15°` with `$extensions["design-agent"].hueShift`) (`color-ramp-hue`, warning).
+- Matching step numbers across ramps stay within `0.04 L` (`color-ramp-alignment`, warning).
+- Out-of-sRGB-gamut tokens suggest a gamut-mapped fallback (`color-gamut`, warning; `error` on `text`, `surface`, `bg`, `accent` when clipping shifts hue `> 4°`).
+- When dark canvas `L < 0.25`, surface ladder (`sunken`, `canvas`, `base`, `default`, `raised`, `elevated`, `overlay`, `popover`, `modal`) must get lighter (`error`) by `<= 0.08 L` per step (`warning`) (`dark-elevation`).
+- When dark canvas `L < 0.25`, dark `color.accent.*`, `primary`, and `brand` chroma stays `<= 0.85x` light chroma and `<= 0.200` (`dark-chroma`, warning).
 
 ## Contrast
 
 - Text requires at least 4.5:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
-- `color.text.disabled` is exempt from `contrast-text` [WCAG 2.2 SC 1.4.3 (inactive components)]; it should still read as dimmer than `color.text.secondary`.
+- APCA text contrast requires `|Lc| >= 75` for body (`color.text`, `primary`, `default`, `body`, `base`; `+10` to `85` for near-white `#eeeeee+` light-on-dark body copy) and `>= 60` for other `color.text.*` tokens (`apca-text`, error).
+- `color.text.disabled` is exempt from `contrast-text` [WCAG 2.2 SC 1.4.3 (inactive components)] and `apca-text`; it should still read as dimmer than `color.text.secondary`.
 - Large text (24px regular or 18.66px bold) requires at least 3:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
 - Non-text UI components and graphical objects require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
 - Control borders (`color.border.*`) must achieve 3:1 contrast against adjacent surfaces; decorative separators (`color.divider.*`) have no contrast minimum (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
+- APCA UI contrast requires `|Lc| >= 30` for interactive `color.border.*` and `color.focus.*` (`error`), and `|Lc| >= 15` for `color.divider.*` and `subtle` borders (`warning`) (`apca-ui`).
 - Focus indicators require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
 
 ## Typography

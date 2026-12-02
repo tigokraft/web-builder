@@ -48,6 +48,13 @@
 - `srf-radius-mix` (SRF-02): Sibling controls mix pill and rectangular radii or differ by `> 0.5px` (`warning`) — standardize `border-radius` across siblings.
 - `srf-floating-rows` (SRF-02): `>= 4` consecutive same-width (`<= 4px` diff) sibling surfaces with borders or shadows (`warning`) — group into one panel with `border-bottom` dividers.
 
+## Color area
+
+Checked on screens in `render_check` by sampling the first viewport (vivid pixels: OKLCH `C >= 0.12`; neutral pixels: `C < 0.03`):
+
+- `color-vivid-area` (COL-03): Vivid pixels `> 15%` (`error`) or `> 10%` (`warning`), or neutral pixels `< 60%` (`warning`) — when `guardrails.color.maxVividAreaPct` is set, it replaces those defaults and flags vivid pixels `> maxVividAreaPct%` (`error`).
+- `color-colorfulness` (COL-03): Hasler-Susstrunk colorfulness `M > 82` (or `> guardrails.color.maxColorfulness` when set) (`error`) — reduce saturated backgrounds, accent fills, or vivid imagery.
+
 ## Writing CSS that passes
 
 - Step nested card padding down by at least one spacing step (`<= 0.75x` parent padding), and keep container padding `>=` its internal `gap`.

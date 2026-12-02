@@ -9,7 +9,7 @@ Guardrails define machine-enforced constraints in `design/guardrails.json`. They
 - `version`: Literal `1` (required).
 - `fonts`: `maxFamilies` (number), `allowedFamilies` (string array, normally unset), `severity` (`"error"` | `"warning"`).
 - `radius`: `maxPx` (number), `allowedPx` (number array), `severity` (`"error"` | `"warning"`). Pill radii (>= 9999px) are exempt.
-- `color`: `maxAccents` (number), `severity` (`"error"` | `"warning"`).
+- `color`: `maxAccents` (number), `neutralChroma` (`[min, max]` OKLCH chroma tuple in `0..0.05` for neutral tokens; `guardrail-neutral-tint`), `neutralHueDeg` (number `0..360` target OKLCH hue for tinted neutrals when `C >= 0.004`, max `15°` drift; `guardrail-neutral-tint`), `forbidPureBlackWhite` (boolean forbidding `#000`, `#000000`, `#fff`, `#ffffff`, `black`, `white` on `surface`, `bg`, and `text` tokens; `guardrail-pure-black-white`), `maxVividAreaPct` (number `0..100` first-viewport vivid pixel cap; `color-vivid-area`), `maxColorfulness` (number `0..150` Hasler-Susstrunk `M` cap; `color-colorfulness`), `severity` (`"error"` | `"warning"`).
 - `layout`: `profile` (`"marketing"` | `"dashboard"` | `"mobile"` as project default), optional `profiles` map (`marketing`, `dashboard`, `mobile`) for per-profile threshold overrides, `minWhitespaceRatio` (number 0 to 1), `maxDistinctFontSizes` (number), `maxAlignmentEdges` (number), `maxDistinctColors` (number), `maxSectionHeightRatio` (number), `minSectionHeightRatio` (number), `heroFoldRatio` (number), `maxEdgeImbalancePx` (number), `severity` (`"error"` | `"warning"`).
 - `forbid`: Array of objects with `id` (string), `description` (string), optional `pattern` (regex source string), and optional `severity` (`"error"` | `"warning"`).
 - `notes`: Array of plain-language strings.
@@ -32,6 +32,11 @@ Pass `artDirection` to `guardrails_set` to store `design/art-direction.json`. Pa
 - `fonts.maxFamilies` <- `typography.maxTypeFamilies`
 - `radius.allowedPx` <- `surface.radiusScalePx` excluding pill (`>= 9999`); `radius.maxPx` <- max of those non-pill values
 - `color.maxAccents` <- `color.accentStrategy` (`monochrome_plus_one` = `1`, `analogous_pair` = `2`, `high_chroma_tension` = `3`)
+- `color.neutralChroma` <- `color.neutralTint.chromaRange` when `color.neutralTint.mode` is `brand_tinted` or `complementary_tinted` (unset for `pure_achromatic`)
+- `color.neutralHueDeg` <- `color.neutralTint.hueDeg` for `brand_tinted`, `(hueDeg + 180) % 360` for `complementary_tinted` (when `hueDeg` is set)
+- `color.forbidPureBlackWhite` <- `true` when `color.neutralTint.mode` is `brand_tinted` or `complementary_tinted`
+- `color.maxVividAreaPct` <- `color.accentAreaCapPct`
+- `color.maxColorfulness` <- `color.colorfulnessMax`
 - `forbid` <- adds `gradient` (`error`) when `surface.ornament.allowGradients` is `false`; adds `box-shadow` (`warning`) when `surface.ornament.allowDropShadows` is `false`
 - `layout.minWhitespaceRatio` <- `pacing.densityProfile` (`compact_utility` = `0.3`, `balanced` = `0.4`, `spacious_editorial` = `0.5`)
 
