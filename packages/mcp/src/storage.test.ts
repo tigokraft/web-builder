@@ -3,8 +3,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
+  ArtDirectionFile,
   CommentsFile,
   Component,
+  GuardrailsFile,
   Inspiration,
   LandingDeal,
   ProjectFile,
@@ -52,6 +54,8 @@ describe("DesignStore", () => {
     expect(await store.readComments()).toEqual({ comments: [], reviews: [] });
     expect(await store.readScreens()).toEqual([]);
     expect(await store.readLanding()).toBeNull();
+    expect(await store.readArtDirection()).toBeNull();
+    expect(await store.readEffectiveGuardrails()).toBeNull();
   });
 
   it("storage round-trips every file", async () => {
@@ -178,6 +182,44 @@ describe("DesignStore", () => {
     };
     await store.writeLanding(deal);
     expect(await store.readLanding()).toEqual(deal);
+
+    // 6. ArtDirectionFile
+    const artDirection: ArtDirectionFile = {
+      version: 1,
+      meta: { posture: "classical_swiss", metaphor: "Swiss grid poster" },
+      notes: ["Strict alignment"],
+    };
+    await store.writeArtDirection(artDirection);
+    expect(await store.readArtDirection()).toEqual(artDirection);
+  });
+
+  it("readEffectiveGuardrails passes guardrails through when art-direction.json is absent and compiles when present", async () => {
+    expect(await store.readEffectiveGuardrails()).toBeNull();
+
+    const rawGuardrails: GuardrailsFile = {
+      version: 1,
+      color: { maxAccents: 2 },
+    };
+    await store.writeGuardrails(rawGuardrails);
+    expect(await store.readEffectiveGuardrails()).toEqual(rawGuardrails);
+
+    const artDirection: ArtDirectionFile = {
+      version: 1,
+      meta: { posture: "classical_swiss" },
+    };
+    await store.writeArtDirection(artDirection);
+
+    const compiledWithExplicit = await store.readEffectiveGuardrails();
+    expect(compiledWithExplicit).not.toBeNull();
+    expect(compiledWithExplicit?.fonts?.maxFamilies).toBe(1);
+    expect(compiledWithExplicit?.color?.maxAccents).toBe(2);
+
+    await fsPromises.rm(path.join(store.designDir, "guardrails.json"));
+    const compiledWithoutRaw = await store.readEffectiveGuardrails();
+    expect(compiledWithoutRaw).not.toBeNull();
+    expect(compiledWithoutRaw?.version).toBe(1);
+    expect(compiledWithoutRaw?.fonts?.maxFamilies).toBe(1);
+    expect(compiledWithoutRaw?.color?.maxAccents).toBe(1);
   });
 
   it("rejects an invalid project", async () => {

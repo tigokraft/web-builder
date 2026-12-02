@@ -4,6 +4,7 @@ import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
 import type {
+  ArtDirectionFile,
   CommentsFile,
   Component,
   ComponentsFile,
@@ -21,7 +22,9 @@ import type {
   ValidationResult,
 } from "@design-agent/rules";
 import {
+  ArtDirectionFileSchema,
   CommentsFileSchema,
+  compileArtDirectionToGuardrails,
   ComponentSchema,
   ComponentsFileSchema,
   CritiqueSchema,
@@ -360,6 +363,40 @@ export class DesignStore {
     const validated = validateWithSchema(GuardrailsFileSchema, guardrails);
     const filePath = path.join(this.designDir, "guardrails.json");
     await writeAtomicJson(filePath, validated);
+  }
+
+  async readArtDirection(): Promise<ArtDirectionFile | null> {
+    const filePath = path.join(this.designDir, "art-direction.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(ArtDirectionFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeArtDirection(file: ArtDirectionFile): Promise<void> {
+    const validated = validateWithSchema(ArtDirectionFileSchema, file);
+    const filePath = path.join(this.designDir, "art-direction.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async readEffectiveGuardrails(): Promise<GuardrailsFile | null> {
+    const [guardrails, artDirection] = await Promise.all([
+      this.readGuardrails(),
+      this.readArtDirection(),
+    ]);
+    if (!artDirection) {
+      return guardrails;
+    }
+    return compileArtDirectionToGuardrails(
+      guardrails ?? { version: 1 },
+      artDirection
+    );
   }
 
   async readLanding(): Promise<LandingDeal | null> {
