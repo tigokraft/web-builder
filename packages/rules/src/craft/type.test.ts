@@ -3,12 +3,55 @@ import { resolveArtDirection } from "../art-direction.js";
 import {
   EMPTY_CRAFT_FINDINGS,
   MAX_CRAFT_ISSUES_PER_RULE,
+  type CraftBox,
   type CraftContext,
   type CraftDivider,
   type CraftFindings,
   type CraftText,
 } from "./types.js";
 import { typeIssues } from "./type.js";
+
+function makeBox(overrides: Partial<CraftBox> = {}): CraftBox {
+  return {
+    id: 1,
+    parent: null,
+    surfaceDepth: 0,
+    tag: "div",
+    role: "",
+    text: "",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 40,
+    padding: [0, 0, 0, 0],
+    rowGap: 0,
+    columnGap: 0,
+    display: "block",
+    flexDirection: "row",
+    childCount: 0,
+    childSpacing: null,
+    childrenAreSurfaces: false,
+    radius: [0, 0, 0, 0],
+    border: [0, 0, 0, 0],
+    borderL: null,
+    borderChroma: 0,
+    fillL: null,
+    parentFillL: 1,
+    shadow: null,
+    isSurface: false,
+    position: "static",
+    zIndex: null,
+    clipsOverflow: false,
+    isControl: false,
+    isCheckbox: false,
+    isListItem: false,
+    lineCount: 1,
+    font: null,
+    icon: null,
+    iconGap: null,
+    ...overrides,
+  };
+}
 
 function makeText(overrides: Partial<CraftText> = {}): CraftText {
   return {
@@ -582,6 +625,32 @@ describe("typeIssues", () => {
       expect(
         typeIssues(passing, makeCtx()).filter((i) => i.rule === "typ-families")
       ).toEqual([]);
+    });
+
+    it("notes control-only extra families and suggests font: inherit on form controls", () => {
+      const findings = makeFindings({
+        boxes: [
+          makeBox({ id: 1, tag: "h1", isControl: false }),
+          makeBox({ id: 2, tag: "p", isControl: false }),
+          makeBox({ id: 3, tag: "button", isControl: true }),
+        ],
+        texts: [
+          makeText({ boxId: 1, text: "Head", family: "Georgia", size: 36, chars: 20, lines: 1 }),
+          makeText({ boxId: 2, text: "Body", family: "Inter", size: 16, chars: 120 }),
+          makeText({ boxId: 3, text: "Submit", family: "Arial", size: 16, chars: 6, lines: 1 }),
+        ],
+      });
+
+      const issues = typeIssues(findings, makeCtx()).filter(
+        (i) => i.rule === "typ-families"
+      );
+      expect(issues).toHaveLength(1);
+      expect(issues[0]!.severity).toBe("error");
+      expect(issues[0]!.message).toContain("Arial");
+      expect(issues[0]!.message).toContain("control");
+      expect(issues[0]!.fix).toBe(
+        "Set font: inherit on button, input, select and textarea"
+      );
     });
   });
 

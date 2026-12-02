@@ -2,6 +2,7 @@ import type { Issue, IssueSeverity } from "../schema.js";
 import {
   MAX_CRAFT_ISSUES_PER_RULE,
   metricsFor,
+  type CraftBox,
   type CraftContext,
   type CraftDivider,
   type CraftFindings,
@@ -30,6 +31,7 @@ interface FamilyChars {
   chars: number;
   repText: string;
   repChars: number;
+  onlyInControls: boolean;
 }
 
 function roundHalfPx(size: number): number {
@@ -415,9 +417,15 @@ function checkTabularNums(
 
 function checkFamiliesAndXHeight(
   texts: readonly CraftText[],
+  boxes: readonly CraftBox[],
   ctx: CraftContext,
   out: Issue[]
 ): void {
+  const boxById = new Map<number, CraftBox>();
+  for (const box of boxes) {
+    boxById.set(box.id, box);
+  }
+
   const nonMonoByKey = new Map<string, FamilyChars>();
 
   for (const t of texts) {
@@ -427,9 +435,12 @@ function checkFamiliesAndXHeight(
     }
     const key = raw.toLowerCase();
     const chars = Math.max(0, t.chars);
+    const isControl =
+      t.boxId !== null && boxById.get(t.boxId)?.isControl === true;
     const existing = nonMonoByKey.get(key);
     if (existing !== undefined) {
       existing.chars += chars;
+      existing.onlyInControls = existing.onlyInControls && isControl;
       if (chars > existing.repChars) {
         existing.repText = t.text;
         existing.repChars = chars;
@@ -440,6 +451,7 @@ function checkFamiliesAndXHeight(
         chars,
         repText: t.text,
         repChars: chars,
+        onlyInControls: isControl,
       });
     }
   }
@@ -448,13 +460,22 @@ function checkFamiliesAndXHeight(
   if (families.length > 2) {
     const names = families.map((f) => f.family).join(", ");
     const sample = families[0]?.repText ?? "";
+    const controlOnly = families.filter((f) => f.onlyInControls);
+    const controlNote =
+      controlOnly.length > 0
+        ? `; ${controlOnly.map((f) => f.family).join(", ")} appears only in controls`
+        : "";
+    const fix =
+      controlOnly.length > 0
+        ? "Set font: inherit on button, input, select and textarea"
+        : "Consolidate font-family declarations to at most 2 non-monospace families.";
     emitRule(
       "typ-families",
       [
         {
           severity: "error",
-          message: `Found ${families.length} non-monospace font families (${names}; e.g. ${quoteSample(sample)}), exceeding the limit of 2`,
-          fix: "Consolidate font-family declarations to at most 2 non-monospace families.",
+          message: `Found ${families.length} non-monospace font families (${names}; e.g. ${quoteSample(sample)}${controlNote}), exceeding the limit of 2`,
+          fix,
         },
       ],
       ctx,
@@ -592,7 +613,7 @@ export function typeIssues(
   checkLeading(findings.texts, ctx, issues);
   checkCapsBodyAndJustify(findings.texts, ctx, issues);
   checkTabularNums(findings.texts, ctx, issues);
-  checkFamiliesAndXHeight(findings.texts, ctx, issues);
+  checkFamiliesAndXHeight(findings.texts, findings.boxes, ctx, issues);
   checkOpticalSizing(findings.texts, ctx, issues);
   checkHighContrastBody(findings.texts, ctx, issues);
   checkDividerInset(findings.dividers, ctx, issues);
