@@ -475,6 +475,8 @@ export async function startHttpServer(
           validation,
           pendingReview,
           guardrails,
+          effectiveGuardrails,
+          artDirection,
           landing,
           guardrailsIssues,
           guardrailsStatus,
