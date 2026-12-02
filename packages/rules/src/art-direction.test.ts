@@ -268,6 +268,90 @@ describe("compileArtDirectionToGuardrails", () => {
     expect(compiled.notes).not.toBe(originalNotes);
     expect(compiled.fonts?.allowedFamilies).not.toBe(originalAllowed);
   });
+
+  it("compiles direction-locked color limits for editorial_print, complementary_tinted, and classical_swiss", () => {
+    const editorial = ArtDirectionFileSchema.parse({
+      version: 1,
+      meta: { posture: "editorial_print" },
+    });
+    const compiledEditorial = compileArtDirectionToGuardrails(
+      { version: 1 },
+      editorial
+    );
+    expect(compiledEditorial.color?.neutralChroma).toEqual([0.004, 0.012]);
+    expect(compiledEditorial.color?.neutralHueDeg).toBeUndefined();
+    expect(compiledEditorial.color?.forbidPureBlackWhite).toBe(true);
+    expect(compiledEditorial.color?.maxVividAreaPct).toBe(6);
+    expect(compiledEditorial.color?.maxColorfulness).toBe(35);
+
+    const editorialWithHue = ArtDirectionFileSchema.parse({
+      version: 1,
+      meta: { posture: "editorial_print" },
+      color: { neutralTint: { hueDeg: 42 } },
+    });
+    const compiledEditorialWithHue = compileArtDirectionToGuardrails(
+      { version: 1 },
+      editorialWithHue
+    );
+    expect(compiledEditorialWithHue.color?.neutralHueDeg).toBe(42);
+
+    const complementary = ArtDirectionFileSchema.parse({
+      version: 1,
+      meta: { posture: "controlled_antidesign" },
+      color: { neutralTint: { hueDeg: 210 } },
+    });
+    const compiledComplementary = compileArtDirectionToGuardrails(
+      { version: 1 },
+      complementary
+    );
+    expect(compiledComplementary.color?.neutralChroma).toEqual([0.006, 0.02]);
+    expect(compiledComplementary.color?.neutralHueDeg).toBe(30);
+    expect(compiledComplementary.color?.forbidPureBlackWhite).toBe(true);
+    expect(compiledComplementary.color?.maxVividAreaPct).toBe(12);
+    expect(compiledComplementary.color?.maxColorfulness).toBe(82);
+
+    const swiss = ArtDirectionFileSchema.parse({
+      version: 1,
+      meta: { posture: "classical_swiss" },
+    });
+    const compiledSwiss = compileArtDirectionToGuardrails(
+      { version: 1 },
+      swiss
+    );
+    expect(compiledSwiss.color?.neutralChroma).toBeUndefined();
+    expect(compiledSwiss.color?.neutralHueDeg).toBeUndefined();
+    expect(compiledSwiss.color?.forbidPureBlackWhite).toBeUndefined();
+    expect(compiledSwiss.color?.maxVividAreaPct).toBe(5);
+    expect(compiledSwiss.color?.maxColorfulness).toBe(30);
+  });
+
+  it("preserves explicit guardrails color limits over compiled art direction values", () => {
+    const explicitNeutralChroma: [number, number] = [0.002, 0.009];
+    const existing: GuardrailsFile = {
+      version: 1,
+      color: {
+        neutralChroma: explicitNeutralChroma,
+        neutralHueDeg: 180,
+        forbidPureBlackWhite: false,
+        maxVividAreaPct: 10,
+        maxColorfulness: 48,
+      },
+    };
+    const editorial = ArtDirectionFileSchema.parse({
+      version: 1,
+      meta: { posture: "editorial_print" },
+      color: { neutralTint: { hueDeg: 42 } },
+    });
+
+    const compiled = compileArtDirectionToGuardrails(existing, editorial);
+
+    expect(compiled.color?.neutralChroma).toEqual([0.002, 0.009]);
+    expect(compiled.color?.neutralChroma).not.toBe(explicitNeutralChroma);
+    expect(compiled.color?.neutralHueDeg).toBe(180);
+    expect(compiled.color?.forbidPureBlackWhite).toBe(false);
+    expect(compiled.color?.maxVividAreaPct).toBe(10);
+    expect(compiled.color?.maxColorfulness).toBe(48);
+  });
 });
 
 describe("landing part filtering", () => {

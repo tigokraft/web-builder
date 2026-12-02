@@ -919,12 +919,56 @@ export function compileArtDirectionToGuardrails(
     ...(maxPx !== undefined ? { maxPx } : {}),
   };
 
+  const nt = resolved.color.neutralTint;
+  const isTinted =
+    nt.mode === "brand_tinted" || nt.mode === "complementary_tinted";
+
+  const neutralChroma =
+    guardrails.color?.neutralChroma !== undefined
+      ? ([
+          guardrails.color.neutralChroma[0],
+          guardrails.color.neutralChroma[1],
+        ] as [number, number])
+      : isTinted
+        ? ([nt.chromaRange[0], nt.chromaRange[1]] as [number, number])
+        : undefined;
+
+  let neutralHueDeg = guardrails.color?.neutralHueDeg;
+  if (neutralHueDeg === undefined && isTinted && nt.hueDeg !== undefined) {
+    neutralHueDeg =
+      nt.mode === "complementary_tinted"
+        ? (nt.hueDeg + 180) % 360
+        : nt.hueDeg;
+  }
+
+  const forbidPureBlackWhite =
+    guardrails.color?.forbidPureBlackWhite !== undefined
+      ? guardrails.color.forbidPureBlackWhite
+      : isTinted
+        ? true
+        : undefined;
+
+  const maxVividAreaPct =
+    guardrails.color?.maxVividAreaPct !== undefined
+      ? guardrails.color.maxVividAreaPct
+      : resolved.color.accentAreaCapPct;
+
+  const maxColorfulness =
+    guardrails.color?.maxColorfulness !== undefined
+      ? guardrails.color.maxColorfulness
+      : resolved.color.colorfulnessMax;
+
   const color: GuardrailsColor = {
     ...(guardrails.color ?? {}),
     maxAccents:
       guardrails.color?.maxAccents !== undefined
         ? guardrails.color.maxAccents
         : ACCENT_STRATEGY_MAX[resolved.color.accentStrategy],
+    ...(neutralChroma !== undefined ? { neutralChroma } : {}),
+    ...(neutralHueDeg !== undefined ? { neutralHueDeg } : {}),
+    ...(forbidPureBlackWhite !== undefined ? { forbidPureBlackWhite } : {}),
+    maxVividAreaPct,
+    maxColorfulness,
   };
 
   const layout: GuardrailsLayout = {
