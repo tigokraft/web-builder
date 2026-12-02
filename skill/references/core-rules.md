@@ -9,6 +9,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - IBM Carbon uses a 2x grid with an 8px base (`spacing-grid`) [IBM Carbon].
 - Atlassian uses an 8px base grid with 4px half steps for tight spaces (`spacing-grid`) [Atlassian].
 - Components and layouts must reference spacing tokens only, never hardcoded raw spacing values (`raw-spacing`) [Figma].
+- Rendered spacing checks: see [craft-checks.md](craft-checks.md#spacing).
 
 ## Radius and corners
 
@@ -17,6 +18,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Components must reference radius tokens only, never hardcoded raw radius values (`raw-radius`) [Figma].
 - Concentric corners: inner radius equals outer radius minus padding between them ($R_{inner} = R_{outer} - P$) (`concentric`) [Apple HIG].
 - Never put the same radius on a container and the element inside it (`concentric`) [Apple HIG].
+- Rendered control and corner checks: see [craft-checks.md](craft-checks.md#controls-and-corners).
 
 ## Color
 
@@ -50,6 +52,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Body line height must be between 1.4 and 1.6 (`line-height`, error) [Typography practice].
 - Layouts must survive user overrides of line height 1.5, paragraph spacing 2x, letter spacing 0.12em, word spacing 0.16em [WCAG 2.2 SC 1.4.12].
 - Line length targets 45 to 75 characters and fails above 80 (`measure`, render rule) [Typography practice] [WCAG 2.2 SC 1.4.8, AAA: 80 characters max].
+- Rendered typography checks: see [craft-checks.md](craft-checks.md#typography).
 
 ## Targets
 
@@ -68,6 +71,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 
 - Limit elevation to few levels (3 to 5) [Material 3].
 - In dark mode, express elevation with lighter surfaces, not only shadows (`dark-mode`) [Material 3].
+- Rendered surface and shape checks: see [craft-checks.md](craft-checks.md#surface-and-shape).
 
 ## Motion
 
