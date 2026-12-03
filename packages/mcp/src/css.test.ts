@@ -371,4 +371,39 @@ describe("tokensToCss", () => {
     expect(supportsSection).toContain(`--color-warning: ${lightOklab};`);
     expect(supportsSection).toContain(`--color-accent: ${darkOklchAlpha};`);
   });
+
+  it("formats spring easing tokens under motion.easing.* as linear() CSS", () => {
+    const snappyCss = formatCssValue("motion.easing.snappy", {
+      type: "spring",
+      duration: 0.5,
+      bounce: 0.15,
+    });
+    expect(snappyCss).not.toBeNull();
+    expect(snappyCss).toMatch(/^linear\(0, .*, 1\)$/);
+
+    expect(
+      formatCssValue("motion.easing.invalid", {
+        type: "spring",
+        duration: -1,
+        bounce: 0.15,
+      })
+    ).toBeNull();
+
+    const tokens: TokensFile = {
+      motion: {
+        easing: {
+          snappy: {
+            $value: { type: "spring", duration: 0.5, bounce: 0.15 },
+          },
+          expressive: {
+            $value: { type: "spring", stiffness: 1400, zeta: 0.6 },
+          },
+        },
+      },
+    };
+
+    const css = tokensToCss(tokens);
+    expect(css).toContain(`--motion-easing-snappy: ${snappyCss};`);
+    expect(css).toMatch(/--motion-easing-expressive: linear\(0, .*, 1\);/);
+  });
 });

@@ -1,8 +1,10 @@
 import type { FlattenedToken, TokensFile } from "@design-agent/rules";
 import {
+  SpringEasingValueSchema,
   flattenTokens,
   parseCssColor,
   resolveDarkMode,
+  springEasingCss,
   toSrgbHex,
 } from "@design-agent/rules";
 
@@ -38,6 +40,14 @@ function isCubicBezier(path: string, type?: string): boolean {
   );
 }
 
+function isSpringEasing(path: string, type?: string): boolean {
+  return (
+    type === "spring" ||
+    path.startsWith("motion.easing.") ||
+    path === "motion.easing"
+  );
+}
+
 function isCubicBezierTuple(
   val: unknown
 ): val is [number, number, number, number] {
@@ -61,7 +71,15 @@ export function formatCssValue(
     return null;
   }
 
-  if (typeof val === "object") return null;
+  if (typeof val === "object") {
+    if (isSpringEasing(path, type)) {
+      const parsed = SpringEasingValueSchema.safeParse(val);
+      if (parsed.success) {
+        return springEasingCss(parsed.data);
+      }
+    }
+    return null;
+  }
 
   if (typeof val === "number") {
     if (Number.isNaN(val)) return null;
