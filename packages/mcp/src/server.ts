@@ -33,6 +33,12 @@ import type {
 } from "@design-agent/rules";
 import {
   allowedLandingOptions,
+  CURVE_SOURCES,
+  describeEasing,
+  motionFromWords,
+  REFERENCE_CURVES,
+  REFERENCE_DURATIONS,
+  referenceCurveCss,
   ArtDirectionFileSchema,
   ComponentSchema,
   BriefSchema,
@@ -2020,6 +2026,46 @@ export function createServer({
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to add logos: ${message}`);
       }
+    }
+  );
+
+  server.registerTool(
+    "motion_curve",
+    {
+      title: "Motion Curve",
+      description:
+        'Turn words into motion, or a curve into words. With words ("snappy dropdown open", "calm drawer close", "playful toggle"): picks a published curve (Material 3, Carbon, Fluent 2, Apple springs) by feel (snappy, smooth, bouncy, emphasized, productive, linear), role (enter, exit, move) and size (small, medium, large), with a duration and motion.* entries ready for tokens_set; enters come with a matching exit at 0.7x. With easing (any cubic-bezier(), linear() or keyword): describes start and end speed, overshoot and anticipation, and names the nearest published curves. With neither: returns the curve and duration library. Call when choosing motion tokens or reading a curve you found.\nExample: {"words": "snappy dropdown open"}',
+      inputSchema: {
+        words: z.string().optional().describe("Feel, role and element in plain words"),
+        easing: z.string().optional().describe("A CSS easing to describe, e.g. cubic-bezier(0.2, 0, 0, 1)"),
+        role: z.enum(["enter", "exit", "move"]).optional().describe("Overrides the role read from words"),
+        size: z.enum(["small", "medium", "large"]).optional().describe("Overrides the size read from words"),
+      },
+    },
+    async (args) => {
+      if (args.words !== undefined && args.words.trim().length > 0) {
+        const suggestion = motionFromWords({
+          words: args.words,
+          ...(args.role ? { role: args.role } : {}),
+          ...(args.size ? { size: args.size } : {}),
+        });
+        return formatResult(
+          `${suggestion.feel} ${suggestion.role} (${suggestion.size}): ${suggestion.easing.length > 80 ? suggestion.reference.id : suggestion.easing}, ${suggestion.durationMs}ms, from ${suggestion.reference.id}.`,
+          suggestion
+        );
+      }
+      if (args.easing !== undefined && args.easing.trim().length > 0) {
+        const description = describeEasing(args.easing);
+        if (!description) {
+          return formatError(`Cannot read "${args.easing}" as an easing; pass cubic-bezier(), linear() or a keyword.`);
+        }
+        return formatResult(`${description.words.join(", ")}; closest to ${description.nearest[0]?.id ?? "none"}.`, description);
+      }
+      return formatResult("Published curves and durations.", {
+        curves: REFERENCE_CURVES.map((c) => ({ ...c, css: referenceCurveCss(c) })),
+        durations: REFERENCE_DURATIONS,
+        sources: CURVE_SOURCES,
+      });
     }
   );
 

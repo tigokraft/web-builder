@@ -195,6 +195,24 @@ describe("design-agent MCP server", () => {
     await fsPromises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
+  it("motion_curve turns words into curves and curves into words", async () => {
+    const textOf = (res: { content: unknown }) =>
+      ((res.content as Array<{ text: string }>)[0]?.text ?? "");
+    const fromWords = textOf(
+      await client.callTool({ name: "motion_curve", arguments: { words: "snappy dropdown open" } })
+    );
+    expect(fromWords).toContain("snappy enter (medium): cubic-bezier(0.1, 0.9, 0.2, 1), 200ms");
+    expect(fromWords).toContain('"motion.easing.enter"');
+
+    const fromCurve = textOf(
+      await client.callTool({ name: "motion_curve", arguments: { easing: "cubic-bezier(0.2, 0, 0, 1)" } })
+    );
+    expect(fromCurve).toContain("closest to material-3.standard");
+
+    const library = textOf(await client.callTool({ name: "motion_curve", arguments: {} }));
+    expect(library).toContain("fluent-2.curveAccelerateMax");
+  });
+
   it("listTools contains all tool names", async () => {
     const listResult = await client.listTools();
     const toolNames = listResult.tools.map((t) => t.name);
@@ -208,6 +226,7 @@ describe("design-agent MCP server", () => {
       "fonts_pair",
       "fonts_set",
       "tokens_set",
+      "motion_curve",
       "component_upsert",
       "component_remove",
       "screen_upsert",
