@@ -36,6 +36,7 @@ import {
   CURVE_SOURCES,
   describeEasing,
   ICON_ANIMATION_PATTERNS,
+  WordmarkInputSchema,
   iconAnimation,
   IconShapeSchema,
   motionFromWords,
@@ -97,6 +98,7 @@ import { buildFontFaceCss, relativeFontUrl } from "./fonts/css.js";
 import { downloadFontFamily, type DownloadFonts } from "./fonts/download.js";
 import { fetchFontSources, type FetchFontSources } from "./fonts/source.js";
 import { customizeFonts, uploadFonts, type FontToolDeps, type ToolOutcome } from "./fonts/tools.js";
+import { createWordmark } from "./fonts/wordmark.js";
 import { readUploads } from "./fonts/upload.js";
 import { createIconSource, type LoadIconSet } from "./icons/source.js";
 import { createLogoSource, type LoadLogoSet } from "./logos/source.js";
@@ -1579,6 +1581,24 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to customize font: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "wordmark_create",
+    {
+      title: "Create Wordmark",
+      description:
+        'Draw the brand name as outlined SVG paths in the selected heading font (or body or mono), shaped with HarfBuzz so kerning, ligatures and the chosen OpenType features apply. axes sets variable axes (a heavier wght and a display opsz suit logos), tracking spaces every letter and kerning adjusts named pairs, both in thousandths of an em. The SVG fills with currentColor, so the mark takes its color from tokens. Only OFL, Apache and UFL fonts; outlines are artwork, so a Reserved Font Name does not restrict the logo. Saves design/brand/wordmark-<name>.svg with a provenance JSON naming the font, license and settings. Warns on caps without tracking (wordmark-caps-tracking), tracking below -60 (wordmark-tracking) and pair adjustments beyond 120 (wordmark-kerning). Refuses characters the font lacks.\nExample: {"text": "Ledger", "axes": {"wght": 680, "opsz": 32}, "tracking": -20, "kerning": {"Le": -10}, "features": ["ss01"]}',
+      inputSchema: WordmarkInputSchema.shape,
+    },
+    async (args) => {
+      try {
+        return toolOutcome(await createWordmark(store, WordmarkInputSchema.parse(args)));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to create wordmark: ${message}`);
       }
     }
   );

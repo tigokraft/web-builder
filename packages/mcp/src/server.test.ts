@@ -253,6 +253,7 @@ describe("design-agent MCP server", () => {
       "icons_add",
       "icons_create",
       "icons_animate",
+      "wordmark_create",
       "logos_search",
       "logos_add",
       "checkpoint",
@@ -2457,7 +2458,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(43);
+      expect(listResult.tools.length).toBe(44);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];
