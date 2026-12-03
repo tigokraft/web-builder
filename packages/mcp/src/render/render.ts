@@ -591,6 +591,13 @@ export async function renderTarget(
   const guardrails = await store.readEffectiveGuardrails();
   const artDirection = await store.readArtDirection();
   const resolved = artDirection ? resolveArtDirection(artDirection) : null;
+  const explicitCompositionBounds = artDirection
+    ? {
+        vmeBalanceRange: artDirection.spatial?.vmeBalanceRange !== undefined,
+        densityAlternationMinCv:
+          artDirection.pacing?.densityAlternationMinCv !== undefined,
+      }
+    : undefined;
   const antiReferences = project?.brief?.antiReferences;
   const landingDeal = await store.readLanding();
   const skipEdgeBalance = landingDeal?.parts.rhythm === "editorial";
@@ -891,6 +898,9 @@ export async function renderTarget(
                 isScreen: true,
                 ...(doc.profile !== undefined ? { profile: doc.profile } : {}),
                 ...(resolved ? { resolved } : {}),
+                ...(explicitCompositionBounds
+                  ? { explicit: explicitCompositionBounds }
+                  : {}),
               })
             : [];
           if (!doc.isComponent && theme === scalingTheme) {

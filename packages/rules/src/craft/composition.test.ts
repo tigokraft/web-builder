@@ -302,7 +302,7 @@ describe("compositionIssues", () => {
   });
 
   describe("cmp-balance", () => {
-    it("emits error below vmeBalanceRange[0] and warning above vmeBalanceRange[1]", () => {
+    it("warns on preset vmeBalanceRange[0], errors when explicit, and warns above vmeBalanceRange[1]", () => {
       const resolved = resolveArtDirection({
         version: 1,
         meta: { posture: "classical_swiss" },
@@ -316,13 +316,22 @@ describe("compositionIssues", () => {
           makeElement({ id: "e3", x: 30, y: 30, width: 120, height: 120 }),
         ],
       });
-      const lowIssues = compositionIssues(cornerHeavy, {
+      const presetLowIssues = compositionIssues(cornerHeavy, {
         ...BASE_CTX,
         resolved,
       }).filter((i) => i.rule === "cmp-balance");
-      expect(lowIssues).toHaveLength(1);
-      expect(lowIssues[0]?.severity).toBe("error");
-      expect(lowIssues[0]?.message).toContain("0.55");
+      expect(presetLowIssues).toHaveLength(1);
+      expect(presetLowIssues[0]?.severity).toBe("warning");
+      expect(presetLowIssues[0]?.message).toContain("0.55");
+
+      const explicitLowIssues = compositionIssues(cornerHeavy, {
+        ...BASE_CTX,
+        resolved,
+        explicit: { vmeBalanceRange: true },
+      }).filter((i) => i.rule === "cmp-balance");
+      expect(explicitLowIssues).toHaveLength(1);
+      expect(explicitLowIssues[0]?.severity).toBe("error");
+      expect(explicitLowIssues[0]?.message).toContain("0.55");
 
       const centered = makeFindings({
         elements: [
@@ -334,6 +343,7 @@ describe("compositionIssues", () => {
       const highIssues = compositionIssues(centered, {
         ...BASE_CTX,
         resolved,
+        explicit: { vmeBalanceRange: true },
       }).filter((i) => i.rule === "cmp-balance");
       expect(highIssues).toHaveLength(1);
       expect(highIssues[0]?.severity).toBe("warning");
@@ -457,7 +467,7 @@ describe("compositionIssues", () => {
         resolved: swiss,
       }).filter((i) => i.rule === "cmp-rails");
       expect(swissRails).toHaveLength(2);
-      expect(swissRails.every((i) => i.severity === "error")).toBe(true);
+      expect(swissRails.every((i) => i.severity === "warning")).toBe(true);
 
       // nv=3, nh=4 across 6 blocks: vertical/n = 0.5 <= 0.65, but CM = 7/12 > 0.5
       const highCmOnly = makeFindings({
@@ -480,7 +490,7 @@ describe("compositionIssues", () => {
         resolved: swiss,
       }).filter((i) => i.rule === "cmp-rails");
       expect(swissCmOnly).toHaveLength(1);
-      expect(swissCmOnly[0]?.severity).toBe("error");
+      expect(swissCmOnly[0]?.severity).toBe("warning");
       expect(swissCmOnly[0]?.message).toContain("CM=");
     });
 
@@ -584,7 +594,7 @@ describe("compositionIssues", () => {
   });
 
   describe("cmp-focal", () => {
-    it("uses 2.2 threshold for marketing/hero, 1.6 otherwise, and errors below 2.0 on editorial/expressive", () => {
+    it("warns below 2.2 for marketing/hero and 1.6 otherwise across postures", () => {
       // Top element ratio = 1.8 (between 1.6 and 2.0)
       const ratio18 = makeFindings({
         sections: [makeSection({ id: "hero", top: 0, height: 900 })],
@@ -651,18 +661,18 @@ describe("compositionIssues", () => {
         }).filter((i) => i.rule === "cmp-focal")
       ).toEqual([]);
 
-      // Editorial print posture -> error below 2.0
+      // Editorial print posture -> warning below 2.2 (warnings-only policy)
       const editorial = resolveArtDirection({
         version: 1,
         meta: { posture: "editorial_print" },
       });
-      const editorialErr = compositionIssues(ratio18, {
+      const editorialWarn = compositionIssues(ratio18, {
         ...BASE_CTX,
         profile: "marketing",
         resolved: editorial,
       }).filter((i) => i.rule === "cmp-focal");
-      expect(editorialErr).toHaveLength(1);
-      expect(editorialErr[0]?.severity).toBe("error");
+      expect(editorialWarn).toHaveLength(1);
+      expect(editorialWarn[0]?.severity).toBe("warning");
     });
   });
 
@@ -799,12 +809,20 @@ describe("compositionIssues", () => {
         version: 1,
         meta: { posture: "editorial_print" },
       });
-      const editorialIssues = compositionIssues(flatSections, {
+      const presetEditorialIssues = compositionIssues(flatSections, {
         ...BASE_CTX,
         resolved: editorial,
       }).filter((i) => i.rule === "cmp-density-cv");
-      expect(editorialIssues).toHaveLength(1);
-      expect(editorialIssues[0]?.severity).toBe("error");
+      expect(presetEditorialIssues).toHaveLength(1);
+      expect(presetEditorialIssues[0]?.severity).toBe("warning");
+
+      const explicitEditorialIssues = compositionIssues(flatSections, {
+        ...BASE_CTX,
+        resolved: editorial,
+        explicit: { densityAlternationMinCv: true },
+      }).filter((i) => i.rule === "cmp-density-cv");
+      expect(explicitEditorialIssues).toHaveLength(1);
+      expect(explicitEditorialIssues[0]?.severity).toBe("error");
 
       // Dashboard skips minimum on flat sections
       expect(

@@ -97,12 +97,18 @@ export const EMPTY_COMPOSITION_FINDINGS: CompositionFindings = {
 
 export type CompositionProfile = "marketing" | "dashboard" | "mobile";
 
+export interface CompositionExplicitBounds {
+  vmeBalanceRange?: boolean;
+  densityAlternationMinCv?: boolean;
+}
+
 export interface CompositionContext {
   path: string;
   where: string;
   isScreen: boolean;
   profile?: CompositionProfile;
   resolved?: ResolvedArtDirection;
+  explicit?: CompositionExplicitBounds;
 }
 
 export interface VmeBalanceResult {
@@ -529,7 +535,7 @@ function collectBalanceIssues(
         "cmp-balance",
         [
           {
-            severity: "error",
+            severity: ctx.explicit?.vmeBalanceRange ? "error" : "warning",
             body: `VME balance score ${fmtNum(result.score)} at ${centroidDesc} is below minimum ${fmtNum(lo)}`,
             fix: "Rebalance visual weight across the viewport toward the optical center.",
           },
@@ -604,13 +610,12 @@ function collectRailIssues(
   const n = findings.blocks.length;
   if (n >= MIN_BLOCKS_FOR_RAIL_RULES) {
     const isClassicalSwiss = ctx.resolved?.meta.posture === "classical_swiss";
-    const railSeverity: IssueSeverity = isClassicalSwiss ? "error" : "warning";
     const railCandidates: CandidateIssue[] = [];
     const verticalRatio = rails.vertical.length / n;
 
     if (verticalRatio > MAX_VERTICAL_RAIL_RATIO) {
       railCandidates.push({
-        severity: railSeverity,
+        severity: "warning",
         body: `Vertical alignment ratio ${fmtNum(verticalRatio)} (${rails.vertical.length} rails across ${n} blocks) exceeds ${fmtNum(MAX_VERTICAL_RAIL_RATIO)}`,
         fix: "Align block left edges to shared grid columns to reduce vertical rail count.",
       });
@@ -618,7 +623,7 @@ function collectRailIssues(
 
     if (isClassicalSwiss && rails.cm > MAX_CLASSICAL_CM) {
       railCandidates.push({
-        severity: "error",
+        severity: "warning",
         body: `Layout complexity CM=${fmtNum(rails.cm)} (${rails.vertical.length} vertical + ${rails.horizontal.length} horizontal rails across ${n} blocks) exceeds ${fmtNum(MAX_CLASSICAL_CM)} for classical_swiss`,
         fix: "Consolidate vertical and horizontal block edges onto fewer modular grid rails.",
       });
@@ -763,24 +768,8 @@ function collectFocalIssues(
     ctx.profile === "marketing" ||
     (ctx.profile === undefined && hasHeroSection);
   const minRatio = isMarketingFold ? 2.2 : 1.6;
-  const posture = ctx.resolved?.meta.posture;
-  const strictErrorPosture =
-    posture === "expressive_consumer" || posture === "editorial_print";
 
-  if (strictErrorPosture && ratio < 2.0) {
-    emitRule(
-      "cmp-focal",
-      [
-        {
-          severity: "error",
-          body: `Fold 0 focal dominance ratio ${fmtNum(ratio)} (top element "${topId ?? "unknown"}") is below 2 for ${posture}`,
-          fix: "Amplify the primary focal element via scale, contrast, or chroma so it separates clearly from peers.",
-        },
-      ],
-      ctx,
-      out
-    );
-  } else if (ratio < minRatio) {
+  if (ratio < minRatio) {
     emitRule(
       "cmp-focal",
       [
@@ -949,15 +938,16 @@ function collectDensityCvIssues(
   }
 
   let minCv = 0.15;
-  let severity: IssueSeverity = "warning";
   if (explicitMinCv !== undefined) {
     minCv = explicitMinCv;
-    severity = "error";
   } else if (densityProfile === "spacious_editorial") {
     minCv = 0.2;
   } else if (densityProfile === "balanced" || ctx.profile === "marketing") {
     minCv = 0.15;
   }
+  const severity: IssueSeverity = ctx.explicit?.densityAlternationMinCv
+    ? "error"
+    : "warning";
 
   if (cv < minCv) {
     emitRule(
