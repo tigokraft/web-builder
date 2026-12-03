@@ -86,6 +86,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 
 - Limit elevation to few levels (3 to 5) [Material 3].
 - In dark mode, express elevation with lighter surfaces, not only shadows (`dark-mode`) [Material 3].
+- Build each elevation level from 2–4 shadow layers (a tight contact layer plus wider, softer ones), not one large blur (`srf-shadow-single`) [Josh Comeau, Designing Beautiful Shadows].
 - Rendered surface and shape checks: see [craft-checks.md](craft-checks.md#surface-and-shape).
 
 ## Motion

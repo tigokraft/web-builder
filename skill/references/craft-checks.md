@@ -40,7 +40,8 @@
 
 ## Surface and shape
 
-- `srf-depth-stack` (SRF-01): Resting surface stacks fill step (`|ΔL| >= 0.03`) + border (`>= 1px`) + shadow (`blur >= 4px`) (`error`), or border + shadow on a light background (`L > 0.5`) (`warning`) — keep one depth cue per surface.
+- `srf-depth-stack` (SRF-01): Resting surface stacks fill step (`|ΔL| >= 0.03`) + border (`>= 1px`) + shadow (`blur >= 4px`) (`error`), or border + shadow on a light background (`L > 0.5`) (`warning`) — keep one depth cue per surface. Every comma-separated `box-shadow` layer is read and the largest-blur layer counts as the shadow, so layered shadows form one cue. A 1px hairline border (alpha `<= 0.2`, or within `0.08 L` of the fill) only defines the edge and is not a cue; a ring layer (`0 0 0 1px`, alpha `> 0.2`) counts as a border.
+- `srf-shadow-single` (SRF-01): Resting surface on a light background (`L > 0.25`) casts exactly one shadow layer with `blur >= 12px` (`warning`). Build elevation from 2–4 layers growing in offset and blur, each alpha `<= 0.18`, e.g. `0 1px 2px oklch(0.2 0.02 260 / 0.06), 0 4px 8px oklch(0.2 0.02 260 / 0.06), 0 12px 24px oklch(0.2 0.02 260 / 0.08)`. Dark surfaces skip it: elevation there is a lighter fill.
 - `srf-z-index` (SRF-01): `|z-index| > 100` or `z-index > 10` not divisible by `10` (`warning`) — use a semantic layer token or `10`-step scale `<= 100`.
 - `srf-clipped-overlay` (SRF-01): Overlay clipped by an `overflow: hidden`/`clip` ancestor (`error`) — move outside the clipping ancestor or use a portal.
 - `srf-checkbox-radius` (SRF-02): Checkbox `minRadius >= 0.45 * minSide` (`error`) or `> 0.30 * minSide` (`warning`) — keep checkbox `border-radius <= 0.30 * minSide`.
