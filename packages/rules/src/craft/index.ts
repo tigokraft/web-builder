@@ -10,6 +10,7 @@ export * from "./spacing.js";
 export * from "./controls.js";
 export * from "./type.js";
 export * from "./surface.js";
+export * from "./composition.js";
 
 /**
  * Evaluates all Wave 2 craft rules (spacing, controls, typography, and surfaces)
