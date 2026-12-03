@@ -4,10 +4,12 @@ import * as path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type {
+  ArtDirectionFile,
   ComponentsFile,
   CatalogFile,
   CopyIssue,
   Critique,
+  DecisionRecord,
   FontClass,
   FontPick,
   FontRecord,
@@ -20,18 +22,25 @@ import type {
   LandingPartName,
   LayoutMetrics,
   ProjectFile,
+  Proposal,
   Review,
   ReviewGate,
   Stage,
+  StateFile,
   TokensFile,
+  TraitSet,
 } from "@design-agent/rules";
 import {
+  allowedLandingOptions,
+  ArtDirectionFileSchema,
   ComponentSchema,
   BriefSchema,
   CritiqueSchema,
   CustomSetSpecSchema,
   CustomizeOperationsSchema,
   dealLanding,
+  DecisionRecordSchema,
+  diversityGate,
   bodyTextWeight,
   FontClassSchema,
   FontRoleSchema,
@@ -39,10 +48,14 @@ import {
   GuardrailsFileSchema,
   InspirationKindSchema,
   LANDING_PART_NAMES,
+  mergeBranchTraits,
   partOptions,
   PlatformSchema,
+  resolveArtDirection,
   ReviewGateSchema,
   StageSchema,
+  TokensFileSchema,
+  TRAIT_SETS,
   getFontCatalog,
   rankPairs,
   scorePair,
@@ -56,7 +69,7 @@ import {
 import type { PairingBrief, PairingFont, UploadRecord } from "@design-agent/rules";
 import { type ExportFormat, exportTokens } from "./export.js";
 import type { ReviewService } from "./reviews.js";
-import { type DesignStore, ScreenSchema } from "./storage.js";
+import { BranchMetaSchema, type DesignBranch, type DesignStore, ScreenSchema } from "./storage.js";
 import {
   componentCopyIssues,
   loadCopyCheckContext,
@@ -93,6 +106,8 @@ import {
   readLandingHistory,
   upsertLandingHistory,
 } from "./landing-history.js";
+import { HistoryStore } from "./history.js";
+import { DesignStateService } from "./state-service.js";
 export { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 
 
@@ -166,6 +181,120 @@ function findLatestSubmittedReview(
 }
 
 
+
+function lockedRefusalError(refusal: string, lockedIds: readonly string[]) {
+  const dotIdx = refusal.indexOf(". ");
+  const hint = dotIdx !== -1 ? refusal.slice(dotIdx + 2) : refusal;
+  const issues = lockedIds.map((id) => ({
+    rule: "locked-node",
+    severity: "error" as const,
+    path: `state.nodes.${id}`,
+    message: `Node "${id}" is locked.`,
+  }));
+  return formatError(refusal, issues, hint);
+}
+
+function makeDdrId(nowIso: string): string {
+  const stamp = nowIso.replace(/[-:.]/g, "");
+  const hex = crypto.randomBytes(3).toString("hex");
+  return `ddr-${stamp}-${hex}`;
+}
+
+function validateDecisionRecord(
+  input: unknown
+):
+  | { ok: true; record: DecisionRecord }
+  | { ok: false; response: ReturnType<typeof formatError> } {
+  const parsed = DecisionRecordSchema.safeParse(input);
+  if (parsed.success) {
+    return { ok: true, record: parsed.data };
+  }
+  const details = parsed.error.issues
+    .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+    .join(", ");
+  const issues = parsed.error.issues.map((issue) => ({
+    rule: "invalid-ddr",
+    severity: "error" as const,
+    path: issue.path.join(".") || "(root)",
+    message: issue.message,
+  }));
+  return {
+    ok: false,
+    response: formatError(`Invalid decision record: ${details}`, issues),
+  };
+}
+
+interface PreWriteState {
+  changed: string[];
+  prevState: StateFile | null;
+}
+
+type LockCheckResult =
+  | { blocked: true; response: ReturnType<typeof formatError> }
+  | { blocked: false; preWrite: PreWriteState };
+
+async function checkLocksBeforeWrite(
+  designState: DesignStateService,
+  overrides: Record<string, string | null>
+): Promise<LockCheckResult> {
+  try {
+    const impact = await designState.impactOf(overrides);
+    const refusal = designState.lockedRefusal(impact);
+    if (refusal) {
+      return {
+        blocked: true,
+        response: lockedRefusalError(refusal, impact.lockedImpact),
+      };
+    }
+    const prevState = await designState.readState();
+    return {
+      blocked: false,
+      preWrite: { changed: impact.changed, prevState },
+    };
+  } catch {
+    return {
+      blocked: false,
+      preWrite: { changed: [], prevState: null },
+    };
+  }
+}
+
+async function finalizeWriteWithState(
+  designState: DesignStateService,
+  preWrite: PreWriteState,
+  summary: string,
+  data: Record<string, unknown>
+) {
+  try {
+    const synced = await designState.sync();
+    const changedApproved = preWrite.changed.filter(
+      (id) => preWrite.prevState?.nodes[id]?.state === "approved"
+    );
+    const lines = [summary];
+    if (synced.stale.length > 0) {
+      lines.push(`Now stale (upstream changed): ${synced.stale.join(", ")}`);
+    }
+    if (changedApproved.length > 0) {
+      lines.push(
+        `Changed approved nodes: ${changedApproved.join(", ")}. If this answers client feedback on approved work, use feedback_propose then patch_scoped.`
+      );
+    }
+    return formatResult(lines.join("\n"), {
+      ...data,
+      state: {
+        stale: synced.stale,
+        lockedStale: synced.lockedStale,
+        changedApproved,
+      },
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return formatResult(summary, {
+      ...data,
+      stateError: message,
+    });
+  }
+}
 
 function formatResult(summary: string, data: unknown) {
   return {
@@ -341,6 +470,8 @@ export function createServer({
 }: ServerContext): McpServer {
   const catalogFamilies = (): FontRecord[] =>
     (fontCatalog ?? getFontCatalog()).families;
+  const history = new HistoryStore(store.designDir);
+  const designState = new DesignStateService(store, history);
   const server = new McpServer({
     name: "design-agent",
     version: "0.1.0",
@@ -745,21 +876,30 @@ export function createServer({
     {
       title: "Set Guardrails",
       description:
-        'Write guardrails configuration. Return validation issues against current tokens and components. Must be approved at the guardrails review gate before tokens can be set.\nExample: {"guardrails": {"version": 1}}',
+        'Write guardrails configuration. Return validation issues against current tokens and components. Must be approved at the guardrails review gate before tokens can be set.\nExample: {"guardrails": {"version": 1}, "artDirection": {"version": 1, "meta": {"posture": "editorial_print"}}}',
       inputSchema: {
         guardrails: GuardrailsFileSchema.describe(
           "Guardrails configuration"
+        ),
+        artDirection: ArtDirectionFileSchema.optional().describe(
+          "Art direction programme for design/art-direction.json: posture plus optional overrides. A passed value replaces the stored one; omitted keeps it."
         ),
       },
     },
     async (args) => {
       try {
         await store.writeGuardrails(args.guardrails);
+        if (args.artDirection !== undefined) {
+          await store.writeArtDirection(args.artDirection);
+        }
+        const artDirection = await store.readArtDirection();
+        const effectiveGuardrails =
+          (await store.readEffectiveGuardrails()) ?? args.guardrails;
         const tokens = await store.readTokens();
         const components = await store.readComponents();
         const screens = await store.readScreens();
         const validation = validateGuardrails(
-          args.guardrails,
+          effectiveGuardrails,
           tokens ?? {},
           components,
           screens
@@ -768,6 +908,9 @@ export function createServer({
         return formatResult(summary, {
           ok: validation.ok,
           issues: validation.issues,
+          ...(artDirection
+            ? { resolvedArtDirection: resolveArtDirection(artDirection) }
+            : {}),
           note: 'The guardrails review gate must be (re)approved before tokens can be set. Call await_review with gate "guardrails".',
           instruction: 'Call await_review with gate "guardrails".',
         });
@@ -822,6 +965,10 @@ export function createServer({
           projectPath = path.resolve(store.designDir);
         }
         const now = new Date().toISOString();
+        const artDirection = await store.readArtDirection();
+        const allowed = artDirection
+          ? allowedLandingOptions(artDirection, kind)
+          : undefined;
 
         let deal: LandingDeal;
         try {
@@ -831,6 +978,7 @@ export function createServer({
             project: projectPath,
             current: current ?? undefined,
             veto: args.veto,
+            ...(allowed ? { allowed } : {}),
             rng: landingRng,
             now,
           });
@@ -877,6 +1025,9 @@ export function createServer({
           (part) => `${part}: ${deal.parts[part]}`
         ).join(", ");
         let summary = `Dealt landing parts: ${summaryParts}.`;
+        if (artDirection) {
+          summary += ` Options were limited to the ${artDirection.meta.posture} posture.`;
+        }
         if (historyError) {
           const errText = historyError.endsWith(".")
             ? historyError
@@ -1135,7 +1286,8 @@ export function createServer({
           );
         }
         const landing = await store.readLanding();
-        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)) {
+        const artDirection = await store.readArtDirection();
+        if (latestGuardrailsReview.subjectHash !== guardrailsHash(guardrails, landing, artDirection)) {
           return formatError(
             'Cannot set fonts: guardrails changed after approval; call await_review with gate guardrails.',
             [],
@@ -1904,7 +2056,8 @@ export function createServer({
         }
 
         const landing = await store.readLanding();
-        const currentGuardrailsHash = guardrailsHash(guardrails, landing);
+        const artDirection = await store.readArtDirection();
+        const currentGuardrailsHash = guardrailsHash(guardrails, landing, artDirection);
         const commentsFile = await store.readComments();
         const latestGuardrailsReview = findLatestSubmittedReview(
           commentsFile.reviews,
@@ -1956,6 +2109,12 @@ export function createServer({
           );
         }
         const diff = diffTokens(existing, finalTokens);
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          "tokens.json": JSON.stringify(finalTokens, null, 2) + "\n",
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
         await store.writeTokens(finalTokens);
         const proj = await store.readProject();
         if (
@@ -1970,11 +2129,12 @@ export function createServer({
         const platforms = project?.platforms ?? ["web"];
         const tokenValidation = validateTokens(finalTokens, platforms);
         const fontIssues = validateFontsApproved(finalTokens, fontsFile);
+        const effectiveGuardrails = await store.readEffectiveGuardrails();
         let guardrailTokenIssues: Issue[] = [];
-        if (guardrails) {
+        if (effectiveGuardrails) {
           const emptyComponents: ComponentsFile = { components: [] };
           const guardrailRes = validateGuardrails(
-            guardrails,
+            effectiveGuardrails,
             finalTokens,
             emptyComponents
           );
@@ -1996,7 +2156,7 @@ export function createServer({
           (i) => i.severity === "warning"
         ).length;
         const summary = `${formatTokenDiff(diff, replace)}\nValidation: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
-        return formatResult(summary, {
+        return await finalizeWriteWithState(designState, lockCheck.preWrite, summary, {
           ...validation,
           mode: replace ? "replace" : "merge",
           changes: {
@@ -2027,6 +2187,26 @@ export function createServer({
     },
     async (args) => {
       try {
+        const existingComponents = await store.readComponents();
+        const existingIdx = existingComponents.components.findIndex(
+          (c) => c.id === args.component.id
+        );
+        const nextComponents = [...existingComponents.components];
+        if (existingIdx >= 0) {
+          nextComponents[existingIdx] = args.component;
+        } else {
+          nextComponents.push(args.component);
+        }
+        const nextComponentsFile: ComponentsFile = {
+          ...existingComponents,
+          components: nextComponents,
+        };
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          "components.json": JSON.stringify(nextComponentsFile, null, 2) + "\n",
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
         await store.upsertComponent(args.component);
         const proj = await store.readProject();
         if (proj && proj.stage === "tokens") {
@@ -2055,7 +2235,7 @@ export function createServer({
           (i) => i.severity === "warning"
         ).length;
         const summary = `Component "${args.component.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
-        return formatResult(summary, {
+        return await finalizeWriteWithState(designState, lockCheck.preWrite, summary, {
           ok: errors === 0,
           component: args.component,
           issues: allIssues,
@@ -2079,11 +2259,27 @@ export function createServer({
     },
     async (args) => {
       try {
-        await store.removeComponent(args.id);
-        return formatResult(`Component "${args.id}" removed.`, {
-          id: args.id,
-          removed: true,
+        const existingComponents = await store.readComponents();
+        const nextComponentsFile: ComponentsFile = {
+          ...existingComponents,
+          components: existingComponents.components.filter((c) => c.id !== args.id),
+        };
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          "components.json": JSON.stringify(nextComponentsFile, null, 2) + "\n",
         });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
+        await store.removeComponent(args.id);
+        return await finalizeWriteWithState(
+          designState,
+          lockCheck.preWrite,
+          `Component "${args.id}" removed.`,
+          {
+            id: args.id,
+            removed: true,
+          }
+        );
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to remove component: ${message}`);
@@ -2120,7 +2316,15 @@ export function createServer({
             issues
           );
         }
-        await store.upsertScreen(args.screen);
+        const validatedScreen = ScreenSchema.parse(args.screen);
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          [`screens/${validatedScreen.id}.json`]:
+            JSON.stringify(validatedScreen, null, 2) + "\n",
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
+        await store.upsertScreen(validatedScreen);
         const proj = await store.readProject();
         if (proj && proj.stage === "kit") {
           const commentsFile = await store.readComments();
@@ -2133,17 +2337,17 @@ export function createServer({
           }
         }
         const copyCtx = await loadCopyCheckContext(store);
-        const copyIssues = screenCopyIssues(args.screen, copyCtx);
+        const copyIssues = screenCopyIssues(validatedScreen, copyCtx);
         const errors = copyIssues.filter(
           (i) => i.severity === "error"
         ).length;
         const warnings = copyIssues.filter(
           (i) => i.severity === "warning"
         ).length;
-        const summary = `Screen "${args.screen.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
-        return formatResult(summary, {
+        const summary = `Screen "${validatedScreen.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
+        return await finalizeWriteWithState(designState, lockCheck.preWrite, summary, {
           ok: errors === 0,
-          screen: args.screen,
+          screen: validatedScreen,
           issues: copyIssues,
         });
       } catch (err: unknown) {
@@ -2186,6 +2390,13 @@ export function createServer({
           }
         }
 
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          [`screens/${args.id}.json`]: null,
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
+
         const removed = await store.removeScreen(args.id);
         if (!removed) {
           return formatError(
@@ -2193,10 +2404,15 @@ export function createServer({
           );
         }
 
-        return formatResult(`Screen "${args.id}" removed.`, {
-          id: args.id,
-          removed: true,
-        });
+        return await finalizeWriteWithState(
+          designState,
+          lockCheck.preWrite,
+          `Screen "${args.id}" removed.`,
+          {
+            id: args.id,
+            removed: true,
+          }
+        );
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to remove screen: ${message}`);
@@ -2462,7 +2678,8 @@ export function createServer({
             );
           }
           const landing = await store.readLanding();
-          subjectHash = guardrailsHash(guardrails, landing);
+          const artDirection = await store.readArtDirection();
+          subjectHash = guardrailsHash(guardrails, landing, artDirection);
         }
 
         if (args.gate === "fonts") {
@@ -2480,10 +2697,11 @@ export function createServer({
             "guardrails"
           );
           const landing = await store.readLanding();
+          const artDirection = await store.readArtDirection();
           if (
             !guardrails ||
             guardrailsReview?.decision !== "approved" ||
-            guardrailsReview.subjectHash !== guardrailsHash(guardrails, landing)
+            guardrailsReview.subjectHash !== guardrailsHash(guardrails, landing, artDirection)
           ) {
             return formatError(
               'Cannot open review gate "fonts": guardrails are not approved. Call await_review with gate "guardrails".',
@@ -2515,7 +2733,7 @@ export function createServer({
         );
 
         if (args.gate === "tokens") {
-          const guardrails = await store.readGuardrails();
+          const guardrails = await store.readEffectiveGuardrails();
           let guardrailTokenErrors: Issue[] = [];
           if (guardrails) {
             const tokens = await store.readTokens();
@@ -2545,7 +2763,7 @@ export function createServer({
           const componentsFile = await store.readComponents();
           const compCopyErrors = componentCopyErrors(componentsFile, copyCtx);
 
-          const guardrails = await store.readGuardrails();
+          const guardrails = await store.readEffectiveGuardrails();
           let guardrailErrors: Issue[] = [];
           if (guardrails) {
             const tokens = await store.readTokens();
@@ -2631,7 +2849,7 @@ export function createServer({
             screenCopyIssues(s, copyCtx).filter((i) => i.severity === "error")
           );
 
-          const guardrails = await store.readGuardrails();
+          const guardrails = await store.readEffectiveGuardrails();
           let guardrailErrors: Issue[] = [];
           if (guardrails) {
             const tokens = await store.readTokens();
@@ -2784,6 +3002,15 @@ export function createServer({
           }
         }
 
+        let stateError: string | undefined;
+        if (args.gate !== "icon-license") {
+          try {
+            await designState.markGateInReview(args.gate);
+          } catch (err: unknown) {
+            stateError = err instanceof Error ? err.message : String(err);
+          }
+        }
+
         const timeoutMs = (args.timeoutSeconds ?? 50) * 1000;
         const result = await reviews.awaitReview(args.gate, timeoutMs, subjectHash);
 
@@ -2796,12 +3023,22 @@ export function createServer({
             reviewId: result.reviewId,
             canvasUrl,
             instruction: `Review still open at ${canvasUrl}. Call await_review again with the same gate.`,
+            ...(stateError !== undefined ? { stateError } : {}),
           });
         }
 
         const review = result.review;
         const comments = result.comments;
         const isChanges = review.decision === "changes";
+
+        let approvedNodes: string[] | undefined;
+        if (args.gate !== "icon-license" && review.decision === "approved") {
+          try {
+            approvedNodes = await designState.approveGate(args.gate);
+          } catch (err: unknown) {
+            stateError = err instanceof Error ? err.message : String(err);
+          }
+        }
 
         const summary = isChanges
           ? `Review submitted: changes requested. Address each comment, reply with reply_comment, then call await_review again.`
@@ -2813,6 +3050,8 @@ export function createServer({
           decision: review.decision,
           review,
           comments,
+          ...(approvedNodes !== undefined ? { approvedNodes } : {}),
+          ...(stateError !== undefined ? { stateError } : {}),
           ...(isChanges
             ? {
                 instruction:
@@ -2837,8 +3076,21 @@ export function createServer({
     async () => {
       try {
         const feedback = await reviews.getFeedback();
-        const summary = `Feedback retrieved: ${feedback.unsent.length} unsent comment${feedback.unsent.length === 1 ? "" : "s"}, ${feedback.open.length} open comment${feedback.open.length === 1 ? "" : "s"}.`;
-        return formatResult(summary, feedback);
+        const {
+          do: doCount,
+          try: tryCount,
+          consider: considerCount,
+          untriaged,
+        } = feedback.triageCounts;
+        const lines = [
+          `Feedback retrieved: ${feedback.unsent.length} unsent comment${feedback.unsent.length === 1 ? "" : "s"}, ${feedback.open.length} open comment${feedback.open.length === 1 ? "" : "s"}.`,
+        ];
+        if (doCount + tryCount + considerCount > 0) {
+          lines.push(
+            `Triage: ${doCount} do, ${tryCount} try, ${considerCount} consider, ${untriaged} untriaged.`
+          );
+        }
+        return formatResult(lines.join("\n"), feedback);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to get feedback: ${message}`);
@@ -3167,6 +3419,1317 @@ export function createServer({
         }
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Render check failed: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "checkpoint",
+    {
+      title: "Create Checkpoint",
+      description:
+        'Snapshot every design JSON file (tokens, components, screens, comments, guardrails, art direction, state) under design/.history. Call before risky changes or when the user wants a restore point.\nExample: {"label": "Before accent color change"}',
+      inputSchema: {
+        label: z.string().min(1).describe("Label describing this restore point"),
+      },
+    },
+    async (args) => {
+      try {
+        const { manifest, unchanged } = await history.checkpoint({
+          label: args.label,
+          reason: "manual",
+        });
+        const filesCount = Object.keys(manifest.files).length;
+        const referencesCount = manifest.references.length;
+        const summary = unchanged
+          ? `Checkpoint ${manifest.id} already matches the design (no changes).`
+          : `Checkpoint ${manifest.id} saved (${filesCount} file${filesCount === 1 ? "" : "s"}).`;
+        return formatResult(summary, {
+          id: manifest.id,
+          files: filesCount,
+          references: referencesCount,
+          unchanged,
+          createdAt: manifest.createdAt,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to create checkpoint: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "rollback",
+    {
+      title: "Rollback to Checkpoint",
+      description:
+        'Restore tracked design files from a checkpoint (never restores state.json). Takes a safety checkpoint first. Refuses if the restore touches locked nodes unless unlockApproved is true; unlockApproved is only passed after the user agreed to unlock the listed nodes.\nExample: {"id": "20260601T120000000Z-abcdef12", "unlockApproved": false}',
+      inputSchema: {
+        id: z.string().describe("Checkpoint ID to restore"),
+        unlockApproved: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "Only pass true after the user agreed to unlock the listed locked nodes"
+          ),
+      },
+    },
+    async (args) => {
+      try {
+        await history.read(args.id);
+        const snapshotFiles = await history.readFiles(args.id);
+        const impact = await designState.impactOfFilesSnapshot(snapshotFiles);
+        const refusal = designState.lockedRefusal(impact);
+        let unlocked: string[] = [];
+        if (refusal) {
+          if (args.unlockApproved !== true) {
+            return lockedRefusalError(refusal, impact.lockedImpact);
+          }
+          const unlockRes = await designState.unlock(impact.lockedImpact);
+          unlocked = unlockRes.ids;
+        }
+
+        const safety = await history.checkpoint({
+          reason: "auto-before-rollback",
+          label: `rollback to ${args.id}`,
+        });
+        const plan = await history.restore(args.id, { exclude: ["state.json"] });
+
+        let stale: string[] = [];
+        let stateError: string | undefined;
+        try {
+          const synced = await designState.sync();
+          stale = synced.stale;
+        } catch (err: unknown) {
+          stateError = err instanceof Error ? err.message : String(err);
+        }
+
+        const lines = [
+          `Rolled back to checkpoint ${args.id} (${plan.write.length} written, ${plan.remove.length} removed). Safety checkpoint: ${safety.manifest.id}.`,
+        ];
+        if (unlocked.length > 0) {
+          lines.push(`Unlocked: ${unlocked.join(", ")}.`);
+        }
+        if (stale.length > 0) {
+          lines.push(`Now stale (upstream changed): ${stale.join(", ")}`);
+        }
+
+        return formatResult(lines.join("\n"), {
+          restoredFrom: args.id,
+          safetyCheckpoint: safety.manifest.id,
+          written: plan.write,
+          removed: plan.remove,
+          unlocked,
+          stale,
+          ...(stateError !== undefined ? { stateError } : {}),
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "scope_lock",
+    {
+      title: "Manage Scope Locks",
+      description:
+        'Lock approved work the user wants protected (node ids such as component:button, screen:home, section:home#hero, tokens:color.accent; screen:ID includes its sections). Only lock or unlock when the user asks. Locked nodes, and anything upstream of them, refuse edits from tokens_set, component_upsert, component_remove, screen_upsert and screen_remove.\nExample: {"action": "lock", "ids": ["component:button"], "reason": "User approved button"}',
+      inputSchema: {
+        action: z
+          .enum(["lock", "unlock", "list"])
+          .describe("Action to perform: lock, unlock, or list"),
+        ids: z
+          .array(z.string())
+          .optional()
+          .describe("Node IDs to lock or unlock"),
+        reason: z
+          .string()
+          .optional()
+          .describe("Reason for locking (required when action is lock)"),
+      },
+    },
+    async (args) => {
+      try {
+        if (args.action === "list") {
+          const nodes = await designState.nodes();
+          const counts: Record<string, number> = {};
+          for (const node of nodes) {
+            counts[node.state] = (counts[node.state] ?? 0) + 1;
+          }
+          const parts = Object.entries(counts)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([state, count]) => `${state}: ${count}`);
+          const summary =
+            nodes.length === 0
+              ? "No design nodes found."
+              : `${nodes.length} node${nodes.length === 1 ? "" : "s"} (${parts.join(", ")}).`;
+          return formatResult(summary, {
+            nodes,
+            counts,
+          });
+        }
+
+        if (!args.ids || args.ids.length === 0) {
+          return formatError(
+            `Cannot ${args.action} nodes: "ids" must be a non-empty array.`,
+            [],
+            `Provide non-empty "ids" when calling scope_lock with action "${args.action}".`
+          );
+        }
+
+        if (args.action === "lock") {
+          const reason = args.reason?.trim();
+          if (!reason) {
+            return formatError(
+              'Cannot lock nodes: "reason" is required.',
+              [],
+              'Provide a non-empty "reason" when calling scope_lock with action "lock".'
+            );
+          }
+          const result = await designState.lock(args.ids, reason, "user");
+          return formatResult(
+            `Locked ${result.ids.length} node${result.ids.length === 1 ? "" : "s"}: ${result.ids.join(", ")} (checkpoint ${result.checkpointId}).`,
+            {
+              action: "lock",
+              ids: result.ids,
+              checkpointId: result.checkpointId,
+            }
+          );
+        }
+
+        const result = await designState.unlock(args.ids);
+        return formatResult(
+          `Unlocked ${result.ids.length} node${result.ids.length === 1 ? "" : "s"}: ${result.ids.join(", ")} (checkpoint ${result.checkpointId}).`,
+          {
+            action: "unlock",
+            ids: result.ids,
+            checkpointId: result.checkpointId,
+          }
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "diff_iterations",
+    {
+      title: "Diff Design Iterations",
+      description:
+        'Compare two checkpoints (or a checkpoint against current) across files, token groups, and design graph nodes.\nExample: {"from": "20260601T120000000Z-abcdef12", "to": "current"}',
+      inputSchema: {
+        from: z.string().describe('Source checkpoint ID (or "current")'),
+        to: z
+          .string()
+          .optional()
+          .default("current")
+          .describe('Target checkpoint ID or "current" (default "current")'),
+      },
+    },
+    async (args) => {
+      try {
+        const toId = args.to ?? "current";
+        const [fileDiff, fromFiles, toFiles] = await Promise.all([
+          history.diff(args.from, toId),
+          history.readFiles(args.from),
+          history.readFiles(toId),
+        ]);
+        const fromGraph = designState.graphFor(fromFiles);
+        const toGraph = designState.graphFor(toFiles);
+
+        const addedNodes: string[] = [];
+        const removedNodes: string[] = [];
+        const changedNodes: string[] = [];
+
+        for (const [id, toNode] of Object.entries(toGraph.nodes)) {
+          const fromNode = fromGraph.nodes[id];
+          if (!fromNode) {
+            addedNodes.push(id);
+          } else if (fromNode.hash !== toNode.hash) {
+            changedNodes.push(id);
+          }
+        }
+        for (const id of Object.keys(fromGraph.nodes)) {
+          if (!Object.hasOwn(toGraph.nodes, id)) {
+            removedNodes.push(id);
+          }
+        }
+
+        addedNodes.sort();
+        removedNodes.sort();
+        changedNodes.sort();
+
+        const fileChangeCount =
+          fileDiff.added.length +
+          fileDiff.changed.length +
+          fileDiff.removed.length;
+        const nodeChangeCount =
+          addedNodes.length + changedNodes.length + removedNodes.length;
+        const summary = `Diff ${args.from} -> ${toId}: ${fileChangeCount} file${fileChangeCount === 1 ? "" : "s"} changed (${fileDiff.added.length} added, ${fileDiff.changed.length} changed, ${fileDiff.removed.length} removed); ${nodeChangeCount} node${nodeChangeCount === 1 ? "" : "s"} changed (${addedNodes.length} added, ${changedNodes.length} changed, ${removedNodes.length} removed).`;
+
+        return formatResult(summary, {
+          from: args.from,
+          to: toId,
+          files: {
+            added: fileDiff.added,
+            removed: fileDiff.removed,
+            changed: fileDiff.changed,
+          },
+          tokens: fileDiff.tokens,
+          nodes: {
+            added: addedNodes,
+            removed: removedNodes,
+            changed: changedNodes,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "feedback_propose",
+    {
+      title: "Propose Scoped Feedback Hypotheses",
+      description:
+        'Before changing approved work in response to client feedback, state two or three falsifiable hypotheses about what the client is reacting to, each with predicts (the observable change that would satisfy the feedback), evidence (telemetry: render_check rules or metrics, critique items, comment ids) and target node ids (see scope_lock list). Read-only for design files; stores the pending proposal with computed blast radius and locked nodes in state.json.\nExample: {"feedback": "Primary button feels too quiet", "commentIds": ["c-1"], "hypotheses": [{"statement": "Accent token contrast is too low", "predicts": "Darkening color.accent raises contrast above 4.5:1", "evidence": ["comment:c-1", "render_check:contrast-aa"], "targets": ["tokens:color.accent"]}, {"statement": "Button padding is too tight", "predicts": "Increasing padding makes the CTA visually clearer", "evidence": ["comment:c-1"], "targets": ["component:button"]}]}',
+      inputSchema: {
+        feedback: z.string().min(1).describe("The client feedback being addressed"),
+        commentIds: z
+          .array(z.string())
+          .optional()
+          .describe("Optional comment IDs associated with this feedback"),
+        hypotheses: z
+          .array(
+            z.object({
+              statement: z
+                .string()
+                .min(1)
+                .describe("Falsifiable hypothesis about what the client is reacting to"),
+              predicts: z
+                .string()
+                .min(1)
+                .describe("The observable change that would satisfy the feedback"),
+              evidence: z
+                .array(z.string())
+                .min(1)
+                .describe("Telemetry: render_check rules or metrics, critique items, comment ids"),
+              targets: z
+                .array(z.string())
+                .min(1)
+                .describe("Target node IDs (see scope_lock list)"),
+            })
+          )
+          .min(2)
+          .max(3)
+          .describe("Two or three distinct falsifiable hypotheses"),
+      },
+    },
+    async (args) => {
+      try {
+        const proposal = await designState.addProposal({
+          feedback: args.feedback,
+          ...(args.commentIds !== undefined ? { commentIds: args.commentIds } : {}),
+          hypotheses: args.hypotheses,
+        });
+        const instruction =
+          "Show each hypothesis with its blast radius and locked nodes to the user, ask which to apply, then call patch_scoped with proposalId, hypothesis (0-based index) and confirmation (the user's words).";
+        const lines = [
+          `Proposal ${proposal.id} stored (${proposal.hypotheses.length} hypotheses):`,
+          ...proposal.hypotheses.map((h, index) => {
+            const count = h.blastRadius.length;
+            const lockedNote =
+              h.lockedImpact.length > 0
+                ? `, locked: ${h.lockedImpact.join(", ")}`
+                : "";
+            return `  [${index}] ${h.statement} (blast radius: ${count} node${count === 1 ? "" : "s"}${lockedNote})`;
+          }),
+        ];
+        return formatResult(lines.join("\n"), {
+          proposal,
+          instruction,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "patch_scoped",
+    {
+      title: "Apply Scoped Patch",
+      description:
+        'Apply a scoped change to tokens, components, and/or screens. Patches touching only draft, in_review, or stale nodes may run without a proposal. Patches changing approved or approved_locked nodes require proposalId, hypothesis (0-based index), and confirmation (the user\'s own words) from feedback_propose, with all changed nodes inside that hypothesis\'s blast radius. Locked targets additionally require unlockApproved: true. Takes an auto-before-patch checkpoint before writing.\nExample: {"proposalId": "prop-20260601T120000000Z-a1b2c3", "hypothesis": 0, "confirmation": "Go with the darker accent", "changes": {"tokens": {"color": {"accent": {"500": {"$value": "#1d4ed8", "$type": "color"}}}}}}',
+      inputSchema: {
+        proposalId: z
+          .string()
+          .optional()
+          .describe("Pending proposal ID from feedback_propose (required when touching approved nodes)"),
+        hypothesis: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("0-based index of the chosen hypothesis in the proposal"),
+        confirmation: z
+          .string()
+          .optional()
+          .describe("The user's own words confirming the chosen hypothesis"),
+        unlockApproved: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Only pass true after the user agreed to unlock locked nodes"),
+        changes: z
+          .object({
+            tokens: z
+              .record(z.string(), z.unknown())
+              .optional()
+              .describe("DTCG token record deep-merged into tokens.json"),
+            components: z
+              .array(ComponentSchema)
+              .optional()
+              .describe("Components to upsert"),
+            removeComponents: z
+              .array(z.string())
+              .optional()
+              .describe("Component IDs to remove"),
+            screens: z
+              .array(ScreenSchema)
+              .optional()
+              .describe("Screens to upsert"),
+            removeScreens: z
+              .array(z.string())
+              .optional()
+              .describe("Screen IDs to remove"),
+          })
+          .describe("Scoped changes to apply"),
+      },
+    },
+    async (args) => {
+      try {
+        const hasTokens =
+          args.changes.tokens !== undefined &&
+          Object.keys(args.changes.tokens).length > 0;
+        const componentsToUpsert = args.changes.components ?? [];
+        const componentsToRemove = args.changes.removeComponents ?? [];
+        const screensToUpsert = args.changes.screens ?? [];
+        const screensToRemove = args.changes.removeScreens ?? [];
+
+        if (
+          !hasTokens &&
+          componentsToUpsert.length === 0 &&
+          componentsToRemove.length === 0 &&
+          screensToUpsert.length === 0 &&
+          screensToRemove.length === 0
+        ) {
+          return formatError(
+            "Cannot patch: at least one change is required.",
+            [],
+            "Provide tokens, components, removeComponents, screens, or removeScreens in changes."
+          );
+        }
+
+        const isValidScreenId = (id: string): boolean =>
+          Boolean(id) &&
+          id !== "." &&
+          !id.includes("/") &&
+          !id.includes("\\") &&
+          !id.includes("..");
+
+        const overrides: Record<string, string | null> = {};
+        let mergedTokens: TokensFile | undefined;
+        let tokenGroupsChanged: string[] = [];
+
+        if (hasTokens && args.changes.tokens !== undefined) {
+          const existingTokens = await store.readTokens();
+          const rawMerged = existingTokens
+            ? deepMerge(
+                existingTokens as Record<string, unknown>,
+                args.changes.tokens
+              )
+            : args.changes.tokens;
+          const parsedTokens = TokensFileSchema.safeParse(rawMerged);
+          if (!parsedTokens.success) {
+            const details = parsedTokens.error.issues
+              .map(
+                (issue) =>
+                  `${issue.path.join(".") || "(root)"}: ${issue.message}`
+              )
+              .join(", ");
+            return formatError(`Invalid tokens after merge: ${details}`);
+          }
+          mergedTokens = parsedTokens.data;
+          overrides["tokens.json"] = JSON.stringify(mergedTokens, null, 2) + "\n";
+          const tokenDiff = diffTokens(existingTokens, mergedTokens);
+          tokenGroupsChanged = [
+            ...new Set([
+              ...tokenDiff.added.map((g) => g.group),
+              ...tokenDiff.changed.map((g) => g.group),
+              ...tokenDiff.removed.map((g) => g.group),
+            ]),
+          ].sort();
+        }
+
+        const existingComponentsFile = await store.readComponents();
+        const existingComponentIds = new Set(
+          existingComponentsFile.components.map((c) => c.id)
+        );
+        let nextComponents = [...existingComponentsFile.components];
+        if (componentsToRemove.length > 0) {
+          const removeCompSet = new Set(componentsToRemove);
+          nextComponents = nextComponents.filter(
+            (c) => !removeCompSet.has(c.id)
+          );
+        }
+        for (const comp of componentsToUpsert) {
+          const idx = nextComponents.findIndex((c) => c.id === comp.id);
+          if (idx >= 0) {
+            nextComponents[idx] = comp;
+          } else {
+            nextComponents.push(comp);
+          }
+        }
+        if (componentsToRemove.length > 0 || componentsToUpsert.length > 0) {
+          const nextComponentsFile: ComponentsFile = {
+            ...existingComponentsFile,
+            components: nextComponents,
+          };
+          overrides["components.json"] =
+            JSON.stringify(nextComponentsFile, null, 2) + "\n";
+        }
+
+        for (const screenId of screensToRemove) {
+          if (!isValidScreenId(screenId)) {
+            return formatError(`Invalid screen ID: "${screenId}"`);
+          }
+          overrides[`screens/${screenId}.json`] = null;
+        }
+        for (const screen of screensToUpsert) {
+          if (!isValidScreenId(screen.id)) {
+            return formatError(`Invalid screen ID: "${screen.id}"`);
+          }
+          overrides[`screens/${screen.id}.json`] =
+            JSON.stringify(screen, null, 2) + "\n";
+        }
+
+        const existingScreens = await store.readScreens();
+        const removeScreenSet = new Set(screensToRemove);
+        const postScreens = new Map(
+          existingScreens
+            .filter((s) => !removeScreenSet.has(s.id))
+            .map((s) => [s.id, s])
+        );
+        for (const screen of screensToUpsert) {
+          postScreens.set(screen.id, screen);
+        }
+        const postComponentIds = new Set(nextComponents.map((c) => c.id));
+        const unknownCompIssues: Array<{
+          rule: string;
+          severity: "error";
+          path: string;
+          message: string;
+        }> = [];
+        const unknownCompMessages: string[] = [];
+        for (const screen of postScreens.values()) {
+          const unknownIds = screen.components.filter(
+            (id) => !postComponentIds.has(id)
+          );
+          if (unknownIds.length > 0) {
+            unknownCompMessages.push(
+              `Screen "${screen.id}" references unknown components: ${unknownIds.join(", ")}.`
+            );
+            for (const id of unknownIds) {
+              unknownCompIssues.push({
+                rule: "unknown-component",
+                severity: "error",
+                path: `screens.${screen.id}.components`,
+                message: `Unknown component ID "${id}". Component must exist in components.json.`,
+              });
+            }
+          }
+        }
+        if (unknownCompIssues.length > 0) {
+          return formatError(
+            unknownCompMessages.join(" "),
+            unknownCompIssues
+          );
+        }
+
+        const impact = await designState.impactOf(overrides);
+        const syncedState = await designState.readState();
+        const approvedTouched = impact.changed.filter((id) => {
+          const nodeState = syncedState?.nodes[id]?.state;
+          return nodeState === "approved" || nodeState === "approved_locked";
+        });
+
+        let proposal: Proposal | undefined;
+        if (args.proposalId !== undefined) {
+          const found = await designState.getProposal(args.proposalId);
+          if (!found) {
+            return formatError(
+              `Proposal "${args.proposalId}" not found.`,
+              [
+                {
+                  rule: "invalid-proposal",
+                  severity: "error" as const,
+                  path: "proposalId",
+                  message: `Proposal "${args.proposalId}" not found.`,
+                },
+              ],
+              "Call feedback_propose to create a proposal."
+            );
+          }
+          if (found.status !== "pending") {
+            return formatError(
+              `Proposal "${args.proposalId}" has status "${found.status}" and cannot be reused.`,
+              [
+                {
+                  rule: "proposal-not-pending",
+                  severity: "error" as const,
+                  path: "proposalId",
+                  message: `Proposal "${args.proposalId}" has status "${found.status}", expected "pending".`,
+                },
+              ],
+              "Call feedback_propose to create a new proposal."
+            );
+          }
+          if (
+            args.hypothesis === undefined ||
+            args.hypothesis < 0 ||
+            args.hypothesis >= found.hypotheses.length
+          ) {
+            return formatError(
+              `Invalid hypothesis index ${String(args.hypothesis)} for proposal "${found.id}" (valid: 0 to ${found.hypotheses.length - 1}).`,
+              [
+                {
+                  rule: "invalid-hypothesis",
+                  severity: "error" as const,
+                  path: "hypothesis",
+                  message: `Hypothesis index must be between 0 and ${found.hypotheses.length - 1}.`,
+                },
+              ]
+            );
+          }
+          if (!args.confirmation || args.confirmation.trim().length === 0) {
+            return formatError(
+              `Confirmation is required when applying proposal "${found.id}".`,
+              [
+                {
+                  rule: "missing-confirmation",
+                  severity: "error" as const,
+                  path: "confirmation",
+                  message: "Confirmation quote must be non-empty.",
+                },
+              ],
+              "Show the hypotheses to the user and pass the user's own words as confirmation."
+            );
+          }
+          const chosenHypothesis = found.hypotheses[args.hypothesis];
+          if (!chosenHypothesis) {
+            return formatError(`Hypothesis ${args.hypothesis} not found.`);
+          }
+          const allowedSet = new Set(chosenHypothesis.blastRadius);
+          const outOfScope = impact.changed.filter((id) => !allowedSet.has(id));
+          if (outOfScope.length > 0) {
+            return formatError(
+              `Refused: patch changes node(s) outside hypothesis ${args.hypothesis} blast radius: ${outOfScope.join(", ")}.`,
+              outOfScope.map((id) => ({
+                rule: "out-of-scope",
+                severity: "error" as const,
+                path: `state.nodes.${id}`,
+                message: `Node "${id}" is outside hypothesis ${args.hypothesis} blast radius.`,
+              })),
+              "Call feedback_propose again with wider targets covering these nodes."
+            );
+          }
+          proposal = found;
+        } else if (approvedTouched.length > 0) {
+          const hint =
+            "Call feedback_propose, show the hypotheses to the user, then call patch_scoped with proposalId, hypothesis and confirmation.";
+          return formatError(
+            `Refused: patch touches approved node(s) without a confirmed proposal: ${approvedTouched.join(", ")}.`,
+            approvedTouched.map((id) => ({
+              rule: "confirm-before-mutate",
+              severity: "error" as const,
+              path: `state.nodes.${id}`,
+              message: `Node "${id}" is ${syncedState?.nodes[id]?.state ?? "approved"} and requires a confirmed proposal before mutating.`,
+            })),
+            hint
+          );
+        }
+
+        const refusal = designState.lockedRefusal(impact);
+        let unlocked: string[] = [];
+        if (refusal) {
+          if (args.unlockApproved !== true) {
+            return lockedRefusalError(refusal, impact.lockedImpact);
+          }
+          const unlockRes = await designState.unlock(impact.lockedImpact);
+          unlocked = unlockRes.ids;
+        }
+
+        const cp = await history.checkpoint({
+          reason: "auto-before-patch",
+          label: proposal ? `patch_scoped ${proposal.id}` : "patch_scoped",
+        });
+
+        if (mergedTokens !== undefined) {
+          await store.writeTokens(mergedTokens);
+        }
+        const componentsRemoved: string[] = [];
+        for (const compId of componentsToRemove) {
+          if (existingComponentIds.has(compId)) {
+            componentsRemoved.push(compId);
+          }
+          await store.removeComponent(compId);
+        }
+        for (const comp of componentsToUpsert) {
+          await store.upsertComponent(comp);
+        }
+        const screensRemoved: string[] = [];
+        for (const screenId of screensToRemove) {
+          if (await store.removeScreen(screenId)) {
+            screensRemoved.push(screenId);
+          }
+        }
+        for (const screen of screensToUpsert) {
+          await store.upsertScreen(screen);
+        }
+
+        let updatedProposal: Proposal | undefined;
+        if (
+          proposal &&
+          args.hypothesis !== undefined &&
+          args.confirmation !== undefined
+        ) {
+          updatedProposal = await designState.markProposalApplied(
+            proposal.id,
+            args.hypothesis,
+            args.confirmation
+          );
+        }
+
+        const synced = await designState.sync();
+        const validation = await store.validate();
+        const validationIssues = [
+          ...validation.tokens.issues,
+          ...validation.components.issues,
+        ];
+        const errors = validationIssues.filter(
+          (i) => i.severity === "error"
+        ).length;
+        const warnings = validationIssues.filter(
+          (i) => i.severity === "warning"
+        ).length;
+
+        const n = impact.changed.length;
+        const summaryLines = [
+          `Patched ${n} node${n === 1 ? "" : "s"} (checkpoint ${cp.manifest.id}).`,
+        ];
+        if (synced.stale.length > 0) {
+          summaryLines.push(
+            `Now stale (upstream changed): ${synced.stale.join(", ")}`
+          );
+        }
+
+        return formatResult(summaryLines.join("\n"), {
+          applied: {
+            tokenGroups: tokenGroupsChanged,
+            componentsUpserted: componentsToUpsert.map((c) => c.id),
+            componentsRemoved,
+            screensUpserted: screensToUpsert.map((s) => s.id),
+            screensRemoved,
+          },
+          changed: impact.changed,
+          approvedTouched,
+          unlocked,
+          checkpointId: cp.manifest.id,
+          ...(updatedProposal ? { proposal: updatedProposal } : {}),
+          state: {
+            stale: synced.stale,
+            lockedStale: synced.lockedStale,
+          },
+          validation: {
+            ok: errors === 0,
+            errors,
+            warnings,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "branch_fork",
+    {
+      title: "Fork Design Branches",
+      description:
+        'Fork 2 to 3 divergent design branches (full token files plus optional art direction) under design/branches/ID/ for user comparison in the canvas Branches view. Enforces the Vendi diversity gate (0.70 * N) and runs Verbalized Sampling checks and token validation without touching tokens.json.\nExample: {"branches": [{"id": "editorial", "label": "Editorial", "rationale": "Warm serif direction", "probability": 0.6, "tokens": {"color": {"accent": {"$value": "#b91c1c", "$type": "color"}}}}, {"id": "swiss", "label": "Swiss", "rationale": "Crisp high-contrast grid", "probability": 0.2, "tokens": {"color": {"accent": {"$value": "#1d4ed8", "$type": "color"}}}}]}',
+      inputSchema: {
+        branches: z
+          .array(
+            z.object({
+              id: BranchMetaSchema.shape.id.describe(
+                "Branch identifier (1-40 lowercase letters, digits, or dashes)"
+              ),
+              label: BranchMetaSchema.shape.label.describe("Human-readable direction label"),
+              rationale: BranchMetaSchema.shape.rationale.describe(
+                "Why this direction exists and what aesthetic thesis it tests"
+              ),
+              probability: BranchMetaSchema.shape.probability.describe(
+                "Verbalized Sampling probability (0 to 1) that a typical designer would propose this direction"
+              ),
+              tokens: TokensFileSchema.describe("Full W3C DTCG token tree for this branch"),
+              artDirection: ArtDirectionFileSchema.optional().describe(
+                "Optional art direction programme for this branch"
+              ),
+            })
+          )
+          .min(2)
+          .max(3)
+          .describe("Two or three distinct design branches"),
+        replace: z
+          .boolean()
+          .optional()
+          .describe("Set true to replace existing branches (default false)"),
+      },
+    },
+    async (args) => {
+      try {
+        const existingBranches = await store.readBranches();
+        if (existingBranches.length > 0 && args.replace !== true) {
+          const existingIds = existingBranches.map((b) => b.meta.id).join(", ");
+          return formatError(
+            `Cannot fork branches: existing branches already exist (${existingIds}). Pass replace: true to overwrite them.`,
+            existingBranches.map((b) => ({
+              rule: "branches-exist",
+              severity: "error" as const,
+              path: `branches.${b.meta.id}`,
+              message: `Branch "${b.meta.id}" already exists.`,
+            })),
+            "Pass replace: true or discard existing branches with branch_discard first."
+          );
+        }
+
+        const seenIds = new Set<string>();
+        const duplicateIds = new Set<string>();
+        for (const branch of args.branches) {
+          if (seenIds.has(branch.id)) {
+            duplicateIds.add(branch.id);
+          }
+          seenIds.add(branch.id);
+        }
+        if (duplicateIds.size > 0) {
+          const dups = [...duplicateIds].join(", ");
+          return formatError(
+            `Cannot fork branches: duplicate branch id(s): ${dups}.`,
+            [...duplicateIds].map((id) => ({
+              rule: "duplicate-branch-id",
+              severity: "error" as const,
+              path: `branches.${id}`,
+              message: `Duplicate branch id "${id}".`,
+            }))
+          );
+        }
+
+        const gate = diversityGate(
+          args.branches.map((b) => ({ id: b.id, tokens: b.tokens })),
+          0.7
+        );
+
+        if (!gate.ok) {
+          const hint =
+            "Push the named traits apart (different accent hue or chroma, type scale, radius or density) and fork again.";
+          const similarPairs = gate.pairs.filter((p) => p.kernel > 0.5);
+          const issues =
+            similarPairs.length > 0
+              ? similarPairs.map((p) => ({
+                  rule: "branch-diversity",
+                  severity: "error" as const,
+                  path: `branches.${p.ids.join(",")}`,
+                  message: `Pair (${p.ids[0]}, ${p.ids[1]}) has similarity ${p.kernel.toFixed(2)} (> 0.50); closest traits: ${p.closestTraits.join(", ")}.`,
+                }))
+              : [
+                  {
+                    rule: "branch-diversity",
+                    severity: "error" as const,
+                    path: "branches",
+                    message: `Vendi diversity score ${gate.score.toFixed(2)} is below threshold ${gate.threshold.toFixed(2)}.`,
+                  },
+                ];
+          return formatError(
+            `Refused: branch directions fail diversity gate (score ${gate.score.toFixed(2)} < threshold ${gate.threshold.toFixed(2)}).`,
+            issues,
+            hint
+          );
+        }
+
+        const warnings: Array<{
+          rule: string;
+          severity: "warning";
+          path: string;
+          message: string;
+        }> = [];
+        const probSum = args.branches.reduce((sum, b) => sum + b.probability, 0);
+        if (probSum > 1.01) {
+          warnings.push({
+            rule: "branch-probability-sum",
+            severity: "warning",
+            path: "branches",
+            message: `Branch probabilities sum to ${probSum.toFixed(2)} (> 1.01).`,
+          });
+        }
+        if (!args.branches.some((b) => b.probability <= 0.25)) {
+          warnings.push({
+            rule: "branch-no-tail",
+            severity: "warning",
+            path: "branches",
+            message:
+              "No direction has probability at or below 0.25: add a low-probability tail direction.",
+          });
+        }
+
+        const project = await store.readProject();
+        const platforms = project?.platforms ?? ["web"];
+        const branchSummaries = args.branches.map((b) => {
+          const val = validateTokens(b.tokens, platforms);
+          const errors = val.issues.filter((i) => i.severity === "error").length;
+          const warnCount = val.issues.filter((i) => i.severity === "warning").length;
+          return {
+            id: b.id,
+            label: b.label,
+            probability: b.probability,
+            errors,
+            warnings: warnCount,
+          };
+        });
+
+        if (args.replace === true) {
+          await store.removeAllBranches();
+        }
+
+        const now = new Date().toISOString();
+        for (const b of args.branches) {
+          const record: DesignBranch = {
+            meta: {
+              id: b.id,
+              label: b.label,
+              rationale: b.rationale,
+              probability: b.probability,
+              createdAt: now,
+              base: "current",
+            },
+            tokens: b.tokens,
+            artDirection: b.artDirection ?? null,
+          };
+          await store.writeBranch(record);
+        }
+
+        const pairs = gate.pairs.map((p) => ({
+          ids: p.ids,
+          distance: p.overall,
+          similarity: p.kernel,
+          closestTraits: p.closestTraits,
+        }));
+
+        const summary = `Forked ${args.branches.length} branches (diversity score ${gate.score.toFixed(2)} vs threshold ${gate.threshold.toFixed(2)}). Open the canvas Branches view and ask the user which traits to take from which branch.`;
+
+        return formatResult(summary, {
+          branches: branchSummaries,
+          diversity: {
+            score: gate.score,
+            threshold: gate.threshold,
+            pairs,
+          },
+          warnings,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to fork branches: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "branch_merge",
+    {
+      title: "Merge Design Branches",
+      description:
+        'Pick trait sets (color, typography, spacing_grid, surface_shape, motion) from forked branches or "base", run post-merge recoupling, write tokens.json (and optional art-direction.json), checkpoint, record a Design Decision Record (DDR), remove branches unless keepBranches is true, and sync design state.\nExample: {"picks": {"color": "editorial", "typography": "swiss"}, "ddr": {"title": "Hybrid token merge", "context": "Combined warm palette with crisp type", "decision": "Take color from editorial and typography from swiss", "alternatives": [{"option": "Pure editorial", "whyRejected": "Display scale too large for dense tables"}, {"option": "Pure swiss", "whyRejected": "Cool blue palette felt too clinical"}]}}',
+      inputSchema: {
+        picks: z
+          .object({
+            color: z.string().min(1).optional(),
+            typography: z.string().min(1).optional(),
+            spacing_grid: z.string().min(1).optional(),
+            surface_shape: z.string().min(1).optional(),
+            motion: z.string().min(1).optional(),
+          })
+          .describe(
+            'Partial map of trait set (color, typography, spacing_grid, surface_shape, motion) to branch id or "base" (at least one required)'
+          ),
+        artDirectionFrom: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional branch ID whose art-direction.json should be applied"),
+        ddr: z
+          .object({
+            title: z.string().describe("Decision title"),
+            context: z.string().describe("Decision context"),
+            decision: z.string().describe("Chosen decision"),
+            alternatives: z
+              .array(
+                z.object({
+                  option: z.string(),
+                  whyRejected: z.string(),
+                })
+              )
+              .describe("At least 2 rejected alternatives with reasons"),
+            consequences: z
+              .array(z.string())
+              .optional()
+              .describe("Optional consequences"),
+          })
+          .describe("Design Decision Record capturing rejected alternatives"),
+        keepBranches: z
+          .boolean()
+          .optional()
+          .describe("Set true to keep branches on disk after merging (default false)"),
+        unlockApproved: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Only pass true after the user agreed to unlock locked nodes"),
+      },
+    },
+    async (args) => {
+      try {
+        const picks: Partial<Record<TraitSet, string>> = {};
+        for (const trait of TRAIT_SETS) {
+          const val = args.picks[trait];
+          if (val !== undefined) {
+            picks[trait] = val;
+          }
+        }
+        if (Object.keys(picks).length === 0) {
+          return formatError(
+            "Cannot merge branches: at least one trait pick is required.",
+            [],
+            "Provide at least one trait pick in picks (color, typography, spacing_grid, surface_shape, motion)."
+          );
+        }
+
+        const now = new Date().toISOString();
+        const ddrId = makeDdrId(now);
+        const draftDdr = validateDecisionRecord({
+          id: ddrId,
+          title: args.ddr.title,
+          context: args.ddr.context,
+          decision: args.ddr.decision,
+          alternatives: args.ddr.alternatives,
+          ...(args.ddr.consequences !== undefined
+            ? { consequences: args.ddr.consequences }
+            : {}),
+          nodes: [],
+          commentIds: [],
+          status: "accepted",
+          createdAt: now,
+        });
+        if (!draftDdr.ok) {
+          return draftDdr.response;
+        }
+
+        const allBranches = await store.readBranches();
+        const branchMap = new Map<string, DesignBranch>();
+        const branchTokensById: Record<string, TokensFile> = {};
+        for (const b of allBranches) {
+          branchMap.set(b.meta.id, b);
+          branchTokensById[b.meta.id] = b.tokens;
+        }
+
+        const unknownIds = new Set<string>();
+        for (const trait of TRAIT_SETS) {
+          const pick = picks[trait];
+          if (pick !== undefined && pick !== "base" && !branchMap.has(pick)) {
+            unknownIds.add(pick);
+          }
+        }
+        if (
+          args.artDirectionFrom !== undefined &&
+          !branchMap.has(args.artDirectionFrom)
+        ) {
+          unknownIds.add(args.artDirectionFrom);
+        }
+        if (unknownIds.size > 0) {
+          const names = [...unknownIds].sort().join(", ");
+          return formatError(`Unknown branch id(s): ${names}`);
+        }
+
+        const baseTokens = (await store.readTokens()) ?? {};
+        const merged = mergeBranchTraits({
+          base: baseTokens,
+          branches: branchTokensById,
+          picks,
+        });
+
+        const parsedTokens = TokensFileSchema.safeParse(merged.tokens);
+        if (!parsedTokens.success) {
+          const details = parsedTokens.error.issues
+            .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+            .join(", ");
+          return formatError(`Invalid merged tokens: ${details}`);
+        }
+
+        const overrides: Record<string, string | null> = {
+          "tokens.json": JSON.stringify(parsedTokens.data, null, 2) + "\n",
+        };
+        let nextArtDirection: ArtDirectionFile | null = null;
+        if (args.artDirectionFrom !== undefined) {
+          const adBranch = branchMap.get(args.artDirectionFrom);
+          if (adBranch?.artDirection) {
+            nextArtDirection = adBranch.artDirection;
+            overrides["art-direction.json"] =
+              JSON.stringify(nextArtDirection, null, 2) + "\n";
+          }
+        }
+
+        const impact = await designState.impactOf(overrides);
+        const finalDdr = validateDecisionRecord({
+          id: ddrId,
+          title: args.ddr.title,
+          context: args.ddr.context,
+          decision: args.ddr.decision,
+          alternatives: args.ddr.alternatives,
+          ...(args.ddr.consequences !== undefined
+            ? { consequences: args.ddr.consequences }
+            : {}),
+          nodes: impact.changed,
+          commentIds: [],
+          status: "accepted",
+          createdAt: now,
+        });
+        if (!finalDdr.ok) {
+          return finalDdr.response;
+        }
+
+        const refusal = designState.lockedRefusal(impact);
+        let unlocked: string[] = [];
+        if (refusal) {
+          if (args.unlockApproved !== true) {
+            return lockedRefusalError(refusal, impact.lockedImpact);
+          }
+          const unlockRes = await designState.unlock(impact.lockedImpact);
+          unlocked = unlockRes.ids;
+        }
+
+        const cp = await history.checkpoint({
+          reason: "auto-before-patch",
+          label: "branch_merge",
+        });
+
+        await store.writeTokens(parsedTokens.data);
+        if (nextArtDirection !== null) {
+          await store.writeArtDirection(nextArtDirection);
+        }
+        await store.addDecision(finalDdr.record);
+        if (args.keepBranches !== true) {
+          await store.removeAllBranches();
+        }
+        const synced = await designState.sync();
+
+        const pickList = Object.entries(picks)
+          .map(([trait, src]) => `${trait}=${src}`)
+          .join(", ");
+        const adjCount = merged.report.adjustments.length;
+        const unresCount = merged.report.unresolved.length;
+        const summaryLines = [
+          `Merged branch traits (${pickList}); ${adjCount} adjustment${adjCount === 1 ? "" : "s"}, ${unresCount} unresolved. Recorded decision ${finalDdr.record.id} (checkpoint ${cp.manifest.id}).`,
+        ];
+        if (synced.stale.length > 0) {
+          summaryLines.push(
+            `Now stale (upstream changed): ${synced.stale.join(", ")}`
+          );
+        }
+
+        return formatResult(summaryLines.join("\n"), {
+          sources: merged.report.sources,
+          adjustments: merged.report.adjustments,
+          unresolved: merged.report.unresolved,
+          decisionId: finalDdr.record.id,
+          checkpointId: cp.manifest.id,
+          changed: impact.changed,
+          unlocked,
+          state: {
+            stale: synced.stale,
+            lockedStale: synced.lockedStale,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to merge branches: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "branch_discard",
+    {
+      title: "Discard Design Branches",
+      description:
+        'Discard forked branches under design/branches/. Pass ids to remove specific branches, or omit ids to remove all branches. Reports removed and unknown IDs.\nExample: {"ids": ["editorial"]}',
+      inputSchema: {
+        ids: z
+          .array(BranchMetaSchema.shape.id)
+          .optional()
+          .describe("Branch IDs to remove; omit to remove all branches"),
+      },
+    },
+    async (args) => {
+      try {
+        if (args.ids === undefined) {
+          const existing = await store.readBranches();
+          const removed = existing.map((b) => b.meta.id);
+          await store.removeAllBranches();
+          const summary =
+            removed.length === 0
+              ? "No branches to discard."
+              : `Discarded all ${removed.length} branch${removed.length === 1 ? "" : "es"} (${removed.join(", ")}).`;
+          return formatResult(summary, {
+            removed,
+            unknown: [],
+          });
+        }
+
+        const uniqueIds = [...new Set(args.ids)];
+        const removed: string[] = [];
+        const unknown: string[] = [];
+        for (const id of uniqueIds) {
+          if (await store.removeBranch(id)) {
+            removed.push(id);
+          } else {
+            unknown.push(id);
+          }
+        }
+
+        const summary = `Discarded ${removed.length} branch${removed.length === 1 ? "" : "es"}${removed.length > 0 ? ` (${removed.join(", ")})` : ""}${unknown.length > 0 ? `; unknown: ${unknown.join(", ")}` : ""}.`;
+        return formatResult(summary, {
+          removed,
+          unknown,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to discard branches: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "decision_record",
+    {
+      title: "Record Design Decision",
+      description:
+        'Record a design decision with at least two rejected alternatives and why each lost; call after choosing between directions, after branch exploration without merge, and when the user settles a debated trade-off.\nExample: {"title": "Primary CTA color", "context": "Need clear contrast on light cards", "decision": "Use deep cobalt #1d4ed8", "alternatives": [{"option": "Amber gold", "whyRejected": "Low contrast on white"}, {"option": "Emerald green", "whyRejected": "Reserved for success states"}]}',
+      inputSchema: {
+        title: z.string().describe("Decision title"),
+        context: z.string().describe("Context and constraints behind the decision"),
+        decision: z.string().describe("The decision made"),
+        alternatives: z
+          .array(
+            z.object({
+              option: z.string(),
+              whyRejected: z.string(),
+            })
+          )
+          .describe("At least 2 distinct rejected alternatives with why each lost"),
+        consequences: z
+          .array(z.string())
+          .optional()
+          .describe("Optional resulting consequences"),
+        nodes: z
+          .array(z.string())
+          .optional()
+          .describe("Optional affected design node IDs"),
+        commentIds: z
+          .array(z.string())
+          .optional()
+          .describe("Optional related review comment IDs"),
+        supersedes: z
+          .string()
+          .optional()
+          .describe("Optional ID of an earlier decision record superseded by this one"),
+      },
+    },
+    async (args) => {
+      try {
+        const now = new Date().toISOString();
+        const id = makeDdrId(now);
+        const validated = validateDecisionRecord({
+          id,
+          title: args.title,
+          context: args.context,
+          decision: args.decision,
+          alternatives: args.alternatives,
+          ...(args.consequences !== undefined
+            ? { consequences: args.consequences }
+            : {}),
+          ...(args.nodes !== undefined ? { nodes: args.nodes } : {}),
+          ...(args.commentIds !== undefined
+            ? { commentIds: args.commentIds }
+            : {}),
+          status: "accepted",
+          createdAt: now,
+        });
+        if (!validated.ok) {
+          return validated.response;
+        }
+
+        if (args.supersedes !== undefined) {
+          const existing = await store.readDecisions();
+          if (!existing.decisions.some((d) => d.id === args.supersedes)) {
+            return formatError(
+              `Cannot supersede unknown decision "${args.supersedes}".`,
+              [
+                {
+                  rule: "unknown-decision",
+                  severity: "error" as const,
+                  path: "supersedes",
+                  message: `Decision "${args.supersedes}" not found.`,
+                },
+              ]
+            );
+          }
+        }
+
+        await store.addDecision(validated.record);
+        if (args.supersedes !== undefined) {
+          await store.supersedeDecision(args.supersedes, validated.record.id);
+        }
+
+        const summary = `Recorded decision ${validated.record.id}: "${validated.record.title}"${args.supersedes ? ` (supersedes ${args.supersedes})` : ""}.`;
+        return formatResult(summary, {
+          id: validated.record.id,
+          decision: validated.record,
+          ...(args.supersedes !== undefined
+            ? { superseded: args.supersedes }
+            : {}),
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to record decision: ${message}`);
       }
     }
   );

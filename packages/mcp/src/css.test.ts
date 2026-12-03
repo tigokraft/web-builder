@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokensFile } from "@design-agent/rules";
+import { parseCssColor, toSrgbHex } from "@design-agent/rules";
 import { formatCssValue, tokensToCss } from "./css.js";
 
 describe("tokensToCss", () => {
@@ -202,5 +203,207 @@ describe("tokensToCss", () => {
 
     expect(css).not.toContain("--motion-easing-badArray");
     expect(css).not.toContain("--other-skippedArray");
+  });
+
+  it("produces byte-identical output with no @supports block for hex and rgb tokens", () => {
+    const hexTokens: TokensFile = {
+      color: {
+        text: {
+          primary: {
+            $value: "#111111",
+            $type: "color",
+            $extensions: {
+              "design-agent": {
+                modes: {
+                  dark: "#f5f5f5",
+                },
+              },
+            },
+          },
+        },
+        accent: {
+          $value: "rgb(0, 102, 204)",
+          $type: "color",
+        },
+      },
+      space: {
+        "4": {
+          $value: 16,
+        },
+      },
+    };
+
+    expect(tokensToCss(hexTokens)).toBe(
+      [
+        ":root {",
+        "  --color-text-primary: #111111;",
+        "  --color-accent: rgb(0, 102, 204);",
+        "  --space-4: 16px;",
+        "}",
+        "",
+        ":root[data-theme=dark] {",
+        "  --color-text-primary: #f5f5f5;",
+        "}",
+        "",
+        "@media (prefers-color-scheme: dark) {",
+        "  :root:not([data-theme=light]) {",
+        "    --color-text-primary: #f5f5f5;",
+        "  }",
+        "}",
+        "",
+      ].join("\n")
+    );
+  });
+
+  it("emits sRGB hex fallbacks in normal blocks and original oklch values in @supports for light and dark", () => {
+    const tokens: TokensFile = {
+      color: {
+        bg: {
+          $value: "oklch(1 0 0)",
+          $type: "color",
+          $extensions: {
+            "design-agent": {
+              modes: {
+                dark: "oklch(0 0 0)",
+              },
+            },
+          },
+        },
+        text: {
+          $value: "#111111",
+          $type: "color",
+        },
+      },
+    };
+
+    expect(tokensToCss(tokens)).toBe(
+      [
+        ":root {",
+        "  --color-bg: #ffffff;",
+        "  --color-text: #111111;",
+        "}",
+        "",
+        ":root[data-theme=dark] {",
+        "  --color-bg: #000000;",
+        "}",
+        "",
+        "@media (prefers-color-scheme: dark) {",
+        "  :root:not([data-theme=light]) {",
+        "    --color-bg: #000000;",
+        "  }",
+        "}",
+        "",
+        "@supports (color: oklch(0 0 0)) {",
+        "  :root {",
+        "    --color-bg: oklch(1 0 0);",
+        "  }",
+        "",
+        "  :root[data-theme=dark] {",
+        "    --color-bg: oklch(0 0 0);",
+        "  }",
+        "",
+        "  @media (prefers-color-scheme: dark) {",
+        "    :root:not([data-theme=light]) {",
+        "      --color-bg: oklch(0 0 0);",
+        "    }",
+        "  }",
+        "}",
+        "",
+      ].join("\n")
+    );
+  });
+
+  it("gamut-maps out-of-gamut oklch and oklab tokens with alpha and case-insensitivity", () => {
+    const lightOklch = "OKLCH(0.7 0.4 150)";
+    const darkOklchAlpha = "oklch(0.6 0.15 250 / 0.5)";
+    const lightOklab = "OKLab(0.628 0.225 0.126 / 75%)";
+
+    const parsedLight = parseCssColor(lightOklch);
+    const parsedDark = parseCssColor(darkOklchAlpha);
+    const parsedOklab = parseCssColor(lightOklab);
+    expect(parsedLight).not.toBeNull();
+    expect(parsedDark).not.toBeNull();
+    expect(parsedOklab).not.toBeNull();
+
+    const expectedLightHex = toSrgbHex(parsedLight!.oklch, parsedLight!.alpha);
+    const expectedDarkHex = toSrgbHex(parsedDark!.oklch, parsedDark!.alpha);
+    const expectedOklabHex = toSrgbHex(parsedOklab!.oklch, parsedOklab!.alpha);
+
+    expect(expectedLightHex).toMatch(/^#[0-9a-f]{6}$/);
+    expect(expectedDarkHex).toMatch(/^#[0-9a-f]{6}80$/);
+    expect(expectedOklabHex).toMatch(/^#[0-9a-f]{6}bf$/);
+
+    const tokens: TokensFile = {
+      color: {
+        accent: {
+          $value: lightOklch,
+          $type: "color",
+          $extensions: {
+            "design-agent": {
+              modes: {
+                dark: darkOklchAlpha,
+              },
+            },
+          },
+        },
+        warning: {
+          $value: lightOklab,
+          $type: "color",
+        },
+      },
+    };
+
+    const css = tokensToCss(tokens);
+    const supportsIdx = css.indexOf("@supports (color: oklch(0 0 0))");
+    expect(supportsIdx).toBeGreaterThan(0);
+
+    const normalSection = css.slice(0, supportsIdx);
+    const supportsSection = css.slice(supportsIdx);
+
+    expect(normalSection).toContain(`--color-accent: ${expectedLightHex};`);
+    expect(normalSection).toContain(`--color-warning: ${expectedOklabHex};`);
+    expect(normalSection).toContain(`--color-accent: ${expectedDarkHex};`);
+    expect(normalSection).not.toContain("OKLCH(");
+    expect(normalSection).not.toContain("oklch(");
+    expect(normalSection).not.toContain("OKLab(");
+
+    expect(supportsSection).toContain(`--color-accent: ${lightOklch};`);
+    expect(supportsSection).toContain(`--color-warning: ${lightOklab};`);
+    expect(supportsSection).toContain(`--color-accent: ${darkOklchAlpha};`);
+  });
+
+  it("formats spring easing tokens under motion.easing.* as linear() CSS", () => {
+    const snappyCss = formatCssValue("motion.easing.snappy", {
+      type: "spring",
+      duration: 0.5,
+      bounce: 0.15,
+    });
+    expect(snappyCss).not.toBeNull();
+    expect(snappyCss).toMatch(/^linear\(0, .*, 1\)$/);
+
+    expect(
+      formatCssValue("motion.easing.invalid", {
+        type: "spring",
+        duration: -1,
+        bounce: 0.15,
+      })
+    ).toBeNull();
+
+    const tokens: TokensFile = {
+      motion: {
+        easing: {
+          snappy: {
+            $value: { type: "spring", duration: 0.5, bounce: 0.15 },
+          },
+          expressive: {
+            $value: { type: "spring", stiffness: 1400, zeta: 0.6 },
+          },
+        },
+      },
+    };
+
+    const css = tokensToCss(tokens);
+    expect(css).toContain(`--motion-easing-snappy: ${snappyCss};`);
+    expect(css).toMatch(/--motion-easing-expressive: linear\(0, .*, 1\);/);
   });
 });

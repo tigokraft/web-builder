@@ -9,6 +9,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - IBM Carbon uses a 2x grid with an 8px base (`spacing-grid`) [IBM Carbon].
 - Atlassian uses an 8px base grid with 4px half steps for tight spaces (`spacing-grid`) [Atlassian].
 - Components and layouts must reference spacing tokens only, never hardcoded raw spacing values (`raw-spacing`) [Figma].
+- Rendered spacing checks: see [craft-checks.md](craft-checks.md#spacing).
 
 ## Radius and corners
 
@@ -17,6 +18,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Components must reference radius tokens only, never hardcoded raw radius values (`raw-radius`) [Figma].
 - Concentric corners: inner radius equals outer radius minus padding between them ($R_{inner} = R_{outer} - P$) (`concentric`) [Apple HIG].
 - Never put the same radius on a container and the element inside it (`concentric`) [Apple HIG].
+- Rendered control and corner checks: see [craft-checks.md](craft-checks.md#controls-and-corners).
 
 ## Color
 
@@ -31,14 +33,23 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Rule of thumb: if removing the line would hide what is clickable or its state, it is a border; otherwise it is a divider [Design system practice].
 - Do not use pure black `#000` for dark backgrounds of large surfaces unless OLED is the intent [Material 3] [Apple HIG].
 - Avoid pure gray text on colored backgrounds; tint neutral text toward the background hue [Material 3].
+- Write palettes as OKLCH ramps (`oklch()`; exports add sRGB fallbacks), validated by `validate` and `tokens_set` (`color-ramp-lightness`, `color-ramp-hue`, `color-ramp-alignment`, `color-gamut`).
+- Numeric color ramps (`>= 3` steps) must step lightness monotonically (`error`) with `>= 0.025 L` between adjacent steps (`warning`) (`color-ramp-lightness`).
+- Chromatic ramp steps (`C >= 0.03`) stay within `5°` of the middle step (`15°` with `$extensions["design-agent"].hueShift`) (`color-ramp-hue`, warning).
+- Matching step numbers across ramps stay within `0.04 L` (`color-ramp-alignment`, warning).
+- Out-of-sRGB-gamut tokens suggest a gamut-mapped fallback (`color-gamut`, warning; `error` on `text`, `surface`, `bg`, `accent` when clipping shifts hue `> 4°`).
+- When dark canvas `L < 0.25`, surface ladder (`sunken`, `canvas`, `base`, `default`, `raised`, `elevated`, `overlay`, `popover`, `modal`) must get lighter (`error`) by `<= 0.08 L` per step (`warning`) (`dark-elevation`).
+- When dark canvas `L < 0.25`, dark `color.accent.*`, `primary`, and `brand` chroma stays `<= 0.85x` light chroma and `<= 0.200` (`dark-chroma`, warning).
 
 ## Contrast
 
 - Text requires at least 4.5:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
-- `color.text.disabled` is exempt from `contrast-text` [WCAG 2.2 SC 1.4.3 (inactive components)]; it should still read as dimmer than `color.text.secondary`.
+- APCA text contrast requires `|Lc| >= 75` for body (`color.text`, `primary`, `default`, `body`, `base`; `+10` to `85` for near-white `#eeeeee+` light-on-dark body copy) and `>= 60` for other `color.text.*` tokens (`apca-text`, error).
+- `color.text.disabled` is exempt from `contrast-text` [WCAG 2.2 SC 1.4.3 (inactive components)] and `apca-text`; it should still read as dimmer than `color.text.secondary`.
 - Large text (24px regular or 18.66px bold) requires at least 3:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
 - Non-text UI components and graphical objects require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
 - Control borders (`color.border.*`) must achieve 3:1 contrast against adjacent surfaces; decorative separators (`color.divider.*`) have no contrast minimum (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
+- APCA UI contrast requires `|Lc| >= 30` for interactive `color.border.*` and `color.focus.*` (`error`), and `|Lc| >= 15` for `color.divider.*` and `subtle` borders (`warning`) (`apca-ui`).
 - Focus indicators require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].
 
 ## Typography
@@ -50,6 +61,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Body line height must be between 1.4 and 1.6 (`line-height`, error) [Typography practice].
 - Layouts must survive user overrides of line height 1.5, paragraph spacing 2x, letter spacing 0.12em, word spacing 0.16em [WCAG 2.2 SC 1.4.12].
 - Line length targets 45 to 75 characters and fails above 80 (`measure`, render rule) [Typography practice] [WCAG 2.2 SC 1.4.8, AAA: 80 characters max].
+- Rendered typography checks: see [craft-checks.md](craft-checks.md#typography).
 
 ## Targets
 
@@ -68,11 +80,21 @@ Cross-platform invariant design rules enforced by design tokens and component va
 
 - Limit elevation to few levels (3 to 5) [Material 3].
 - In dark mode, express elevation with lighter surfaces, not only shadows (`dark-mode`) [Material 3].
+- Rendered surface and shape checks: see [craft-checks.md](craft-checks.md#surface-and-shape).
 
 ## Motion
 
 - UI transition durations must be roughly 100 to 300ms [Material 3] [Apple HIG].
 - Respect reduced motion preferences by disabling or simplifying movement [WCAG 2.2 SC 2.3.3].
+- Animate only compositor properties (`transform`, `opacity`), never layout properties (`mot-layout-property`) or `transition: all` (`mot-transition-all`), and never overshoot effect properties (`mot-effects-overshoot`).
+- Keep interactive durations `<= 400ms` and all durations `<= 1000ms` (`mot-duration`), exits at `0.5–0.75x` enter (`mot-exit-ratio`), and stagger steps at `20–50ms` within `500ms` total (`mot-stagger`).
+- Author spring easings as `motion.easing.*` spring tokens compiled to `linear()`, and keep overshooting spatial motion out of `dashboard`/`utilitarian_dense`/`classical_swiss` contexts (`mot-expressive-leak`); see [craft-checks.md](craft-checks.md#motion-physics).
+
+## Composition
+
+- Align block edges to shared vertical grid rails (`cmp-rails`, `cmp-grid-snap`, `cmp-orphan-edge`) and avoid parallel `1–4px` double borders (`cmp-double-border`).
+- Keep at most one primary filled CTA per viewport fold (`cmp-primary-cta`), `<= 5` cognitive chunks per fold (`cmp-chunks`), and a clear fold-0 focal element (`cmp-focal`).
+- Balance visual weight (`cmp-balance`), fold-0 coverage (`cmp-coverage`), and section density variation (`cmp-density-cv`) per screen; see [craft-checks.md](craft-checks.md#composition).
 
 ## Consistency
 

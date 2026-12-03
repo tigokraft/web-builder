@@ -1,6 +1,9 @@
 import type { Issue, TokensFile } from "./schema.js";
 import { flattenTokens } from "./schema.js";
 import { parseHtml, findAll, textOf } from "./copy-html.js";
+import type { ResolvedArtDirection } from "./art-direction.js";
+import type { LayoutProfileName } from "./metrics.js";
+import { motionPhysicsIssues } from "./motion-physics.js";
 
 export interface MotionComponentInput {
   id: string;
@@ -12,6 +15,7 @@ export interface MotionScreenInput {
   html: string;
   components: string[] | readonly string[];
   marketing: boolean;
+  profile?: LayoutProfileName;
 }
 
 export function cssOf(html: string): string {
@@ -262,7 +266,8 @@ function declaresMovementInStyleAttr(html: string): boolean {
 export function validateMotion(
   components: readonly MotionComponentInput[],
   screens: readonly MotionScreenInput[],
-  tokens: TokensFile | null
+  tokens: TokensFile | null,
+  resolved?: ResolvedArtDirection
 ): Issue[] {
   const issues: Issue[] = [];
 
@@ -311,6 +316,13 @@ export function validateMotion(
     }
 
     issues.push(...findRawMotionIssues(compCss, compPath));
+    issues.push(
+      ...motionPhysicsIssues({
+        path: compPath,
+        css: compCss,
+        ...(resolved !== undefined ? { resolved } : {}),
+      })
+    );
   }
 
   for (const screen of screens) {
@@ -362,6 +374,15 @@ export function validateMotion(
     }
 
     issues.push(...findRawMotionIssues(screenOwnCss, screenPath));
+    const profile = screen.profile ?? (screen.marketing ? "marketing" : undefined);
+    issues.push(
+      ...motionPhysicsIssues({
+        path: screenPath,
+        css: screenOwnCss,
+        ...(profile !== undefined ? { profile } : {}),
+        ...(resolved !== undefined ? { resolved } : {}),
+      })
+    );
 
     if (screen.marketing) {
       const root = parseHtml(screen.html);

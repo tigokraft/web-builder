@@ -6,8 +6,10 @@ import type {
   ValidationResult,
   Issue,
 } from "./schema.js";
-import { flattenTokens, IssueSeveritySchema } from "./schema.js";
+import { flattenTokens, resolveDarkMode, IssueSeveritySchema } from "./schema.js";
+import type { IssueSeverity } from "./schema.js";
 import { parsePx, countAccentTokens } from "./tokens.js";
+import { parseCssColor, hueDifference } from "./color/oklch.js";
 
 // Fonts section
 export const GuardrailsFontsSchema = z.object({
@@ -28,6 +30,40 @@ export type GuardrailsRadius = z.infer<typeof GuardrailsRadiusSchema>;
 // Color section
 export const GuardrailsColorSchema = z.object({
   maxAccents: z.number().optional(),
+  neutralChroma: z
+    .tuple([z.number().min(0).max(0.05), z.number().min(0).max(0.05)])
+    .optional()
+    .describe(
+      "Allowed OKLCH chroma range [min, max] for neutral tokens (0 to 0.05)."
+    ),
+  neutralHueDeg: z
+    .number()
+    .min(0)
+    .max(360)
+    .optional()
+    .describe(
+      "Target OKLCH hue in degrees (0 to 360) for tinted neutral tokens."
+    ),
+  forbidPureBlackWhite: z
+    .boolean()
+    .optional()
+    .describe(
+      "Forbids exact #000, #000000, #fff, #ffffff, black, or white on surface, bg, and text tokens."
+    ),
+  maxVividAreaPct: z
+    .number()
+    .min(0)
+    .max(100)
+    .optional()
+    .describe(
+      "Maximum percentage of rendered viewport area allowed for vivid pixels (0 to 100)."
+    ),
+  maxColorfulness: z
+    .number()
+    .min(0)
+    .max(150)
+    .optional()
+    .describe("Maximum Hasler-Susstrunk colorfulness M cap (0 to 150)."),
   severity: IssueSeveritySchema.optional(),
 });
 export type GuardrailsColor = z.infer<typeof GuardrailsColorSchema>;
@@ -128,6 +164,131 @@ function createRegex(pattern: string): RegExp | null {
   }
 }
 
+const NEUTRAL_RAMPS = new Set([
+  "gray",
+  "grey",
+  "neutral",
+  "slate",
+  "sand",
+  "stone",
+  "mauve",
+  "sage",
+  "olive",
+  "zinc",
+]);
+
+const PURE_BLACK_WHITE_VALUES = new Set([
+  "#000",
+  "#000000",
+  "#fff",
+  "#ffffff",
+  "black",
+  "white",
+]);
+
+function isSurfaceBgOrTextPath(path: string): boolean {
+  return (
+    path.startsWith("color.surface.") ||
+    path === "color.surface" ||
+    path.startsWith("color.bg.") ||
+    path === "color.bg" ||
+    path.startsWith("color.text.") ||
+    path === "color.text"
+  );
+}
+
+function isNeutralTokenPath(path: string): boolean {
+  if (
+    isSurfaceBgOrTextPath(path) ||
+    path.startsWith("color.border.") ||
+    path === "color.border" ||
+    path.startsWith("color.divider.") ||
+    path === "color.divider"
+  ) {
+    return true;
+  }
+  if (path.startsWith("color.accent.")) {
+    return false;
+  }
+  const parts = path.split(".");
+  const first = parts[0];
+  if (first !== undefined && NEUTRAL_RAMPS.has(first.toLowerCase())) {
+    return true;
+  }
+  if (first === "color") {
+    for (let i = 1; i < parts.length; i++) {
+      const seg = parts[i];
+      if (seg !== undefined && NEUTRAL_RAMPS.has(seg.toLowerCase())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isPureBlackOrWhite(val: string | number | undefined): boolean {
+  if (typeof val !== "string") return false;
+  return PURE_BLACK_WHITE_VALUES.has(val.trim().toLowerCase());
+}
+
+function checkNeutralTintValue(
+  path: string,
+  modeLabel: "light" | "dark",
+  rawValue: string | number | undefined,
+  minC: number,
+  maxC: number,
+  neutralHueDeg: number | undefined,
+  severity: IssueSeverity,
+  issues: Issue[]
+): void {
+  if (typeof rawValue !== "string") return;
+  const parsed = parseCssColor(rawValue);
+  if (!parsed || parsed.alpha === 0) return;
+
+  const { C, h } = parsed.oklch;
+  // Tokens with C > 0.05 are chromatic accents/status colors, not neutrals.
+  if (C > 0.05) return;
+
+  const chromaOutOfRange = C < minC || C > maxC;
+  const hueOutOfRange =
+    neutralHueDeg !== undefined &&
+    C >= 0.004 &&
+    hueDifference(h, neutralHueDeg) > 15;
+
+  if (!chromaOutOfRange && !hueOutOfRange) return;
+
+  const modePrefix = modeLabel === "dark" ? "Dark mode " : "";
+  const reasons: string[] = [];
+  if (chromaOutOfRange) {
+    if (C < 0.002) {
+      reasons.push(
+        `chroma ${C.toFixed(4)} (untinted) is outside neutralChroma [${minC}, ${maxC}]`
+      );
+    } else {
+      reasons.push(
+        `chroma ${C.toFixed(4)} is outside neutralChroma [${minC}, ${maxC}]`
+      );
+    }
+  }
+  if (hueOutOfRange && neutralHueDeg !== undefined) {
+    const diff = hueDifference(h, neutralHueDeg);
+    reasons.push(
+      `hue ${h.toFixed(1)}deg differs by ${diff.toFixed(1)}deg from neutralHueDeg ${neutralHueDeg}deg (max 15deg)`
+    );
+  }
+
+  issues.push({
+    rule: "guardrail-neutral-tint",
+    severity,
+    path,
+    message: `${modePrefix}Guardrail neutral-tint: token "${path}" (${rawValue}) ${reasons.join(" and ")}.`,
+    fix:
+      neutralHueDeg !== undefined
+        ? `Adjust "${path}" to OKLCH chroma in [${minC}, ${maxC}] within 15deg of hue ${neutralHueDeg}deg.`
+        : `Adjust "${path}" to OKLCH chroma in [${minC}, ${maxC}].`,
+  });
+}
+
 export function validateGuardrails(
   guardrails: GuardrailsFile,
   tokens: TokensFile | FlattenedToken[],
@@ -137,6 +298,11 @@ export function validateGuardrails(
   const flattened: FlattenedToken[] = Array.isArray(tokens)
     ? tokens
     : flattenTokens(tokens);
+
+  const tokenMap = new Map<string, FlattenedToken>();
+  for (const t of flattened) {
+    tokenMap.set(t.path, t);
+  }
 
   const issues: Issue[] = [];
 
@@ -266,6 +432,76 @@ export function validateGuardrails(
         message: `Guardrail accents (maxAccents): found ${count} accent colors directly under color.accent, exceeding maximum of ${guardrails.color.maxAccents}.`,
         fix: `Reduce accent colors to at most ${guardrails.color.maxAccents}.`,
       });
+    }
+  }
+
+  // 3b. guardrail-neutral-tint
+  if (guardrails.color?.neutralChroma !== undefined) {
+    const severity = guardrails.color.severity ?? "error";
+    const minC = Math.min(
+      guardrails.color.neutralChroma[0],
+      guardrails.color.neutralChroma[1]
+    );
+    const maxC = Math.max(
+      guardrails.color.neutralChroma[0],
+      guardrails.color.neutralChroma[1]
+    );
+    const neutralHueDeg = guardrails.color.neutralHueDeg;
+
+    for (const t of flattened) {
+      if (!isNeutralTokenPath(t.path)) continue;
+      const lightVal = t.resolvedValue ?? t.token.$value;
+      checkNeutralTintValue(
+        t.path,
+        "light",
+        lightVal,
+        minC,
+        maxC,
+        neutralHueDeg,
+        severity,
+        issues
+      );
+      const darkVal = resolveDarkMode(t.token, tokenMap);
+      if (darkVal !== undefined) {
+        checkNeutralTintValue(
+          t.path,
+          "dark",
+          darkVal,
+          minC,
+          maxC,
+          neutralHueDeg,
+          severity,
+          issues
+        );
+      }
+    }
+  }
+
+  // 3c. guardrail-pure-black-white
+  if (guardrails.color?.forbidPureBlackWhite === true) {
+    const severity = guardrails.color.severity ?? "error";
+    for (const t of flattened) {
+      if (!isSurfaceBgOrTextPath(t.path)) continue;
+      const lightVal = t.resolvedValue ?? t.token.$value;
+      if (isPureBlackOrWhite(lightVal)) {
+        issues.push({
+          rule: "guardrail-pure-black-white",
+          severity,
+          path: t.path,
+          message: `Guardrail pure-black-white: token "${t.path}" uses raw black or white (${String(lightVal)}) instead of a tinted neutral.`,
+          fix: `Replace ${String(lightVal)} in "${t.path}" with a slightly tinted off-black or off-white.`,
+        });
+      }
+      const darkVal = resolveDarkMode(t.token, tokenMap);
+      if (isPureBlackOrWhite(darkVal)) {
+        issues.push({
+          rule: "guardrail-pure-black-white",
+          severity,
+          path: t.path,
+          message: `Dark mode Guardrail pure-black-white: token "${t.path}" uses raw black or white (${String(darkVal)}) instead of a tinted neutral.`,
+          fix: `Replace ${String(darkVal)} in "${t.path}" dark mode with a slightly tinted off-black or off-white.`,
+        });
+      }
     }
   }
 

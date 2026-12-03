@@ -2,6 +2,7 @@ import type {
   CanvasState,
   Comment,
   CommentTarget,
+  CommentTriage,
   Review,
   ReviewDecision,
   ChangeEventData,
@@ -105,7 +106,7 @@ export async function createComment(data: {
 
 export async function updateComment(
   id: string,
-  patch: { resolved?: boolean; body?: string }
+  patch: { resolved?: boolean; body?: string; triage?: CommentTriage | null }
 ): Promise<Comment> {
   return request<Comment>(`/api/comments/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -114,6 +115,50 @@ export async function updateComment(
     },
     body: JSON.stringify(patch),
   });
+}
+
+export interface LockNodesResult {
+  ids: string[];
+  checkpointId: string;
+}
+
+async function postStateAction(path: string, body: unknown): Promise<LockNodesResult> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) {
+    let serverMessage = "";
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown };
+        if (typeof parsed.error === "string" && parsed.error.length > 0) {
+          serverMessage = parsed.error;
+        }
+      } catch {
+        serverMessage = text;
+      }
+    }
+    throw new Error(
+      serverMessage || text || res.statusText || `API error ${res.status}`
+    );
+  }
+  return JSON.parse(text) as LockNodesResult;
+}
+
+export async function lockNodes(
+  ids: string[],
+  reason: string
+): Promise<LockNodesResult> {
+  return postStateAction("/api/state/lock", { ids, reason });
+}
+
+export async function unlockNodes(ids: string[]): Promise<LockNodesResult> {
+  return postStateAction("/api/state/unlock", { ids });
 }
 
 export async function deleteComment(id: string): Promise<void> {

@@ -121,6 +121,39 @@ export const BriefKindSchema = z
 export type BriefKind = z.infer<typeof BriefKindSchema>;
 export const BriefKind = BriefKindSchema;
 
+export const ThisNotThatSchema = z
+  .object({
+    trait: z.string().min(1),
+    isThis: z.string().min(1),
+    notThat: z.string().min(1),
+  })
+  .describe("A brand trait as a behavioral contrast, e.g. confident, not loud");
+export type ThisNotThat = z.infer<typeof ThisNotThatSchema>;
+export const ThisNotThat = ThisNotThatSchema;
+
+export const AntiReferenceSchema = z.object({
+  label: z.string().min(1),
+  forbiddenTraits: z.array(z.string()).default([]),
+  rationale: z.string().optional(),
+});
+export type AntiReference = z.infer<typeof AntiReferenceSchema>;
+export const AntiReference = AntiReferenceSchema;
+
+export const GutTestItemSchema = z.object({
+  refId: z.string(),
+  score: z.number().int().min(1).max(5),
+  traits: z.array(z.string()).default([]),
+});
+export type GutTestItem = z.infer<typeof GutTestItemSchema>;
+export const GutTestItem = GutTestItemSchema;
+
+export const GutTestSchema = z.object({
+  items: z.array(GutTestItemSchema).min(1),
+  contradictions: z.array(z.string()).default([]),
+});
+export type GutTest = z.infer<typeof GutTestSchema>;
+export const GutTest = GutTestSchema;
+
 export const BriefSchema = z.object({
   kind: BriefKindSchema.describe(
     "Business kind determining the landing section plan: software, product, service, place, or game"
@@ -140,6 +173,28 @@ export const BriefSchema = z.object({
     .array(z.string())
     .default([])
     .describe("Names the copy may use"),
+  onlyness: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The single ownable positioning claim: what only this business delivers in its category."
+    ),
+  thisNotThat: z
+    .array(ThisNotThatSchema)
+    .max(5)
+    .optional()
+    .describe("Brand traits expressed as behavioral contrasts"),
+  antiReferences: z
+    .array(AntiReferenceSchema)
+    .max(4)
+    .optional()
+    .describe(
+      "What the interface must never become; compiled into drift checks."
+    ),
+  gutTest: GutTestSchema.optional().describe(
+    "Scored visual gut-test items and detected contradictions"
+  ),
 });
 export type Brief = z.infer<typeof BriefSchema>;
 export const Brief = BriefSchema;
@@ -334,6 +389,10 @@ export const CommentTarget = CommentTargetSchema;
 export const CommentAuthorSchema = z.enum(["user", "agent"]);
 export type CommentAuthor = z.infer<typeof CommentAuthorSchema>;
 
+export const CommentTriageSchema = z.enum(["do", "try", "consider"]);
+export type CommentTriage = z.infer<typeof CommentTriageSchema>;
+export const CommentTriage = CommentTriageSchema;
+
 export const CommentSchema = z.object({
   id: z.string(),
   target: CommentTargetSchema,
@@ -343,6 +402,7 @@ export const CommentSchema = z.object({
   resolved: z.boolean(),
   parentId: z.string().optional(),
   sentAt: z.string().optional(),
+  triage: CommentTriageSchema.optional(),
 });
 export type Comment = z.infer<typeof CommentSchema>;
 export const Comment = CommentSchema;
@@ -428,6 +488,51 @@ export const CommentsFileSchema = z.object({
 });
 export type CommentsFile = z.infer<typeof CommentsFileSchema>;
 export const CommentsFile = CommentsFileSchema;
+
+// Design Decision Records (DDR)
+export const DecisionAlternativeSchema = z.object({
+  option: z.string().min(1),
+  whyRejected: z.string().min(1),
+});
+export type DecisionAlternative = z.infer<typeof DecisionAlternativeSchema>;
+export const DecisionAlternative = DecisionAlternativeSchema;
+
+export const DecisionStatusSchema = z.enum(["accepted", "superseded"]);
+export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
+export const DecisionStatus = DecisionStatusSchema;
+
+export const DecisionRecordSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  context: z.string().min(1),
+  decision: z.string().min(1),
+  alternatives: z
+    .array(DecisionAlternativeSchema)
+    .min(2)
+    .refine(
+      (alts) =>
+        new Set(alts.map((a) => a.option.trim().toLowerCase())).size ===
+        alts.length,
+      {
+        message: "Rejected alternatives must be distinct",
+      }
+    ),
+  consequences: z.array(z.string()).default([]),
+  nodes: z.array(z.string()).default([]),
+  commentIds: z.array(z.string()).default([]),
+  status: DecisionStatusSchema.default("accepted"),
+  supersededBy: z.string().optional(),
+  createdAt: z.string(),
+});
+export type DecisionRecord = z.infer<typeof DecisionRecordSchema>;
+export const DecisionRecord = DecisionRecordSchema;
+
+export const DecisionsFileSchema = z.object({
+  version: z.literal(1),
+  decisions: z.array(DecisionRecordSchema).default([]),
+});
+export type DecisionsFile = z.infer<typeof DecisionsFileSchema>;
+export const DecisionsFile = DecisionsFileSchema;
 
 // Issue & ValidationResult
 export const IssueSeveritySchema = z.enum(["error", "warning"]);

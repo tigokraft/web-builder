@@ -4,16 +4,19 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { z } from "zod";
 import type {
+  ArtDirectionFile,
   CommentsFile,
   FontsFile,
   GuardrailsFile,
   Issue,
   LandingDeal,
+  Proposal,
   Review,
 } from "@design-agent/rules";
 import {
   CommentAuthorSchema,
   CommentTargetSchema,
+  CommentTriageSchema,
   iconEntryKey,
   iconLicensePolicy,
   logoRef,
@@ -28,6 +31,8 @@ import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 import { versionHash } from "./render/hash.js";
 import { readRenderIndex } from "./render/render.js";
 import type { ReviewService } from "./reviews.js";
+import { HistoryStore } from "./history.js";
+import { DesignStateService, type DesignNodeInfo } from "./state-service.js";
 import type { DesignStore } from "./storage.js";
 import {
   captureUrl,
@@ -71,6 +76,16 @@ const PostCommentSchema = z.object({
 const PatchCommentSchema = z.object({
   resolved: z.boolean().optional(),
   body: z.string().optional(),
+  triage: CommentTriageSchema.nullable().optional(),
+});
+
+const LockNodesSchema = z.object({
+  ids: z.array(z.string()).min(1),
+  reason: z.string().min(1),
+});
+
+const UnlockNodesSchema = z.object({
+  ids: z.array(z.string()).min(1),
 });
 
 const SubmitReviewSchema = z.object({
@@ -106,7 +121,8 @@ export type GuardrailsStatus =
 export function computeGuardrailsStatus(
   guardrails: GuardrailsFile | null,
   comments: CommentsFile,
-  deal?: LandingDeal | null
+  deal?: LandingDeal | null,
+  artDirection?: ArtDirectionFile | null
 ): GuardrailsStatus {
   if (!guardrails) {
     return "none";
@@ -129,7 +145,7 @@ export function computeGuardrailsStatus(
     return "changes-requested";
   }
 
-  const currentHash = guardrailsHash(guardrails, deal);
+  const currentHash = guardrailsHash(guardrails, deal, artDirection);
   if (latestReview.subjectHash === currentHash) {
     return "approved";
   }
@@ -303,6 +319,8 @@ export async function startHttpServer(
   options: HttpServerOptions
 ): Promise<HttpServerInstance> {
   const { store, reviews, port, staticDir, captureFn = captureUrl } = options;
+  const history = new HistoryStore(store.designDir);
+  const designStateService = new DesignStateService(store, history);
   const sseClients = new Set<(kind: string) => void>();
   const sseResponses = new Set<http.ServerResponse>();
 
@@ -338,10 +356,14 @@ export async function startHttpServer(
           validation,
           pendingReview,
           guardrails,
+          effectiveGuardrails,
+          artDirection,
           fonts,
           critiquesFile,
           renderIndex,
           landing,
+          decisionsFile,
+          branchList,
         ] = await Promise.all([
           store.readProject(),
           store.readTokens(),
@@ -351,10 +373,14 @@ export async function startHttpServer(
           store.validate(),
           reviews.pendingReview(),
           store.readGuardrails(),
+          store.readEffectiveGuardrails(),
+          store.readArtDirection(),
           store.readFonts(),
           store.readCritiques(),
           readRenderIndex(store),
           store.readLanding(),
+          store.readDecisions(),
+          store.readBranches(),
         ]);
 
         const cssVars = [
@@ -364,15 +390,16 @@ export async function startHttpServer(
           .filter((part) => part !== "")
           .join("\n");
 
-        const guardrailsIssues: Issue[] = guardrails
-          ? validateGuardrails(guardrails, tokens ?? {}, componentsFile, screens)
+        const guardrailsIssues: Issue[] = effectiveGuardrails
+          ? validateGuardrails(effectiveGuardrails, tokens ?? {}, componentsFile, screens)
               .issues
           : [];
 
         const guardrailsStatus = computeGuardrailsStatus(
           guardrails,
           comments,
-          landing
+          landing,
+          artDirection
         );
 
         const fontsStatus = computeFontsStatus(fonts, comments);
@@ -458,6 +485,33 @@ export async function startHttpServer(
           screens: screensHashes,
         };
 
+        let designState: {
+          nodes: DesignNodeInfo[];
+          pendingProposals: Proposal[];
+        } = { nodes: [], pendingProposals: [] };
+        try {
+          const nodes = await designStateService.nodes();
+          const stateFile = await designStateService.readState();
+          designState = {
+            nodes,
+            pendingProposals:
+              stateFile?.proposals.filter((p) => p.status === "pending") ?? [],
+          };
+        } catch {
+          designState = { nodes: [], pendingProposals: [] };
+        }
+
+        const branches = branchList.map((branch) => ({
+          id: branch.meta.id,
+          label: branch.meta.label,
+          rationale: branch.meta.rationale,
+          probability: branch.meta.probability,
+          createdAt: branch.meta.createdAt,
+          base: branch.meta.base,
+          artDirection: branch.artDirection,
+          cssVars: tokensToCss(branch.tokens),
+        }));
+
         const state = {
           project,
           tokens,
@@ -468,6 +522,8 @@ export async function startHttpServer(
           validation,
           pendingReview,
           guardrails,
+          effectiveGuardrails,
+          artDirection,
           landing,
           guardrailsIssues,
           guardrailsStatus,
@@ -481,6 +537,9 @@ export async function startHttpServer(
           critiques,
           renders,
           currentHashes,
+          designState,
+          decisions: decisionsFile.decisions,
+          branches,
         };
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(state));
@@ -554,6 +613,46 @@ export async function startHttpServer(
         const review = await reviews.submitReview(reviewId, parsed.decision);
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(review));
+        return;
+      }
+
+      // POST /api/state/lock
+      if (method === "POST" && pathname === "/api/state/lock") {
+        const body = await readJsonBody(req);
+        const parsed = LockNodesSchema.parse(body);
+        try {
+          const result = await designStateService.lock(
+            parsed.ids,
+            parsed.reason,
+            "user"
+          );
+          broadcast("state");
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+        } catch (err: unknown) {
+          if (err instanceof Error && err.message.startsWith("Unknown node id")) {
+            Object.assign(err, { code: "BAD_REQUEST" });
+          }
+          throw err;
+        }
+        return;
+      }
+
+      // POST /api/state/unlock
+      if (method === "POST" && pathname === "/api/state/unlock") {
+        const body = await readJsonBody(req);
+        const parsed = UnlockNodesSchema.parse(body);
+        try {
+          const result = await designStateService.unlock(parsed.ids);
+          broadcast("state");
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+        } catch (err: unknown) {
+          if (err instanceof Error && err.message.startsWith("Unknown node id")) {
+            Object.assign(err, { code: "BAD_REQUEST" });
+          }
+          throw err;
+        }
         return;
       }
 

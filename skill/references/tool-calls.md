@@ -15,7 +15,22 @@ Configure project name and target platforms during stage 1 (Brief).
     "trade": "cafe",
     "audience": "Neighbourhood regulars and remote workers",
     "facts": ["Open 8-16 Tue-Sun", "Since 2019"],
-    "people": ["Marta Silva"]
+    "people": ["Marta Silva"],
+    "onlyness": "Roasts single-origin beans in-house every Tuesday for the neighborhood.",
+    "thisNotThat": [
+      { "trait": "tone", "isThis": "warm and unhurried", "notThat": "folksy or precious" }
+    ],
+    "antiReferences": [
+      {
+        "label": "Generic third-wave chain",
+        "forbiddenTraits": ["gradient-text", "repeated-3col-cards"],
+        "rationale": "Feels templated and impersonal."
+      }
+    ],
+    "gutTest": {
+      "items": [{ "refId": "ref-1", "score": 5, "traits": ["generous margins", "sharp corners"] }],
+      "contradictions": []
+    }
   }
 }
 ```
@@ -52,7 +67,7 @@ ID mode:
 
 ## guardrails_set
 
-Save guardrails during stage 3 (Guardrails).
+Save guardrails (and optional `artDirection`, stored in `design/art-direction.json`; omitted keeps the existing file) during stage 3 (Guardrails).
 
 ```json
 {
@@ -87,13 +102,23 @@ Save guardrails during stage 3 (Guardrails).
       },
       "severity": "error"
     }
+  },
+  "artDirection": {
+    "version": 1,
+    "meta": {
+      "posture": "editorial_print",
+      "metaphor": "Neighborhood broadsheet"
+    },
+    "pacing": {
+      "densityProfile": "balanced"
+    }
   }
 }
 ```
 
 ## landing_deal
 
-Deal landing parts during stage 3 (Guardrails) after `project_set` has a brief kind. Avoids options dealt to recent projects of the same kind and stores the deal in `design/landing.json`. When an inspiration trait or guardrail rules a dealt option out, pass `veto` with `part` and `reason` to deal that part again.
+Deal landing parts during stage 3 (Guardrails) after `project_set` has a brief kind. Avoids options dealt to recent projects of the same kind, filters options by `meta.posture` and `surface.shapePosture` when `design/art-direction.json` exists, and stores the deal in `design/landing.json`. When an inspiration trait or guardrail rules a dealt option out, pass `veto` with `part` and `reason` to deal that part again.
 
 ```json
 {}
@@ -311,6 +336,7 @@ Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-ico
 ## tokens_set
 
 Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is approved. Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -380,6 +406,7 @@ Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is a
 ## component_upsert
 
 Create or update a kit component during stage 7 (Kit). Every declared state must look different from default. The component html is rendered once per state inside a wrapper div with class `state-NAME` and attribute `data-state="NAME"`.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -404,6 +431,7 @@ Create or update a kit component during stage 7 (Kit). Every declared state must
 ## component_remove
 
 Remove a component from the kit by ID.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -414,6 +442,7 @@ Remove a component from the kit by ID.
 ## screen_upsert
 
 Create or update a screen during stage 8 (Screens). Set `profile` to `marketing`, `dashboard`, or `mobile`.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -430,6 +459,7 @@ Create or update a screen during stage 8 (Screens). Set `profile` to `marketing`
 ## screen_remove
 
 Remove a screen and its critiques by ID. Refused while the screen has unresolved comments in an open `screens` review.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -543,6 +573,7 @@ Request human review at a gate (`guardrails`, `fonts`, `tokens`, `kit`, or `scre
 ## get_feedback
 
 Check for open and unsent canvas review comments between gates. Takes no parameters. Comment targets include kind `"kit"` with id `"kit"` for kit-wide notes, kind `"font"` with id `heading`, `body`, or `mono` for font notes, and kind `"icon"` with the icon name for icon notes.
+Returns comments sorted by triage (`do`, `try`, `consider`, then untriaged) with `triageCounts`.
 
 ```json
 {}
@@ -556,6 +587,199 @@ Reply to a pinned review comment thread on canvas. Use `parentId`, not `commentI
 {
   "parentId": "c-101",
   "body": "Updated button padding to 12px horizontal per feedback."
+}
+```
+
+## checkpoint
+
+Snapshot every design JSON file content-addressed under `design/.history` (fonts, icons, inspiration, and renders are referenced, not copied). Identical snapshots are not duplicated.
+
+```json
+{
+  "label": "Before accent color change"
+}
+```
+
+## rollback
+
+Restore tracked design files from a checkpoint. Never restores `design/state.json` (locks and proposals survive), and takes a safety checkpoint first. Refuses (`locked-node`) if the restore touches locked nodes unless `unlockApproved: true` is passed after the user agrees to unlock the listed nodes.
+
+```json
+{
+  "id": "20260601T120000000Z-abcdef12",
+  "unlockApproved": false
+}
+```
+
+## scope_lock
+
+Lock, unlock, or list design state nodes (`direction`, `fonts`, `tokens:GROUP` using the first two path segments, `component:ID`, `screen:ID`, and `section:SCREEN#SECTION` for each `data-section` element). Locking `screen:ID` includes its sections. Only lock or unlock when the user asks.
+
+```json
+{
+  "action": "lock",
+  "ids": ["component:button"],
+  "reason": "User approved button"
+}
+```
+
+## diff_iterations
+
+Compare two checkpoints, or a checkpoint against `"current"`, by file, token group, and design graph node.
+
+```json
+{
+  "from": "20260601T120000000Z-abcdef12",
+  "to": "current"
+}
+```
+
+## feedback_propose
+
+Propose 2 or 3 distinct falsifiable hypotheses before mutating approved work for client feedback. Each hypothesis includes `statement`, `predicts`, `evidence` (from `render_check` rules or metrics), and `targets` (node IDs), plus optional `commentIds`; the response computes `blastRadius` and `lockedImpact` for the user to choose from.
+
+```json
+{
+  "feedback": "The hero feels cheap.",
+  "commentIds": ["c-104"],
+  "hypotheses": [
+    {
+      "statement": "Accent saturation is overpowering the hero surface.",
+      "predicts": "Lower vivid area on the hero in render_check.",
+      "evidence": ["render_check: color-vivid-area 14% on section:home#hero"],
+      "targets": ["tokens:color.accent"]
+    },
+    {
+      "statement": "Hero heading lacks scale contrast against body copy.",
+      "predicts": "Larger type scale step between hero h1 and body.",
+      "evidence": ["render_check: typ-hero-ratio warning"],
+      "targets": ["section:home#hero"]
+    }
+  ]
+}
+```
+
+## patch_scoped
+
+Apply a user-confirmed hypothesis from `feedback_propose` to approved work, checkpointing automatically before writing. Refuses changes to approved nodes without a confirmed proposal (`confirm-before-mutate`), changes outside the chosen hypothesis's blast radius (`out-of-scope`), and locked nodes without `unlockApproved: true` (`locked-node`). Pass the user's own words as `confirmation`. `changes` accepts `tokens` (deep merged), `components`, `removeComponents`, `screens` and `removeScreens`; draft-only changes need no proposal.
+
+```json
+{
+  "proposalId": "prop-20260601T120000Z-a1b2c3",
+  "hypothesis": 0,
+  "confirmation": "Go with option A, keep the button locked.",
+  "unlockApproved": false,
+  "changes": {
+    "tokens": {
+      "color": {
+        "accent": {
+          "500": {
+            "$value": "oklch(0.55 0.12 250)",
+            "$type": "color"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+## branch_fork
+
+Fork 2 to 3 divergent design branches (full token files plus optional `artDirection`) under `design/branches/<id>/` for side-by-side comparison in the canvas Branches view without touching `tokens.json`. Enforces the Vendi diversity gate (`0.70 * N`; refuses with `branch-diversity` and `closestTraits` per pair whose kernel similarity exceeds `0.50`). Emits Verbalized Sampling warnings `branch-probability-sum` when probabilities sum above `1.01` and `branch-no-tail` when no branch has `probability <= 0.25`. Pass `replace: true` to overwrite existing branches (`branches-exist` otherwise).
+
+```json
+{
+  "branches": [
+    {
+      "id": "editorial",
+      "label": "Editorial",
+      "rationale": "Warm serif direction",
+      "probability": 0.6,
+      "tokens": {
+        "color": {
+          "accent": {
+            "$value": "#b91c1c",
+            "$type": "color"
+          }
+        }
+      }
+    },
+    {
+      "id": "swiss",
+      "label": "Swiss",
+      "rationale": "Crisp high-contrast grid",
+      "probability": 0.2,
+      "tokens": {
+        "color": {
+          "accent": {
+            "$value": "#1d4ed8",
+            "$type": "color"
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+## branch_merge
+
+Pick trait sets (`color`, `typography`, `spacing_grid`, `surface_shape`, `motion`) from forked branches or `"base"` (plus optional `artDirectionFrom`), run post-merge recoupling (`baseline-snap`, `concentric-radius`, `apca-recheck`) when more than one source is used, write `tokens.json` (and optional `art-direction.json`), checkpoint, record a Design Decision Record (`ddr` with at least 2 distinct `alternatives`) in `design/decisions.json`, remove branches unless `keepBranches: true`, and sync design state. Refuses (`locked-node`) if the merge touches locked nodes unless `unlockApproved: true` is passed after the user agrees to unlock them.
+
+```json
+{
+  "picks": {
+    "color": "editorial",
+    "typography": "swiss"
+  },
+  "ddr": {
+    "title": "Hybrid token merge",
+    "context": "Combined warm palette with crisp type",
+    "decision": "Take color from editorial and typography from swiss",
+    "alternatives": [
+      {
+        "option": "Pure editorial",
+        "whyRejected": "Display scale too large for dense tables"
+      },
+      {
+        "option": "Pure swiss",
+        "whyRejected": "Cool blue palette felt too clinical"
+      }
+    ]
+  }
+}
+```
+
+## branch_discard
+
+Discard forked branches under `design/branches/`. Pass `ids` to remove specific branches, or omit `ids` to remove all branches. Reports `removed` and `unknown` IDs.
+
+```json
+{
+  "ids": ["editorial"]
+}
+```
+
+## decision_record
+
+Record a Design Decision Record (DDR) in `design/decisions.json` (listed in the canvas Decisions view) with at least 2 distinct rejected `alternatives` and why each lost. Optional `consequences`, `nodes`, `commentIds`, and `supersedes` (marks an earlier decision `superseded`; refuses unknown IDs with `unknown-decision`).
+
+```json
+{
+  "title": "Primary CTA color",
+  "context": "Need clear contrast on light cards",
+  "decision": "Use deep cobalt #1d4ed8",
+  "alternatives": [
+    {
+      "option": "Amber gold",
+      "whyRejected": "Low contrast on white"
+    },
+    {
+      "option": "Emerald green",
+      "whyRejected": "Reserved for success states"
+    }
+  ]
 }
 ```
 

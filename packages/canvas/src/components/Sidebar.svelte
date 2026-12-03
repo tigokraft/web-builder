@@ -12,6 +12,8 @@
   );
   let kitCount = $derived(store.state?.components?.length ?? 0);
   let screensCount = $derived(store.state?.screens?.length ?? 0);
+  let branchesCount = $derived(store.state?.branches?.length ?? 0);
+  let decisionsCount = $derived(store.state?.decisions?.length ?? 0);
 
   function openGuardrails() {
     store.setView("guardrails");
@@ -48,6 +50,16 @@
 
   function openScreens() {
     store.setView("screens");
+    store.select(null);
+  }
+
+  function openBranches() {
+    store.setView("branches");
+    store.select(null);
+  }
+
+  function openDecisions() {
+    store.setView("decisions");
     store.select(null);
   }
 
@@ -255,6 +267,34 @@
         </div>
       {/if}
     </div>
+
+    {#if branchesCount > 0}
+      <!-- Branches -->
+      <div class="section">
+        <button
+          class="section-header"
+          class:active={store.view === "branches" && !store.selection}
+          onclick={openBranches}
+        >
+          <span class="section-title">Branches</span>
+          <span class="count-badge">{branchesCount}</span>
+        </button>
+      </div>
+    {/if}
+
+    {#if decisionsCount > 0}
+      <!-- Decisions -->
+      <div class="section">
+        <button
+          class="section-header"
+          class:active={store.view === "decisions" && !store.selection}
+          onclick={openDecisions}
+        >
+          <span class="section-title">Decisions</span>
+          <span class="count-badge">{decisionsCount}</span>
+        </button>
+      </div>
+    {/if}
   </nav>
 </aside>
 

@@ -3,8 +3,45 @@
   import IssueList from "./IssueList.svelte";
   import type { GuardrailsStatus } from "../lib/types";
   import { dealRows } from "../lib/landing";
+  import {
+    artDirectionSentences,
+    compiledFields,
+    postureLabel,
+  } from "../lib/art-direction";
 
-  let guardrails = $derived(store.state?.guardrails);
+  let rawGuardrails = $derived(store.state?.guardrails ?? null);
+  let effectiveGuardrails = $derived(store.state?.effectiveGuardrails ?? null);
+  let guardrails = $derived(effectiveGuardrails ?? rawGuardrails);
+  let compiled = $derived(compiledFields(rawGuardrails, effectiveGuardrails));
+  let fontsFromPosture = $derived(compiled.has("fonts.maxFamilies"));
+  let radiusFromPosture = $derived(
+    compiled.has("radius.allowedPx") || compiled.has("radius.maxPx")
+  );
+  let colorFromPosture = $derived(compiled.has("color.maxAccents"));
+  let layoutFromPosture = $derived(compiled.has("layout.minWhitespaceRatio"));
+  let forbidFromPosture = $derived(
+    compiled.has("forbid.gradient") || compiled.has("forbid.box-shadow")
+  );
+
+  let artDirection = $derived(store.state?.artDirection ?? null);
+  let artPosture = $derived(
+    artDirection ? postureLabel(artDirection.meta.posture) : ""
+  );
+  let artMetaphor = $derived(artDirection?.meta.metaphor?.trim() ?? "");
+  let artSentences = $derived(
+    artDirection ? artDirectionSentences(artDirection) : []
+  );
+
+  let brief = $derived(store.state?.project?.brief);
+  let onlyness = $derived(brief?.onlyness?.trim() ?? "");
+  let thisNotThat = $derived(brief?.thisNotThat ?? []);
+  let antiReferences = $derived(brief?.antiReferences ?? []);
+  let hasBriefDirection = $derived(
+    onlyness.length > 0 ||
+      thisNotThat.length > 0 ||
+      antiReferences.length > 0
+  );
+
   let guardrailsStatus = $derived<GuardrailsStatus>(
     store.state?.guardrailsStatus ?? "none"
   );
@@ -128,6 +165,65 @@
       </div>
     </section>
 
+    {#if artDirection}
+      <section
+        class="guardrail-section"
+        data-target-kind="guardrails"
+        data-target-id="art-direction"
+      >
+        <header class="section-heading">
+          <h2 class="section-title">Art direction</h2>
+          <span class="severity-badge">{artPosture}</span>
+        </header>
+        {#if artMetaphor}
+          <p class="art-metaphor">{artMetaphor}</p>
+        {/if}
+        <div class="sentence-list">
+          {#each artSentences as sentence, idx (idx)}
+            <p class="rule-sentence">{sentence}</p>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if hasBriefDirection}
+      <section
+        class="guardrail-section"
+        data-target-kind="guardrails"
+        data-target-id="brief-direction"
+      >
+        <header class="section-heading">
+          <h2 class="section-title">Client direction</h2>
+        </header>
+        {#if onlyness}
+          <p class="rule-sentence">{onlyness}</p>
+        {/if}
+        {#if thisNotThat.length > 0}
+          <ul class="notes-list">
+            {#each thisNotThat as item, idx (idx)}
+              <li class="note-item">{item.isThis}, not {item.notThat}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#if antiReferences.length > 0}
+          <ul class="notes-list anti-ref-list">
+            {#each antiReferences as item, idx (idx)}
+              <li class="note-item">
+                <span>
+                  {item.forbiddenTraits.length > 0
+                    ? `${item.label}: ${item.forbiddenTraits.join(", ")}`
+                    : item.label}
+                </span>
+                {#if item.rationale?.trim()}
+                  <span class="anti-ref-rationale">{item.rationale}</span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
+
     {#if !guardrails}
       <div class="empty-guardrails">
         <p class="empty-text">No guardrails yet.</p>
@@ -140,7 +236,12 @@
           data-target-id="fonts"
         >
           <header class="section-heading">
-            <h2 class="section-title">Fonts</h2>
+            <div class="section-title-group">
+              <h2 class="section-title">Fonts</h2>
+              {#if fontsFromPosture}
+                <span class="severity-badge from-posture">from posture</span>
+              {/if}
+            </div>
             {#if guardrails.fonts?.severity}
               <span class="severity-badge">{guardrails.fonts.severity}</span>
             {/if}
@@ -156,7 +257,12 @@
           data-target-id="radius"
         >
           <header class="section-heading">
-            <h2 class="section-title">Radius</h2>
+            <div class="section-title-group">
+              <h2 class="section-title">Radius</h2>
+              {#if radiusFromPosture}
+                <span class="severity-badge from-posture">from posture</span>
+              {/if}
+            </div>
             {#if guardrails.radius?.severity}
               <span class="severity-badge">{guardrails.radius.severity}</span>
             {/if}
@@ -172,7 +278,12 @@
           data-target-id="color"
         >
           <header class="section-heading">
-            <h2 class="section-title">Color</h2>
+            <div class="section-title-group">
+              <h2 class="section-title">Color</h2>
+              {#if colorFromPosture}
+                <span class="severity-badge from-posture">from posture</span>
+              {/if}
+            </div>
             {#if guardrails.color?.severity}
               <span class="severity-badge">{guardrails.color.severity}</span>
             {/if}
@@ -188,7 +299,12 @@
           data-target-id="layout"
         >
           <header class="section-heading">
-            <h2 class="section-title">Layout</h2>
+            <div class="section-title-group">
+              <h2 class="section-title">Layout</h2>
+              {#if layoutFromPosture}
+                <span class="severity-badge from-posture">from posture</span>
+              {/if}
+            </div>
             {#if guardrails.layout?.severity}
               <span class="severity-badge">{guardrails.layout.severity}</span>
             {/if}
@@ -208,7 +324,12 @@
           data-target-id="forbid"
         >
           <header class="section-heading">
-            <h2 class="section-title">Forbidden</h2>
+            <div class="section-title-group">
+              <h2 class="section-title">Forbidden</h2>
+              {#if forbidFromPosture}
+                <span class="severity-badge from-posture">from posture</span>
+              {/if}
+            </div>
           </header>
           <div class="forbid-list">
             {#each forbidItems as item, idx (item.id ?? idx)}
@@ -384,6 +505,12 @@
     padding-bottom: var(--ui-space-2);
   }
 
+  .section-title-group {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+  }
+
   .section-title {
     margin: 0;
     font-size: var(--ui-font-size-base);
@@ -397,6 +524,29 @@
     border-radius: var(--ui-radius-sm);
     border: 1px solid var(--ui-border);
     background-color: var(--ui-surface-hover);
+    color: var(--ui-text-muted);
+  }
+
+  .severity-badge.from-posture {
+    font-weight: 500;
+  }
+
+  .art-metaphor {
+    margin: 0;
+    font-style: italic;
+    font-size: var(--ui-font-size-sm);
+    line-height: var(--ui-line-height);
+    color: var(--ui-text-muted);
+  }
+
+  .anti-ref-list {
+    gap: var(--ui-space-2);
+  }
+
+  .anti-ref-rationale {
+    display: block;
+    margin-top: var(--ui-space-1);
+    font-size: var(--ui-font-size-xs);
     color: var(--ui-text-muted);
   }
 

@@ -4,11 +4,14 @@ import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
 import type {
+  ArtDirectionFile,
   CommentsFile,
   Component,
   ComponentsFile,
   Critique,
   CritiquesFile,
+  DecisionRecord,
+  DecisionsFile,
   FontsFile,
   GuardrailsFile,
   IconsFile,
@@ -21,11 +24,15 @@ import type {
   ValidationResult,
 } from "@design-agent/rules";
 import {
+  ArtDirectionFileSchema,
   CommentsFileSchema,
+  compileArtDirectionToGuardrails,
   ComponentSchema,
   ComponentsFileSchema,
   CritiqueSchema,
   CritiquesFileSchema,
+  DecisionRecordSchema,
+  DecisionsFileSchema,
   flattenTokens,
   FontsFileSchema,
   GuardrailsFileSchema,
@@ -72,7 +79,33 @@ export type DesignKind =
   | "guardrails"
   | "fonts"
   | "icons"
-  | "renders";
+  | "renders"
+  | "branches"
+  | "decisions"
+  | "state";
+
+const BRANCH_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+export const BranchMetaSchema = z.object({
+  id: z
+    .string()
+    .regex(
+      BRANCH_ID_RE,
+      "Branch ID must be 1-40 lowercase letters, digits, or dashes, starting with a letter or digit"
+    ),
+  label: z.string().min(1),
+  rationale: z.string().min(1),
+  probability: z.number().min(0).max(1),
+  createdAt: z.string(),
+  base: z.string().default("current"),
+});
+export type BranchMeta = z.infer<typeof BranchMetaSchema>;
+
+export interface DesignBranch {
+  meta: BranchMeta;
+  tokens: TokensFile;
+  artDirection: ArtDirectionFile | null;
+}
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
@@ -116,24 +149,31 @@ export function deriveKind(
   const parts = normalized.split("/").filter(Boolean);
   const first = parts[0] ?? "";
 
+  if (first === ".history") return null;
+  if (first === "branches") return "branches";
+  if (first === "decisions.json") return "decisions";
+  if (first === "state.json") return "state";
   if (first === "project.json") return "project";
   if (first === "tokens.json") return "tokens";
   if (first === "components.json") return "components";
   if (first === "comments.json") return "comments";
   if (first === "critiques.json") return "critiques";
-  if (first === "guardrails.json" || first === "landing.json") return "guardrails";
+  if (first === "guardrails.json" || first === "landing.json" || first === "art-direction.json") return "guardrails";
   if (first === "fonts.json" || first === "fonts") return "fonts";
   if (first === "icons.json" || first === "icons" || first === "logos.json" || first === "logos") return "icons";
   if (first === "screens") return "screens";
   if (first === "inspiration") return "inspiration";
   if (first === "renders") return "renders";
 
+  if (normalized === "state.json" || normalized.endsWith("/state.json")) return "state";
+  if (normalized.endsWith("decisions.json")) return "decisions";
+  if (normalized.includes("branches/")) return "branches";
   if (normalized.endsWith("project.json")) return "project";
   if (normalized.endsWith("tokens.json")) return "tokens";
   if (normalized.endsWith("components.json")) return "components";
   if (normalized.endsWith("comments.json")) return "comments";
   if (normalized.endsWith("critiques.json")) return "critiques";
-  if (normalized.endsWith("guardrails.json") || normalized.endsWith("landing.json")) return "guardrails";
+  if (normalized.endsWith("guardrails.json") || normalized.endsWith("landing.json") || normalized.endsWith("art-direction.json")) return "guardrails";
   if (normalized.endsWith("fonts.json")) return "fonts";
   if (normalized.endsWith("icons.json") || normalized.endsWith("logos.json")) return "icons";
   if (normalized.includes("screens/")) return "screens";
@@ -150,6 +190,9 @@ export function deriveKind(
       "critiques.json",
       "guardrails.json",
       "landing.json",
+      "art-direction.json",
+      "state.json",
+      "decisions.json",
       "fonts.json",
       "icons.json",
       "logos.json",
@@ -362,6 +405,40 @@ export class DesignStore {
     await writeAtomicJson(filePath, validated);
   }
 
+  async readArtDirection(): Promise<ArtDirectionFile | null> {
+    const filePath = path.join(this.designDir, "art-direction.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(ArtDirectionFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async writeArtDirection(file: ArtDirectionFile): Promise<void> {
+    const validated = validateWithSchema(ArtDirectionFileSchema, file);
+    const filePath = path.join(this.designDir, "art-direction.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async readEffectiveGuardrails(): Promise<GuardrailsFile | null> {
+    const [guardrails, artDirection] = await Promise.all([
+      this.readGuardrails(),
+      this.readArtDirection(),
+    ]);
+    if (!artDirection) {
+      return guardrails;
+    }
+    return compileArtDirectionToGuardrails(
+      guardrails ?? { version: 1 },
+      artDirection
+    );
+  }
+
   async readLanding(): Promise<LandingDeal | null> {
     const filePath = path.join(this.designDir, "landing.json");
     try {
@@ -495,6 +572,192 @@ export class DesignStore {
       critiques: nextCritiques,
     };
     await this.writeCritiques(nextFile);
+    return nextFile;
+  }
+
+  private async readBranchWithMeta(branchDir: string, meta: BranchMeta): Promise<DesignBranch | null> {
+    let tokens: TokensFile;
+    try {
+      const tokensRaw = await fsPromises.readFile(path.join(branchDir, "tokens.json"), "utf-8");
+      tokens = validateWithSchema(TokensFileSchema, JSON.parse(tokensRaw) as unknown);
+    } catch (err: unknown) {
+      if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+        return null;
+      }
+      throw err;
+    }
+
+    let artDirection: ArtDirectionFile | null = null;
+    try {
+      const adRaw = await fsPromises.readFile(path.join(branchDir, "art-direction.json"), "utf-8");
+      artDirection = validateWithSchema(ArtDirectionFileSchema, JSON.parse(adRaw) as unknown);
+    } catch (err: unknown) {
+      if (!(isNodeError(err) && err.code === "ENOENT")) {
+        throw err;
+      }
+    }
+
+    return { meta, tokens, artDirection };
+  }
+
+  async readBranches(): Promise<DesignBranch[]> {
+    const branchesDir = path.join(this.designDir, "branches");
+    let entries: fs.Dirent[];
+    try {
+      entries = await fsPromises.readdir(branchesDir, { withFileTypes: true });
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return [];
+      }
+      throw err;
+    }
+
+    const branches: DesignBranch[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (!BRANCH_ID_RE.test(entry.name)) continue;
+      const branchDir = path.join(branchesDir, entry.name);
+      let meta: BranchMeta;
+      try {
+        const metaRaw = await fsPromises.readFile(path.join(branchDir, "branch.json"), "utf-8");
+        meta = validateWithSchema(BranchMetaSchema, JSON.parse(metaRaw) as unknown);
+      } catch {
+        continue;
+      }
+      const branch = await this.readBranchWithMeta(branchDir, meta);
+      if (branch) {
+        branches.push(branch);
+      }
+    }
+
+    branches.sort((a, b) => {
+      if (a.meta.createdAt !== b.meta.createdAt) {
+        return a.meta.createdAt < b.meta.createdAt ? -1 : 1;
+      }
+      if (a.meta.id !== b.meta.id) {
+        return a.meta.id < b.meta.id ? -1 : 1;
+      }
+      return 0;
+    });
+    return branches;
+  }
+
+  async readBranch(id: string): Promise<DesignBranch | null> {
+    validateWithSchema(BranchMetaSchema.shape.id, id);
+    const branchDir = path.join(this.designDir, "branches", id);
+    let meta: BranchMeta;
+    try {
+      const metaRaw = await fsPromises.readFile(path.join(branchDir, "branch.json"), "utf-8");
+      meta = validateWithSchema(BranchMetaSchema, JSON.parse(metaRaw) as unknown);
+    } catch (err: unknown) {
+      if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+        return null;
+      }
+      throw err;
+    }
+    return this.readBranchWithMeta(branchDir, meta);
+  }
+
+  async writeBranch(branch: DesignBranch): Promise<void> {
+    const meta = validateWithSchema(BranchMetaSchema, branch.meta);
+    const tokens = validateWithSchema(TokensFileSchema, branch.tokens);
+    const artDirection =
+      branch.artDirection !== null
+        ? validateWithSchema(ArtDirectionFileSchema, branch.artDirection)
+        : null;
+
+    const branchDir = path.join(this.designDir, "branches", meta.id);
+    await writeAtomicJson(path.join(branchDir, "branch.json"), meta);
+    await writeAtomicJson(path.join(branchDir, "tokens.json"), tokens);
+
+    const artDirectionPath = path.join(branchDir, "art-direction.json");
+    if (artDirection !== null) {
+      await writeAtomicJson(artDirectionPath, artDirection);
+    } else {
+      await fsPromises.rm(artDirectionPath, { force: true });
+    }
+  }
+
+  async removeBranch(id: string): Promise<boolean> {
+    validateWithSchema(BranchMetaSchema.shape.id, id);
+    const branchDir = path.join(this.designDir, "branches", id);
+    try {
+      await fsPromises.stat(branchDir);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return false;
+      }
+      throw err;
+    }
+    await fsPromises.rm(branchDir, { recursive: true, force: true });
+    return true;
+  }
+
+  async removeAllBranches(): Promise<void> {
+    await fsPromises.rm(path.join(this.designDir, "branches"), {
+      recursive: true,
+      force: true,
+    });
+  }
+
+  async readDecisions(): Promise<DecisionsFile> {
+    const filePath = path.join(this.designDir, "decisions.json");
+    try {
+      const content = await fsPromises.readFile(filePath, "utf-8");
+      const json: unknown = JSON.parse(content);
+      return validateWithSchema(DecisionsFileSchema, json);
+    } catch (err: unknown) {
+      if (isNodeError(err) && err.code === "ENOENT") {
+        return { version: 1, decisions: [] };
+      }
+      throw err;
+    }
+  }
+
+  async writeDecisions(file: DecisionsFile): Promise<void> {
+    const validated = validateWithSchema(DecisionsFileSchema, file);
+    const filePath = path.join(this.designDir, "decisions.json");
+    await writeAtomicJson(filePath, validated);
+  }
+
+  async addDecision(record: DecisionRecord): Promise<DecisionsFile> {
+    const validated = validateWithSchema(DecisionRecordSchema, record);
+    const file = await this.readDecisions();
+    if (file.decisions.some((d) => d.id === validated.id)) {
+      throw new Error(`Decision "${validated.id}" already exists`);
+    }
+    const nextFile: DecisionsFile = {
+      version: 1,
+      decisions: [...file.decisions, validated],
+    };
+    await this.writeDecisions(nextFile);
+    return nextFile;
+  }
+
+  async supersedeDecision(id: string, byId: string): Promise<DecisionsFile> {
+    const file = await this.readDecisions();
+    const index = file.decisions.findIndex((d) => d.id === id);
+    if (index === -1) {
+      throw new Error(`Decision "${id}" not found`);
+    }
+    if (!file.decisions.some((d) => d.id === byId)) {
+      throw new Error(`Superseding decision "${byId}" not found`);
+    }
+    const current = file.decisions[index];
+    if (!current) {
+      throw new Error(`Decision "${id}" not found`);
+    }
+    const nextDecisions = [...file.decisions];
+    nextDecisions[index] = {
+      ...current,
+      status: "superseded",
+      supersededBy: byId,
+    };
+    const nextFile: DecisionsFile = {
+      version: 1,
+      decisions: nextDecisions,
+    };
+    await this.writeDecisions(nextFile);
     return nextFile;
   }
 

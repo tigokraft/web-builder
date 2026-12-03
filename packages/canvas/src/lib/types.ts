@@ -1,4 +1,11 @@
-import type { FontsFile, LandingDeal } from "@design-agent/rules";
+import type {
+  AntiReference,
+  ArtDirectionFile,
+  DecisionRecord,
+  FontsFile,
+  LandingDeal,
+  ThisNotThat,
+} from "@design-agent/rules";
 
 export type {
   Platform,
@@ -20,11 +27,18 @@ export type {
   CommentTarget,
   CommentAuthor,
   Comment,
+  CommentTriage,
   ReviewGate,
   ReviewStatus,
   ReviewDecision,
   Review,
   CommentsFile,
+  DecisionAlternative,
+  DecisionStatus,
+  DecisionRecord,
+  DesignNodeKind,
+  DesignNodeState,
+  NodeLock,
   IssueSeverity,
   Issue,
   ValidationResult,
@@ -33,6 +47,9 @@ export type {
   FontsFile,
   UploadRecord,
   LandingDeal,
+  ArtDirectionFile,
+  ThisNotThat,
+  AntiReference,
 } from "@design-agent/rules";
 
 export {
@@ -232,6 +249,8 @@ export interface CanvasState {
   validation: CanvasValidation;
   pendingReview: import("@design-agent/rules").Review | null;
   guardrails?: Guardrails | null;
+  effectiveGuardrails?: Guardrails | null;
+  artDirection?: ArtDirectionFile | null;
   guardrailsIssues?: import("@design-agent/rules").Issue[];
   guardrailsStatus?: GuardrailsStatus;
   /** Dealt landing parts and vetoes, or null when no deal has been made. */
@@ -249,6 +268,51 @@ export interface CanvasState {
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;
+  designState?: DesignState;
+  decisions?: DecisionRecord[];
+  branches?: BranchSummary[];
+}
+
+export interface DesignNode {
+  id: string;
+  kind: import("@design-agent/rules").DesignNodeKind;
+  state: import("@design-agent/rules").DesignNodeState;
+  lock?: import("@design-agent/rules").NodeLock;
+  upstream: string[];
+}
+
+export interface PendingProposalHypothesis {
+  statement: string;
+  predicts: string;
+  evidence?: string[];
+  targets: string[];
+  blastRadius: string[];
+  lockedImpact: string[];
+}
+
+export interface PendingProposal {
+  id: string;
+  createdAt?: string;
+  feedback: string;
+  commentIds?: string[];
+  hypotheses: PendingProposalHypothesis[];
+  status?: "pending" | "applied" | "dismissed";
+}
+
+export interface DesignState {
+  nodes: DesignNode[];
+  pendingProposals: PendingProposal[];
+}
+
+export interface BranchSummary {
+  id: string;
+  label: string;
+  rationale: string;
+  probability: number;
+  createdAt: string;
+  base: string;
+  artDirection?: ArtDirectionFile | null;
+  cssVars: string;
 }
 
 export interface IconUploadSummary {
@@ -289,7 +353,9 @@ export type CanvasView =
   | "inspiration"
   | "tokens"
   | "kit"
-  | "screens";
+  | "screens"
+  | "branches"
+  | "decisions";
 export type CanvasTheme = "light" | "dark";
 
 export interface CanvasSelection {

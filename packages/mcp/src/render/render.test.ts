@@ -3,11 +3,15 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  Component,
-  GuardrailsFile,
-  MeasuredLayout,
-  TokensFile,
+import {
+  EMPTY_COMPOSITION_FINDINGS,
+  EMPTY_CRAFT_FINDINGS,
+  EMPTY_SLOP_FINDINGS,
+  type Component,
+  type CraftFindings,
+  type GuardrailsFile,
+  type MeasuredLayout,
+  type TokensFile,
 } from "@design-agent/rules";
 import { launchBrowser } from "../capture/browser.js";
 import { DesignStore, type Screen } from "../storage.js";
@@ -73,6 +77,18 @@ describe("renderTarget", () => {
         }
         if (typeof fn === "function" && fn.name === "detectTextDefects") {
           return noDefects;
+        }
+        if (typeof fn === "function" && fn.name === "collectSlopFindings") {
+          return EMPTY_SLOP_FINDINGS;
+        }
+        if (typeof fn === "function" && fn.name === "collectCraftFindings") {
+          return EMPTY_CRAFT_FINDINGS;
+        }
+        if (
+          typeof fn === "function" &&
+          fn.name === "collectCompositionFindings"
+        ) {
+          return EMPTY_COMPOSITION_FINDINGS;
         }
         return currentLayout;
       }),
@@ -687,6 +703,118 @@ describe("renderTarget", () => {
     ).toBeDefined();
   });
 
+  it("evaluates insetScalingIssues once per screen doc across viewports using light theme when both themes render", async () => {
+    const makeFindings = (vw: number, textX: number): CraftFindings => ({
+      viewport: { width: vw, height: 800 },
+      boxes: [],
+      texts: [
+        {
+          boxId: null,
+          text: "Sample text",
+          x: textX,
+          y: 20,
+          width: 100,
+          chars: 11,
+          lines: 1,
+          align: "start",
+          isData: false,
+          isNumeric: false,
+          family: "Inter",
+          size: 16,
+          lineHeight: 24,
+          weight: 400,
+          letterSpacingEm: 0,
+          transform: "none",
+          numeric: "normal",
+          opticalSizing: "auto",
+          textBoxTrim: "",
+        },
+      ],
+      dividers: [],
+      clippedOverlays: [],
+    });
+
+    const mockBrowser = {
+      newContext: vi.fn().mockImplementation(
+        async (opts: { viewport: { width: number; height: number } }) => {
+          let theme: "light" | "dark" = "light";
+          const vw = opts.viewport.width;
+          const page = {
+            setContent: vi.fn().mockImplementation(async (html: string) => {
+              theme = html.includes('data-theme="dark"') ? "dark" : "light";
+            }),
+            evaluate: vi.fn().mockImplementation(async (fn: unknown) => {
+              if (
+                typeof fn === "function" &&
+                (fn.name === "settleAnimations" ||
+                  fn.toString().includes("document.fonts"))
+              ) {
+                return undefined;
+              }
+              if (typeof fn === "function" && fn.name === "detectTextDefects") {
+                return noDefects;
+              }
+              if (typeof fn === "function" && fn.name === "collectSlopFindings") {
+                return EMPTY_SLOP_FINDINGS;
+              }
+              if (typeof fn === "function" && fn.name === "collectCraftFindings") {
+                // Light has narrow inset (4px at mobile < 12px and shrinks from 24px); dark stays 24px at both.
+                const textX = theme === "light" && vw < 500 ? 4 : 24;
+                return makeFindings(vw, textX);
+              }
+              if (
+                typeof fn === "function" &&
+                fn.name === "collectCompositionFindings"
+              ) {
+                return EMPTY_COMPOSITION_FINDINGS;
+              }
+              return defaultLayout;
+            }),
+            screenshot: vi.fn().mockResolvedValue(fakePngBuffer),
+          };
+          return {
+            newPage: vi.fn().mockResolvedValue(page),
+            close: vi.fn().mockResolvedValue(undefined),
+          };
+        }
+      ),
+    };
+
+    vi.mocked(launchBrowser).mockResolvedValue({
+      browser: mockBrowser as unknown as import("playwright-core").Browser,
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const bothResult = await renderTarget(store, {
+      target: { kind: "screen", id: "home" },
+      viewports: ["desktop", "mobile"],
+      theme: "both",
+    });
+
+    const scalingIssues = bothResult.issues.filter(
+      (i) => i.rule === "spa-inset-scaling"
+    );
+    expect(scalingIssues.length).toBeGreaterThan(0);
+    expect(scalingIssues.every((i) => i.path === "screens.home")).toBe(true);
+    expect(
+      scalingIssues.every((i) => i.message.includes("across viewports"))
+    ).toBe(true);
+    for (const entry of bothResult.entries) {
+      expect(
+        entry.issues.some((i) => i.rule === "spa-inset-scaling")
+      ).toBe(true);
+    }
+
+    const darkOnlyResult = await renderTarget(store, {
+      target: { kind: "screen", id: "home" },
+      viewports: ["desktop", "mobile"],
+      theme: "dark",
+    });
+    expect(
+      darkOnlyResult.issues.filter((i) => i.rule === "spa-inset-scaling")
+    ).toEqual([]);
+  });
+
   describe("states-identical", () => {
     function mockStatePage(stateShots: Buffer[], domCount = stateShots.length) {
       const page = {
@@ -701,6 +829,18 @@ describe("renderTarget", () => {
           }
           if (typeof fn === "function" && fn.name === "detectTextDefects") {
             return noDefects;
+          }
+          if (typeof fn === "function" && fn.name === "collectSlopFindings") {
+            return EMPTY_SLOP_FINDINGS;
+          }
+          if (typeof fn === "function" && fn.name === "collectCraftFindings") {
+            return EMPTY_CRAFT_FINDINGS;
+          }
+          if (
+            typeof fn === "function" &&
+            fn.name === "collectCompositionFindings"
+          ) {
+            return EMPTY_COMPOSITION_FINDINGS;
           }
           if (typeof fn === "function" && fn.name === "measureStateClips") {
             return stateShots.map((_, i) => ({
@@ -918,6 +1058,18 @@ describe("timeout and retry", () => {
         }
         if (typeof fn === "function" && fn.name === "detectTextDefects") {
           return noDefects;
+        }
+        if (typeof fn === "function" && fn.name === "collectSlopFindings") {
+          return EMPTY_SLOP_FINDINGS;
+        }
+        if (typeof fn === "function" && fn.name === "collectCraftFindings") {
+          return EMPTY_CRAFT_FINDINGS;
+        }
+        if (
+          typeof fn === "function" &&
+          fn.name === "collectCompositionFindings"
+        ) {
+          return EMPTY_COMPOSITION_FINDINGS;
         }
         return defaultLayout;
       }),
@@ -1735,5 +1887,253 @@ describe("renderTarget sections and animations (real Chromium)", realChromium, (
 
     const entry = result.entries[0]!;
     expect(entry.metrics?.sections).toBeUndefined();
+  });
+});
+
+describe("renderTarget slop and spec-drift (real Chromium)", realChromium, () => {
+  let tempDir: string;
+  let store: DesignStore;
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-slop-test-")
+    );
+    store = new DesignStore(tempDir);
+    const actual = await vi.importActual<typeof import("../capture/browser.js")>(
+      "../capture/browser.js"
+    );
+    vi.mocked(launchBrowser).mockImplementation(actual.launchBrowser);
+    await store.writeProject({
+      name: "Slop Check",
+      platforms: ["web"],
+      stage: "screens",
+      inspiration: [],
+    });
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  it("reports slop findings as warnings without art direction and escalates gradient-text to error under classical_swiss", async () => {
+    await store.upsertScreen({
+      id: "slop-screen",
+      name: "Slop Screen",
+      html: `<main>
+        <h2 style="background-image: linear-gradient(90deg, #ff0000, #0000ff); -webkit-background-clip: text; background-clip: text; color: transparent;">Gradient Heading</h2>
+        <div style="border-left: 4px solid #2563eb; border-radius: 8px; padding: 16px;">Card with stripe</div>
+        <div style="box-shadow: 0 0 24px rgba(99, 102, 241, 0.6); padding: 16px;">Glow element</div>
+        <span>01 — Overview</span>
+        <a href="#">Read more →</a>
+      </main>`,
+      components: [],
+    });
+
+    const withoutArtDirection = await renderTarget(store, {
+      target: { kind: "screen", id: "slop-screen" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const expectedRules = [
+      "slop-gradient-text",
+      "slop-side-tab-stripe",
+      "slop-glow-shadow",
+      "slop-eyebrow-number",
+    ];
+    for (const rule of expectedRules) {
+      const matching = withoutArtDirection.issues.filter((i) => i.rule === rule);
+      expect(matching).toHaveLength(1);
+      expect(matching[0]!.severity).toBe("warning");
+    }
+    expect(
+      withoutArtDirection.issues.find((i) => i.rule === "slop-eyebrow-number")!
+        .message
+    ).toContain("Read more →");
+
+    await store.writeArtDirection({
+      version: 1,
+      meta: { posture: "classical_swiss" },
+    });
+
+    const withArtDirection = await renderTarget(store, {
+      target: { kind: "screen", id: "slop-screen" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const gradientIssues = withArtDirection.issues.filter(
+      (i) => i.rule === "slop-gradient-text"
+    );
+    expect(gradientIssues).toHaveLength(1);
+    expect(gradientIssues[0]!.severity).toBe("error");
+  });
+
+  it("reports no slop issues for a plain screen with neutral grey shadow and no stripes", async () => {
+    await store.upsertScreen({
+      id: "plain-screen",
+      name: "Plain Screen",
+      html: `<main>
+        <h2>Plain Heading</h2>
+        <div style="box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2); border: 1px solid #d4d4d4; border-radius: 8px; padding: 16px;">
+          <p>Neutral card content without stripes or glow.</p>
+          <a href="#">Read more</a>
+        </div>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "plain-screen" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const slopRules = new Set([
+      "slop-gradient-text",
+      "slop-side-tab-stripe",
+      "slop-glow-shadow",
+      "slop-eyebrow-number",
+    ]);
+    expect(result.issues.filter((i) => slopRules.has(i.rule))).toEqual([]);
+  });
+});
+
+describe("renderTarget craft (real Chromium)", realChromium, () => {
+  let tempDir: string;
+  let store: DesignStore;
+
+  beforeEach(async () => {
+    tempDir = await fsPromises.mkdtemp(
+      path.join(os.tmpdir(), "design-agent-craft-test-")
+    );
+    store = new DesignStore(tempDir);
+    const actual = await vi.importActual<typeof import("../capture/browser.js")>(
+      "../capture/browser.js"
+    );
+    vi.mocked(launchBrowser).mockImplementation(actual.launchBrowser);
+    await store.writeProject({
+      name: "Craft Check",
+      platforms: ["web"],
+      stage: "screens",
+      inspiration: [],
+    });
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  it("reports srf-checkbox-radius and typ-tabular-nums errors on a screen with a circular checkbox and non-tabular numeric cell", async () => {
+    await store.upsertScreen({
+      id: "craft-errors",
+      name: "Craft Errors",
+      html: `<main style="padding: 24px;">
+        <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 16px;">
+          <input type="checkbox" style="appearance: none; width: 16px; height: 16px; border: 1px solid #333333; border-radius: 50%;" />
+          Accept terms
+        </label>
+        <table>
+          <tbody>
+            <tr>
+              <td style="font-family: Arial, sans-serif; font-size: 16px;">1,234.50</td>
+            </tr>
+          </tbody>
+        </table>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "craft-errors" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const checkboxErrors = result.issues.filter(
+      (i) => i.rule === "srf-checkbox-radius" && i.severity === "error"
+    );
+    expect(checkboxErrors.length).toBeGreaterThanOrEqual(1);
+
+    const tabularErrors = result.issues.filter(
+      (i) => i.rule === "typ-tabular-nums" && i.severity === "error"
+    );
+    expect(tabularErrors.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("yields no spa-, typ-, or srf- errors on a clean screen", async () => {
+    await store.upsertScreen({
+      id: "craft-clean",
+      name: "Craft Clean",
+      html: `<main style="padding: 24px;">
+        <h1 style="font-size: 32px; line-height: 1.2; margin: 0 0 16px 0;">Clean Heading</h1>
+        <p style="font-size: 16px; line-height: 1.5; margin: 0 0 16px 0;">A body paragraph set at 16px with a 1.5 line height and clear spacing.</p>
+        <button type="button" style="font-size: 16px; line-height: 1.2; padding: 10px 20px; border-radius: 6px; border: 1px solid #333333; background: #f5f5f5;">Continue</button>
+        <table>
+          <tbody>
+            <tr>
+              <td style="padding: 8px; font-size: 16px; font-variant-numeric: tabular-nums;">1,234.50</td>
+            </tr>
+          </tbody>
+        </table>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "craft-clean" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const craftErrors = result.issues.filter(
+      (i) =>
+        i.severity === "error" &&
+        (i.rule.startsWith("spa-") ||
+          i.rule.startsWith("typ-") ||
+          i.rule.startsWith("srf-"))
+    );
+    expect(craftErrors).toEqual([]);
+
+    const colorErrors = result.issues.filter(
+      (i) =>
+        i.severity === "error" &&
+        (i.rule === "color-vivid-area" || i.rule === "color-colorfulness")
+    );
+    expect(colorErrors).toEqual([]);
+  });
+
+  it("reports color-vivid-area error on a screen with #ff2d55 body background and white text", async () => {
+    await store.upsertScreen({
+      id: "vivid-bg",
+      name: "Vivid Background",
+      html: `<style>body { background: #ff2d55; color: #ffffff; }</style>
+      <main style="padding: 24px;">
+        <h1 style="font-size: 32px; line-height: 1.2; margin: 0 0 16px 0;">Vivid Screen</h1>
+        <p style="font-size: 16px; line-height: 1.5; margin: 0;">White text on a vivid background.</p>
+      </main>`,
+      components: [],
+    });
+
+    const result = await renderTarget(store, {
+      target: { kind: "screen", id: "vivid-bg" },
+      viewports: ["desktop"],
+      theme: "light",
+    });
+
+    const vividErrors = result.issues.filter(
+      (i) => i.rule === "color-vivid-area" && i.severity === "error"
+    );
+    expect(vividErrors.length).toBeGreaterThanOrEqual(1);
   });
 });

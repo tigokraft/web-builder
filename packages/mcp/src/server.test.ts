@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CommentSchema, LANDING_PART_NAMES, type GuardrailsFile, type LandingDeal, type LayoutMetrics, type Review } from "@design-agent/rules";
+import { CommentSchema, LANDING_PART_NAMES, type ArtDirectionFile, type GuardrailsFile, type LandingDeal, type LayoutMetrics, type Review } from "@design-agent/rules";
 import type { CaptureOptions, CaptureResult } from "./capture/index.js";
 import { startHttpServer } from "./http.js";
 import { versionHash } from "./render/hash.js";
@@ -227,6 +227,16 @@ describe("design-agent MCP server", () => {
       "icons_create",
       "logos_search",
       "logos_add",
+      "checkpoint",
+      "rollback",
+      "scope_lock",
+      "diff_iterations",
+      "feedback_propose",
+      "patch_scoped",
+      "branch_fork",
+      "branch_merge",
+      "branch_discard",
+      "decision_record",
     ];
     for (const name of expected) {
       expect(toolNames).toContain(name);
@@ -1259,6 +1269,42 @@ describe("design-agent MCP server", () => {
     expect(saved).toEqual(guardrails);
   });
 
+  it("guardrails_set with artDirection writes design/art-direction.json and returns resolvedArtDirection", async () => {
+    const guardrails: GuardrailsFile = { version: 1 };
+    const artDirection: ArtDirectionFile = {
+      version: 1,
+      meta: { posture: "classical_swiss" },
+    };
+    const res = await client.callTool({
+      name: "guardrails_set",
+      arguments: { guardrails, artDirection },
+    });
+    expect(res.isError).toBeFalsy();
+    const content = res.content[0] as { text: string };
+    expect(content.text).toContain("Guardrails saved");
+
+    const parsed = JSON.parse(
+      content.text.slice(content.text.indexOf("\n\n") + 2)
+    );
+    expect(parsed.resolvedArtDirection).toBeDefined();
+    expect(parsed.resolvedArtDirection.meta.posture).toBe("classical_swiss");
+    expect(parsed.resolvedArtDirection.typography.maxTypeFamilies).toBe(1);
+
+    expect(await store.readArtDirection()).toEqual(artDirection);
+
+    const omittedRes = await client.callTool({
+      name: "guardrails_set",
+      arguments: { guardrails: { version: 1, radius: { maxPx: 4 } } },
+    });
+    expect(omittedRes.isError).toBeFalsy();
+    const omittedText = (omittedRes.content[0] as { text: string }).text;
+    const omittedParsed = JSON.parse(
+      omittedText.slice(omittedText.indexOf("\n\n") + 2)
+    );
+    expect(omittedParsed.resolvedArtDirection?.meta.posture).toBe("classical_swiss");
+    expect(await store.readArtDirection()).toEqual(artDirection);
+  });
+
   it("await_review gate guardrails is refused when no guardrails file exists", async () => {
     const res = await client.callTool({
       name: "await_review",
@@ -2221,7 +2267,7 @@ describe("design-agent MCP server", () => {
         const parsed = JSON.parse(
           content.text.slice(content.text.indexOf("\n\n") + 2)
         ) as { id: string; removed: boolean };
-        expect(parsed).toEqual({ id: "probe", removed: true });
+        expect(parsed).toMatchObject({ id: "probe", removed: true });
       }
 
       expect(await store.readScreens()).toEqual([]);
@@ -2383,7 +2429,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(31);
+      expect(listResult.tools.length).toBe(41);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];
@@ -4530,6 +4576,74 @@ describe("landing_deal", () => {
         maxRetries: 5,
         retryDelay: 100,
       });
+    }
+  });
+
+  it("with a classical_swiss art direction, landing_deal never deals solid-pill or text-arrow buttons", async () => {
+    const seeds = [0, 0.25, 0.5, 0.75, 0.99];
+    for (const seed of seeds) {
+      const seededDir = await fsPromises.mkdtemp(
+        path.join(os.tmpdir(), "design-agent-mcp-swiss-")
+      );
+      try {
+        const seededStore = new DesignStore(seededDir);
+        const seededReviews = new ReviewService(seededStore);
+        const seededServer = createServer({
+          store: seededStore,
+          reviews: seededReviews,
+          getCanvasUrl: async () => "http://localhost:4777",
+          landingHistoryPath: path.join(seededDir, "landing-history.json"),
+          landingRng: () => seed,
+        });
+        const [cTransport, sTransport] = InMemoryTransport.createLinkedPair();
+        const seededClient = new Client({
+          name: `test-client-swiss-${seed}`,
+          version: "1.0.0",
+        });
+        await Promise.all([
+          seededClient.connect(cTransport),
+          seededServer.connect(sTransport),
+        ]);
+        try {
+          await seededClient.callTool({
+            name: "project_set",
+            arguments: {
+              name: "Swiss SaaS",
+              platforms: ["web"],
+              brief: { kind: "software", trade: "crm", audience: "teams" },
+            },
+          });
+          await seededClient.callTool({
+            name: "guardrails_set",
+            arguments: {
+              guardrails: { version: 1 },
+              artDirection: { version: 1, meta: { posture: "classical_swiss" } },
+            },
+          });
+
+          const res = await seededClient.callTool({
+            name: "landing_deal",
+            arguments: {},
+          });
+          expect(res.isError).toBeFalsy();
+          expect(textOf(res)).toContain(
+            "Options were limited to the classical_swiss posture."
+          );
+          const data = parseData(res);
+          expect(["solid-pill", "text-arrow"]).not.toContain(
+            data.deal.parts.button
+          );
+        } finally {
+          await seededClient.close();
+        }
+      } finally {
+        await fsPromises.rm(seededDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        });
+      }
     }
   });
 });

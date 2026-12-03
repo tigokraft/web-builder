@@ -19,13 +19,15 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Every interactive component ships default, hover, pressed, focus, and disabled states plus loading, empty, and error states where applicable, in light and dark modes.
 - Every declared state must look different from default.
 - Never mark a gate approved yourself.
+- Never change approved work for client feedback without `feedback_propose` and the user's confirmation, and never lock or unlock nodes without the user asking.
+- Record a DDR with two or more rejected alternatives for every direction choice.
 - Read skill reference files with the Read tool; do not use Bash or shell commands at all.
 - Contrast, layout metrics and state checks come from `validate` and `render_check`; do not compute them yourself.
 
 ## Workflow Stages
 
 ### 1. Brief
-Ask the user what the product is, who uses it, and which platforms to target (`web`, `ios`, `android`, `desktop`; multiple selections allowed). Ask also what kind of business it is and the trade, the audience, and the facts and names the page may state. Ask directly; do not assume.
+Ask the user what the product is, who uses it, and which platforms to target (`web`, `ios`, `android`, `desktop`; multiple selections allowed). Ask also what kind of business it is and the trade, the audience, and the facts and names the page may state. Run the creative intake from [references/process.md](references/process.md) and pass those answers in `brief`. Ask directly; do not assume.
 - **Tools**: Call `project_set` with `name`, `platforms` and `brief`.
 - **Exit Condition**: Project configuration is stored.
 
@@ -51,7 +53,7 @@ ID mode:
 - **Exit Condition**: User confirms which concrete traits to retain.
 
 ### 3. Guardrails
-Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). Set `fonts.maxFamilies`; leave `fonts.allowedFamilies` unset unless the user named required families, since the `fonts` gate decides the families. `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`. Call `landing_deal` after `guardrails_set` when the brief has a kind. Veto a dealt option only with a reason drawn from an inspiration trait or a guardrail. Present the deal with the guardrails.
+Draft guardrails from the brief and inspiration traits (fonts, radius, accent count, layout thresholds, forbidden patterns, plain-language notes; see [references/guardrails.md](references/guardrails.md)). Derive `artDirection` (`meta.posture` and any field overrides, without showing raw numeric sliders to the client) from the brief and pass it to `guardrails_set` before calling `landing_deal`. Set `fonts.maxFamilies`; leave `fonts.allowedFamilies` unset unless the user named required families, since the `fonts` gate decides the families. `guardrails layout.profile` sets the project default; `guardrails layout.profiles` holds per-profile threshold overrides, for example `profiles.marketing.minWhitespaceRatio`. Call `landing_deal` after `guardrails_set` when the brief has a kind. Veto a dealt option only with a reason drawn from an inspiration trait or a guardrail. Present the deal with the guardrails.
 - **Tools**: Call `guardrails_set`. Call `landing_deal` when the brief has a kind. Call `await_review` for gate `guardrails`.
 - **Exit Condition**: User approves the `guardrails` gate before fonts are set.
 
@@ -105,7 +107,7 @@ Build the dealt parts as components with `data-part` and `data-option`.
 Icons in components are the SVG markup `icons_add` or `icons_create` returned, and logos the markup `logos_add` returned; `validate` reports icons that were not added, come from another library, or break the custom icon rules, and logos that were not added.
 Every declared state must look different from default. The `render_check` rule `states-identical` (error, blocks the kit gate) triggers when a declared state renders the same as default. Every link and button gets `:hover` and `:focus-visible` rules; movement gets a `prefers-reduced-motion` block.
 
-The renderer repeats component `html` once per state inside a wrapper `div` with class `state-NAME` and attribute `data-state="NAME"`. Style states with selectors such as `[data-state="hover"] .btn` or `.state-hover .btn` inside a `<style>` element in the component HTML; loading, empty, and error states include their own visible elements hidden by default and displayed under their state wrapper (for example a spinner element hidden by default and displayed under `[data-state="loading"]`). The `render_check` rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block the kit and screens gates; intentional overlap is exempted by putting the `data-allow-overlap` attribute on a container.
+The renderer repeats component `html` once per state inside a wrapper `div` with class `state-NAME` and attribute `data-state="NAME"`. Style states with selectors such as `[data-state="hover"] .btn` or `.state-hover .btn` inside a `<style>` element in the component HTML; loading, empty, and error states include their own visible elements hidden by default and displayed under their state wrapper (for example a spinner element hidden by default and displayed under `[data-state="loading"]`). The `render_check` rules `text-overlap`, `text-clipped`, and `horizontal-overflow` are errors that block the kit and screens gates; intentional overlap is exempted by putting the `data-allow-overlap` attribute on a container. `render_check` also runs the craft checks in [references/craft-checks.md](references/craft-checks.md).
 
 End with: call `render_check` with viewports desktop and mobile so components are checked at 360px, read the screenshots, run the critique checklist (see [references/critique.md](references/critique.md)), fix issues and re-render (max 2 loops), call `critique_submit` for the kit, then call `await_review`.
 - **Tools**: Call `component_upsert` for each component. Call `validate`. Call `render_check`. Call `critique_submit` with target `{ kind: "kit", id: "kit" }` and the latest render hash. Call `await_review` for gate `kit`.
@@ -132,9 +134,24 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 - The canvas Icons board shows every added icon and flags custom ones; the reviewer can comment on an icon (comment target kind `icon`, id the icon name).
 - Call `get_feedback` between gates to inspect unblocked user notes or comments.
 
+### Iteration
+
+- `design/state.json` tracks nodes (`direction`, `fonts`, `tokens:GROUP`, `component:ID`, `screen:ID`, `section:SCREEN#SECTION`) across `draft`, `in_review`, `approved`, `approved_locked` (only via `scope_lock` on user request), and `stale_upstream_changed`.
+- Gate approval marks nodes `approved` and never locks them; locked nodes and their upstreams refuse direct edits (`locked-node`).
+- Use `checkpoint` before risky edits or alternatives, `diff_iterations` to compare checkpoints or `current`, and `rollback` to restore a checkpoint (keeping `state.json` locks and proposals).
+- For feedback on approved work, call `feedback_propose` (2–3 falsifiable hypotheses with blast radius and locked impact), let the user choose, then call `patch_scoped` with `proposalId`, hypothesis index, and the user's confirmation.
+- Draft work needs no proposal; see [references/tool-calls.md](references/tool-calls.md#checkpoint) for parameters and [references/process.md](references/process.md#14-iterating-on-approved-work) for practice.
+
+### Directions
+
+- Fork 2–3 token directions with `branch_fork` after `guardrails` and `fonts` approval when the user wants options, or when feedback splits.
+- Directions must pass the diversity gate and Verbalized Sampling for side-by-side comparison in the canvas Branches view.
+- Merge chosen trait sets (`typography`, `color`, `spacing_grid`, `surface_shape`, `motion`) with `branch_merge` (recouples tokens, checkpoints, records a DDR), or discard with `branch_discard` and call `decision_record`.
+- Address every `do` comment; `try` and `consider` comments may be answered with reasons via `reply_comment`.
+
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `landing_deal`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `landing_deal`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `checkpoint`, `rollback`, `scope_lock`, `diff_iterations`, `feedback_propose`, `patch_scoped`, `branch_fork`, `branch_merge`, `branch_discard`, `decision_record`, `export`).
 
 ## Platform Overlays
 

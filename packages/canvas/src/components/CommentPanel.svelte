@@ -5,7 +5,13 @@
     updateComment,
     deleteComment,
   } from "../lib/api";
-  import type { Comment, Issue } from "../lib/types";
+  import {
+    TRIAGE_ORDER,
+    groupByTriage,
+    triageDescription,
+    triageLabel,
+  } from "../lib/design-state";
+  import type { Comment, CommentTriage, Issue } from "../lib/types";
   import IssueList from "./IssueList.svelte";
 
   interface CommentPanelProps {
@@ -13,7 +19,20 @@
     onClose?: () => void;
   }
 
+  type TriageFilter = "all" | CommentTriage | "untriaged";
+
+  const FILTER_OPTIONS: ReadonlyArray<{ value: TriageFilter; label: string }> = [
+    { value: "all", label: "All" },
+    { value: "do", label: triageLabel("do") },
+    { value: "try", label: triageLabel("try") },
+    { value: "consider", label: triageLabel("consider") },
+    { value: "untriaged", label: triageLabel(null) },
+  ];
+
   let { issues = [], onClose }: CommentPanelProps = $props();
+
+  let triageFilter = $state<TriageFilter>("all");
+  let updatingTriage = $state<Record<string, boolean>>({});
 
   let comments = $derived<Comment[]>(store.state?.comments?.comments ?? []);
 
@@ -32,12 +51,30 @@
     )
   );
 
+  let visibleComments = $derived.by<Comment[]>(() => {
+    if (triageFilter === "all") return sortedComments;
+    if (triageFilter === "untriaged") {
+      return sortedComments.filter((c) => !c.triage);
+    }
+    return sortedComments.filter((c) => c.triage === triageFilter);
+  });
+
+  let hasVisibleTriage = $derived(
+    visibleComments.some((c) => Boolean(c.triage))
+  );
+
+  let triageGroups = $derived(
+    triageFilter === "all" && hasVisibleTriage
+      ? groupByTriage(visibleComments)
+      : []
+  );
+
   let unsentThreads = $derived<Comment[]>(
-    sortedComments.filter((c) => !c.sentAt && c.author === "user")
+    visibleComments.filter((c) => !c.sentAt && c.author === "user")
   );
 
   let sentThreads = $derived<Comment[]>(
-    sortedComments.filter((c) => !(!c.sentAt && c.author === "user"))
+    visibleComments.filter((c) => !(!c.sentAt && c.author === "user"))
   );
 
   let replyDrafts = $state<Record<string, string>>({});
@@ -119,6 +156,25 @@
       await updateComment(thread.id, { resolved: !thread.resolved });
     } catch (err) {
       console.error("Failed to toggle resolved", err);
+    }
+  }
+
+  async function handleSetTriage(
+    thread: Comment,
+    option: CommentTriage,
+    e: MouseEvent
+  ): Promise<void> {
+    e.stopPropagation();
+    if (updatingTriage[thread.id]) return;
+    const nextTriage: CommentTriage | null =
+      thread.triage === option ? null : option;
+    updatingTriage[thread.id] = true;
+    try {
+      await updateComment(thread.id, { triage: nextTriage });
+    } catch (err) {
+      console.error("Failed to update comment triage", err);
+    } finally {
+      updatingTriage[thread.id] = false;
     }
   }
 
@@ -216,6 +272,19 @@
     {:else}
       <div class="comments-section">
         <div class="comments-subbar">
+          <div class="triage-filter-row" role="group" aria-label="Filter by triage">
+            {#each FILTER_OPTIONS as opt (opt.value)}
+              <button
+                type="button"
+                class="filter-btn"
+                class:active={triageFilter === opt.value}
+                aria-pressed={triageFilter === opt.value}
+                onclick={() => (triageFilter = opt.value)}
+              >
+                {opt.label}
+              </button>
+            {/each}
+          </div>
           <label class="resolved-toggle">
             <input
               type="checkbox"
@@ -229,19 +298,40 @@
           <div class="empty-comments">
             <p class="empty-hint">No comments yet</p>
           </div>
+        {:else if visibleComments.length === 0}
+          <div class="empty-comments">
+            <p class="empty-hint">No matching comments</p>
+          </div>
+        {:else if triageFilter === "all" && hasVisibleTriage}
+          <div class="threads-list">
+            {#each triageGroups as group (group.triage ?? "untriaged")}
+              <div class="group-heading">
+                {group.label} ({group.comments.length})
+              </div>
+              {#each group.comments as thread (thread.id)}
+                {@render threadCard(thread, true)}
+              {/each}
+            {/each}
+          </div>
+        {:else if triageFilter !== "all"}
+          <div class="threads-list">
+            {#each visibleComments as thread (thread.id)}
+              {@render threadCard(thread, true)}
+            {/each}
+          </div>
         {:else}
           <div class="threads-list">
             {#if unsentThreads.length > 0}
               <div class="group-heading">Unsent ({unsentThreads.length})</div>
               {#each unsentThreads as thread (thread.id)}
-                {@render threadCard(thread)}
+                {@render threadCard(thread, false)}
               {/each}
             {/if}
 
             {#if sentThreads.length > 0}
               <div class="group-heading">Sent ({sentThreads.length})</div>
               {#each sentThreads as thread (thread.id)}
-                {@render threadCard(thread)}
+                {@render threadCard(thread, false)}
               {/each}
             {/if}
           </div>
@@ -251,7 +341,7 @@
   </div>
 </div>
 
-{#snippet threadCard(thread: Comment)}
+{#snippet threadCard(thread: Comment, showUnsentTag: boolean)}
   {@const replies = comments
     .filter((r) => r.parentId === thread.id)
     .sort(
@@ -269,7 +359,11 @@
     role="button"
     tabindex="0"
     onkeydown={(e) => {
+      if ((e.target as HTMLElement)?.closest("button, input, textarea")) {
+        return;
+      }
       if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
         selectThread(thread);
       }
     }}
@@ -280,6 +374,9 @@
           {thread.author === "user" ? "You" : "Agent"}
         </span>
         <span class="time-label">{formatRelativeTime(thread.createdAt)}</span>
+        {#if showUnsentTag && isOwnUnsent}
+          <span class="unsent-chip">Unsent</span>
+        {/if}
       </div>
       <span class="target-chip">{thread.target.kind}</span>
     </div>
@@ -287,6 +384,28 @@
     <div class="thread-body">
       {thread.body}
     </div>
+
+    {#if thread.author === "user"}
+      <div
+        class="triage-segmented"
+        role="group"
+        aria-label="Comment triage"
+      >
+        {#each TRIAGE_ORDER as opt (opt)}
+          <button
+            type="button"
+            class="triage-btn triage-{opt}"
+            class:active={thread.triage === opt}
+            aria-pressed={thread.triage === opt}
+            title={triageDescription(opt)}
+            disabled={Boolean(updatingTriage[thread.id])}
+            onclick={(e) => void handleSetTriage(thread, opt, e)}
+          >
+            {triageLabel(opt)}
+          </button>
+        {/each}
+      </div>
+    {/if}
 
     <div class="thread-actions">
       <button
@@ -441,14 +560,45 @@
 
   .comments-subbar {
     display: flex;
-    align-items: center;
-    justify-content: flex-end;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ui-space-2);
     padding: var(--ui-space-1);
+  }
+
+  .triage-filter-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+
+  .filter-btn {
+    font-size: var(--ui-font-size-xs);
+    padding: 2px var(--ui-space-2);
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--ui-border);
+    background-color: var(--ui-surface);
+    color: var(--ui-text-muted);
+    transition: background-color 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+  }
+
+  .filter-btn:hover {
+    background-color: var(--ui-surface-hover);
+    color: var(--ui-text);
+  }
+
+  .filter-btn.active {
+    background-color: var(--ui-accent-subtle);
+    border-color: var(--ui-accent);
+    color: var(--ui-accent);
+    font-weight: 600;
   }
 
   .resolved-toggle {
     display: flex;
     align-items: center;
+    align-self: flex-end;
     gap: var(--ui-space-1);
     font-size: var(--ui-font-size-xs);
     color: var(--ui-text-muted);
@@ -539,6 +689,72 @@
     border-radius: var(--ui-radius-sm);
     background-color: var(--ui-surface-hover);
     color: var(--ui-text-muted);
+  }
+
+  .unsent-chip {
+    font-size: var(--ui-font-size-xs);
+    padding: 1px var(--ui-space-1);
+    border-radius: var(--ui-radius-sm);
+    background-color: var(--ui-surface-hover);
+    border: 1px solid var(--ui-border);
+    color: var(--ui-text-muted);
+  }
+
+  .triage-segmented {
+    display: inline-flex;
+    align-self: flex-start;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-sm);
+  }
+
+  .triage-btn {
+    font-size: var(--ui-font-size-xs);
+    font-weight: 500;
+    padding: 2px var(--ui-space-2);
+    color: var(--ui-text-muted);
+    background-color: var(--ui-surface);
+    border-right: 1px solid var(--ui-border);
+    transition: background-color 0.1s ease, color 0.1s ease;
+  }
+
+  .triage-btn:first-child {
+    border-top-left-radius: calc(var(--ui-radius-sm) - 1px);
+    border-bottom-left-radius: calc(var(--ui-radius-sm) - 1px);
+  }
+
+  .triage-btn:last-child {
+    border-right: none;
+    border-top-right-radius: calc(var(--ui-radius-sm) - 1px);
+    border-bottom-right-radius: calc(var(--ui-radius-sm) - 1px);
+  }
+
+  .triage-btn:hover:not(:disabled) {
+    background-color: var(--ui-surface-hover);
+    color: var(--ui-text);
+  }
+
+  .triage-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .triage-btn.active {
+    font-weight: 600;
+  }
+
+  .triage-btn.triage-do.active {
+    background-color: var(--ui-danger-subtle);
+    color: var(--ui-danger-text);
+  }
+
+  .triage-btn.triage-try.active {
+    background-color: var(--ui-warning-subtle);
+    color: var(--ui-warning-text);
+  }
+
+  .triage-btn.triage-consider.active {
+    background-color: var(--ui-accent-subtle);
+    color: var(--ui-accent);
   }
 
   .thread-body {

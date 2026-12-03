@@ -26,6 +26,38 @@ describe("tokens validator", () => {
     });
   });
 
+  describe("parseColor", () => {
+    it("parses hex, rgb, hsl, oklch, oklab, percentages, and slash alpha", () => {
+      expect(parseColor("#ff0000")).toEqual({ r: 255, g: 0, b: 0 });
+      expect(parseColor("rgb(10, 20, 30)")).toEqual({ r: 10, g: 20, b: 30 });
+      expect(parseColor("rgb(100%, 0%, 50%)")).toEqual({ r: 255, g: 0, b: 128 });
+      expect(parseColor("rgb(255 0 128 / 0.4)")).toEqual({ r: 255, g: 0, b: 128 });
+      expect(parseColor("hsl(0, 100%, 50%)")).toEqual({ r: 255, g: 0, b: 0 });
+      expect(parseColor("hsl(120deg 100% 50% / 0.5)")).toEqual({ r: 0, g: 255, b: 0 });
+      expect(parseColor("oklch(0 0 0)")).toEqual({ r: 0, g: 0, b: 0 });
+      expect(parseColor("oklch(1 0 0)")).toEqual({ r: 255, g: 255, b: 255 });
+      expect(parseColor("oklab(0 0 0)")).toEqual({ r: 0, g: 0, b: 0 });
+
+      const mapped = parseColor("oklch(0.7 0.4 150)");
+      expect(mapped).not.toBeNull();
+      expect(mapped!.r).toBeGreaterThanOrEqual(0);
+      expect(mapped!.r).toBeLessThanOrEqual(255);
+      expect(mapped!.g).toBeGreaterThanOrEqual(0);
+      expect(mapped!.g).toBeLessThanOrEqual(255);
+      expect(mapped!.b).toBeGreaterThanOrEqual(0);
+      expect(mapped!.b).toBeLessThanOrEqual(255);
+    });
+
+    it("returns null for unparseable or fully transparent colors", () => {
+      expect(parseColor("transparent")).toBeNull();
+      expect(parseColor("rgba(0, 0, 0, 0)")).toBeNull();
+      expect(parseColor("rgb(255 0 0 / 0)")).toBeNull();
+      expect(parseColor("oklch(0.5 0.1 200 / 0)")).toBeNull();
+      expect(parseColor("#00000000")).toBeNull();
+      expect(parseColor("not-a-color")).toBeNull();
+    });
+  });
+
   describe("parsePx", () => {
     it("parses numbers, px, and rem values", () => {
       expect(parsePx(16)).toBe(16);
@@ -290,6 +322,59 @@ describe("tokens validator", () => {
       expect(contrastIssues[0].severity).toBe("error");
       expect(contrastIssues[0].path).toBe("color.text.secondary");
       expect(result.ok).toBe(false);
+    });
+
+    it("checks contrast-text for oklch and hsl text and surface tokens", () => {
+      const passing: TokensFile = {
+        color: {
+          text: {
+            primary: { $value: "oklch(0.2 0 0)" },
+          },
+          surface: {
+            base: { $value: "hsl(0, 0%, 100%)" },
+          },
+        },
+      };
+      const passIssues = validateTokens(passing).issues.filter(
+        (i) => i.rule === "contrast-text"
+      );
+      expect(passIssues).toHaveLength(0);
+
+      const failingOklch: TokensFile = {
+        color: {
+          text: {
+            primary: { $value: "oklch(0.65 0 0)" },
+          },
+          surface: {
+            base: { $value: "hsl(0, 0%, 100%)" },
+          },
+        },
+      };
+      const oklchResult = validateTokens(failingOklch);
+      const oklchIssues = oklchResult.issues.filter(
+        (i) => i.rule === "contrast-text"
+      );
+      expect(oklchIssues).toHaveLength(1);
+      expect(oklchIssues[0]?.severity).toBe("error");
+      expect(oklchResult.ok).toBe(false);
+
+      const failingHsl: TokensFile = {
+        color: {
+          text: {
+            secondary: { $value: "hsl(0, 0%, 60%)" },
+          },
+          surface: {
+            base: { $value: "oklch(1 0 0)" },
+          },
+        },
+      };
+      const hslResult = validateTokens(failingHsl);
+      const hslIssues = hslResult.issues.filter(
+        (i) => i.rule === "contrast-text"
+      );
+      expect(hslIssues).toHaveLength(1);
+      expect(hslIssues[0]?.severity).toBe("error");
+      expect(hslResult.ok).toBe(false);
     });
   });
 
@@ -901,6 +986,29 @@ describe("tokens validator", () => {
       const result = validateTokens({});
       expect(result.issues.some((i) => i.rule === "tokens-incomplete")).toBe(true);
       expect(result.ok).toBe(false);
+    });
+
+    it("accepts spring easing objects under motion.easing.*", () => {
+      const tokens: TokensFile = {
+        ...complete,
+        motion: {
+          easing: {
+            snappy: {
+              $value: { type: "spring", duration: 0.5, bounce: 0.15 },
+            },
+            expressive: {
+              $value: { type: "spring", stiffness: 1400, zeta: 0.6 },
+            },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      expect(
+        result.issues.filter((i) => i.path.startsWith("motion.easing"))
+      ).toHaveLength(0);
+      expect(
+        result.issues.filter((i) => i.rule === "tokens-incomplete")
+      ).toHaveLength(0);
     });
   });
 });

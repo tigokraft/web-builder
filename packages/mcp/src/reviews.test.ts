@@ -221,4 +221,36 @@ describe("ReviewService", () => {
     expect(submitted.id).toBe(rev2.id);
     expect(submitted.status).toBe("submitted");
   });
+
+  it("updateComment sets and clears triage while preserving resolved and body", async () => {
+    const comment = await service.addComment({
+      target: { kind: "screen", id: "home" },
+      body: "Tighten hero spacing",
+    });
+
+    const withDo = await service.updateComment(comment.id, { triage: "do" });
+    expect(withDo.triage).toBe("do");
+    expect(withDo.body).toBe("Tighten hero spacing");
+    expect(withDo.resolved).toBe(false);
+
+    const withTry = await service.updateComment(comment.id, {
+      triage: "try",
+      resolved: true,
+      body: "Updated body",
+    });
+    expect(withTry.triage).toBe("try");
+    expect(withTry.resolved).toBe(true);
+    expect(withTry.body).toBe("Updated body");
+
+    const cleared = await service.updateComment(comment.id, { triage: null });
+    expect("triage" in cleared).toBe(false);
+    expect(cleared.triage).toBeUndefined();
+    expect(cleared.resolved).toBe(true);
+    expect(cleared.body).toBe("Updated body");
+
+    const file = await store.readComments();
+    const persisted = file.comments.find((c) => c.id === comment.id);
+    expect(persisted).toBeDefined();
+    expect("triage" in (persisted ?? {})).toBe(false);
+  });
 });

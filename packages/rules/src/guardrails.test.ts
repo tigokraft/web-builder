@@ -24,6 +24,11 @@ describe("guardrails schema", () => {
       },
       color: {
         maxAccents: 2,
+        neutralChroma: [0.004, 0.015],
+        neutralHueDeg: 215,
+        forbidPureBlackWhite: true,
+        maxVividAreaPct: 10,
+        maxColorfulness: 50,
         severity: "error",
       },
       layout: {
@@ -301,6 +306,43 @@ describe("guardrails schema", () => {
             marketing: { maxEdgeImbalancePx: 8.5 },
           },
         },
+      }).success
+    ).toBe(false);
+  });
+
+  it("rejects invalid color guardrail values outside bounds", () => {
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        color: { neutralChroma: [0.004, 0.06] },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        color: { neutralChroma: [-0.001, 0.01] },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        color: { neutralHueDeg: 361 },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        color: { maxVividAreaPct: 101 },
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuardrailsFileSchema.safeParse({
+        version: 1,
+        color: { maxColorfulness: 151 },
       }).success
     ).toBe(false);
   });
@@ -633,6 +675,256 @@ describe("validateGuardrails", () => {
       );
       expect(accentIssues).toHaveLength(1);
       expect(accentIssues[0]!.severity).toBe("warning");
+      expect(result.ok).toBe(true);
+    });
+  });
+
+  describe("guardrail-neutral-tint", () => {
+    it("passes when neutral tokens in light and dark values stay within chroma and hue bounds", () => {
+      const tokens: TokensFile = {
+        color: {
+          surface: {
+            primary: {
+              $value: "oklch(0.98 0.008 215)",
+              $extensions: {
+                "design-agent": {
+                  modes: { dark: "oklch(0.16 0.009 220)" },
+                },
+              },
+            },
+          },
+          bg: {
+            canvas: { $value: "oklch(0.96 0.006 210)" },
+          },
+          text: {
+            primary: { $value: "oklch(0.2 0.01 205)" },
+            brand: { $value: "oklch(0.55 0.18 30)" }, // C > 0.05 skipped as non-neutral
+          },
+          border: {
+            subtle: { $value: "oklch(0.85 0.005 225)" },
+          },
+          divider: {
+            hairline: { $value: "oklch(0.9 0.005 215)" },
+          },
+          slate: {
+            "100": { $value: "oklch(0.93 0.007 212)" },
+          },
+          accent: {
+            primary: { $value: "oklch(0.55 0.03 30)" }, // non-neutral path ignored
+          },
+        },
+        gray: {
+          "500": { $value: "oklch(0.55 0.008 218)" },
+        },
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        color: {
+          neutralChroma: [0.004, 0.012],
+          neutralHueDeg: 215,
+        },
+      };
+      const result = validateGuardrails(guardrails, tokens, emptyComponents);
+      const tintIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-neutral-tint"
+      );
+      expect(tintIssues).toHaveLength(0);
+      expect(result.ok).toBe(true);
+    });
+
+    it("fails when neutral tokens are untinted, exceed chroma max, or drift in hue", () => {
+      const tokens: TokensFile = {
+        color: {
+          surface: {
+            untinted: { $value: "#fafafa" },
+            darkBad: {
+              $value: "oklch(0.97 0.008 215)",
+              $extensions: {
+                "design-agent": {
+                  modes: { dark: "#111111" },
+                },
+              },
+            },
+          },
+          sand: {
+            "200": { $value: "oklch(0.9 0.025 215)" }, // C > 0.012 and <= 0.05
+          },
+          text: {
+            wrongHue: { $value: "oklch(0.2 0.008 40)" }, // hue diff > 15 deg
+          },
+        },
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        color: {
+          neutralChroma: [0.004, 0.012],
+          neutralHueDeg: 215,
+        },
+      };
+      const result = validateGuardrails(guardrails, tokens, emptyComponents);
+      const tintIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-neutral-tint"
+      );
+      expect(tintIssues).toHaveLength(4);
+      expect(
+        tintIssues.find((i) => i.path === "color.surface.untinted")?.message
+      ).toContain("untinted");
+      expect(
+        tintIssues.find((i) => i.path === "color.surface.darkBad")?.message
+      ).toContain("Dark mode");
+      expect(
+        tintIssues.find((i) => i.path === "color.sand.200")
+      ).toBeDefined();
+      expect(
+        tintIssues.find((i) => i.path === "color.text.wrongHue")?.message
+      ).toContain("differs by");
+      expect(result.ok).toBe(false);
+    });
+
+    it("skips hue check when C is below 0.004 and handles hue wrap-around", () => {
+      const tokens: TokensFile = {
+        color: {
+          surface: {
+            lowChroma: { $value: "oklch(0.97 0.003 180)" }, // C < 0.004 -> hue ignored
+            wrapOk: { $value: "oklch(0.95 0.008 355)" }, // 10 deg from 5 deg
+            wrapFail: { $value: "oklch(0.95 0.008 345)" }, // 20 deg from 5 deg
+          },
+        },
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        color: {
+          neutralChroma: [0.002, 0.012],
+          neutralHueDeg: 5,
+        },
+      };
+      const result = validateGuardrails(guardrails, tokens, emptyComponents);
+      const tintIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-neutral-tint"
+      );
+      expect(tintIssues).toHaveLength(1);
+      expect(tintIssues[0]!.path).toBe("color.surface.wrapFail");
+    });
+
+    it("respects color.severity override for guardrail-neutral-tint", () => {
+      const tokens: TokensFile = {
+        color: {
+          bg: {
+            canvas: { $value: "#f5f5f5" },
+          },
+        },
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        color: {
+          neutralChroma: [0.004, 0.012],
+          severity: "warning",
+        },
+      };
+      const result = validateGuardrails(guardrails, tokens, emptyComponents);
+      const tintIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-neutral-tint"
+      );
+      expect(tintIssues).toHaveLength(1);
+      expect(tintIssues[0]!.severity).toBe("warning");
+      expect(result.ok).toBe(true);
+    });
+  });
+
+  describe("guardrail-pure-black-white", () => {
+    it("passes when surface, bg, and text tokens avoid pure black and white", () => {
+      const tokens: TokensFile = {
+        color: {
+          surface: {
+            primary: {
+              $value: "#fcfbf9",
+              $extensions: { "design-agent": { modes: { dark: "#121316" } } },
+            },
+          },
+          bg: {
+            canvas: { $value: "oklch(0.98 0.005 80)" },
+          },
+          text: {
+            primary: { $value: "#141518" },
+          },
+          border: {
+            strong: { $value: "#000000" }, // border is not surface, bg, or text
+          },
+        },
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        color: {
+          forbidPureBlackWhite: true,
+        },
+      };
+      const result = validateGuardrails(guardrails, tokens, emptyComponents);
+      const pbwIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-pure-black-white"
+      );
+      expect(pbwIssues).toHaveLength(0);
+      expect(result.ok).toBe(true);
+    });
+
+    it("fails for #000, #000000, #fff, #ffffff, black, and white case-insensitively across light and dark modes", () => {
+      const tokens: TokensFile = {
+        color: {
+          neutral: {
+            zero: { $value: "#FFFFFF" },
+          },
+          surface: {
+            shortWhite: { $value: "#fff" },
+            namedWhite: { $value: "WHITE" },
+            aliasedWhite: { $value: "{color.neutral.zero}" },
+            darkBlack: {
+              $value: "#faf9f6",
+              $extensions: { "design-agent": { modes: { dark: "#000" } } },
+            },
+          },
+          bg: {
+            longBlack: { $value: "#000000" },
+          },
+          text: {
+            namedBlack: { $value: "Black" },
+          },
+        },
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        color: {
+          forbidPureBlackWhite: true,
+        },
+      };
+      const result = validateGuardrails(guardrails, tokens, emptyComponents);
+      const pbwIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-pure-black-white"
+      );
+      expect(pbwIssues).toHaveLength(6);
+      expect(pbwIssues.every((i) => i.severity === "error")).toBe(true);
+      expect(result.ok).toBe(false);
+    });
+
+    it("respects color.severity override for guardrail-pure-black-white", () => {
+      const tokens: TokensFile = {
+        color: {
+          text: {
+            primary: { $value: "#000" },
+          },
+        },
+      };
+      const guardrails: GuardrailsFile = {
+        version: 1,
+        color: {
+          forbidPureBlackWhite: true,
+          severity: "warning",
+        },
+      };
+      const result = validateGuardrails(guardrails, tokens, emptyComponents);
+      const pbwIssues = result.issues.filter(
+        (i) => i.rule === "guardrail-pure-black-white"
+      );
+      expect(pbwIssues).toHaveLength(1);
+      expect(pbwIssues[0]!.severity).toBe("warning");
       expect(result.ok).toBe(true);
     });
   });

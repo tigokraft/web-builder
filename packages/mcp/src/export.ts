@@ -5,7 +5,12 @@ import {
   parsePx,
   resolveDarkMode,
 } from "@design-agent/rules";
-import { formatCssValue, tokensToCss } from "./css.js";
+import {
+  formatCssTokenBlocks,
+  formatCssValue,
+  pushCssDeclaration,
+  tokensToCss,
+} from "./css.js";
 
 export type ExportFormat = "css" | "tailwind" | "swift" | "compose";
 
@@ -60,16 +65,19 @@ function exportTailwind(
 ): string {
   const themeLines: string[] = [];
   const darkLines: string[] = [];
+  const supportsLightLines: string[] = [];
+  const supportsDarkLines: string[] = [];
 
   for (const t of flattened) {
+    const varName = getTailwindVarName(t.path);
+
     if (t.resolvedValue !== undefined && t.resolvedValue !== null) {
       if (typeof t.resolvedValue === "object") {
         continue;
       }
       const formatted = formatCssValue(t.path, t.resolvedValue);
       if (formatted !== null) {
-        const varName = getTailwindVarName(t.path);
-        themeLines.push(`  ${varName}: ${formatted};`);
+        pushCssDeclaration(varName, formatted, themeLines, supportsLightLines);
       }
     }
 
@@ -80,25 +88,24 @@ function exportTailwind(
       }
       const formattedDark = formatCssValue(t.path, darkVal);
       if (formattedDark !== null) {
-        const varName = getTailwindVarName(t.path);
-        darkLines.push(`  ${varName}: ${formattedDark};`);
+        pushCssDeclaration(
+          varName,
+          formattedDark,
+          darkLines,
+          supportsDarkLines
+        );
       }
     }
   }
 
-  const blocks: string[] = [];
-  blocks.push(`@theme {\n${themeLines.join("\n")}\n}`);
-
-  if (darkLines.length > 0) {
-    blocks.push(`:root[data-theme=dark] {\n${darkLines.join("\n")}\n}`);
-    blocks.push(
-      `@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=light]) {\n${darkLines
-        .map((line) => `  ${line}`)
-        .join("\n")}\n  }\n}`
-    );
-  }
-
-  return blocks.join("\n\n") + "\n";
+  return formatCssTokenBlocks({
+    lightSelector: "@theme",
+    supportsLightSelector: ":root",
+    lightLines: themeLines,
+    darkLines,
+    supportsLightLines,
+    supportsDarkLines,
+  });
 }
 
 function toSwiftDouble(n: number): string {

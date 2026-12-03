@@ -10,6 +10,8 @@
   import Canvas from "./components/Canvas.svelte";
   import ComponentPreview from "./components/ComponentPreview.svelte";
   import ScreenPreview from "./components/ScreenPreview.svelte";
+  import BranchCompare from "./components/BranchCompare.svelte";
+  import DecisionsPanel from "./components/DecisionsPanel.svelte";
   import InspirationBoard from "./components/InspirationBoard.svelte";
   import CommentPanel from "./components/CommentPanel.svelte";
   import CommentPins from "./components/CommentPins.svelte";
@@ -327,6 +329,10 @@
             {/snippet}
           </Canvas>
         {/if}
+      {:else if store.view === "branches"}
+        <BranchCompare />
+      {:else if store.view === "decisions"}
+        <DecisionsPanel />
       {/if}
     </main>
 

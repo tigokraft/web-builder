@@ -302,6 +302,7 @@ export interface DealLandingInput {
   project: string;
   current?: LandingDeal | undefined;
   veto?: readonly DealLandingVeto[] | undefined;
+  allowed?: Partial<Record<LandingPartName, readonly string[]>> | undefined;
   rng: () => number;
   now: string;
 }
@@ -366,12 +367,19 @@ export function dealLanding(input: DealLandingInput): LandingDeal {
       accumulatedVetoes.filter((v) => v.part === part).map((v) => v.option)
     );
 
-    // Keep current option when it is not vetoed
+    const allowedForPart = input.allowed?.[part];
+    const allowedSet =
+      allowedForPart && allowedForPart.length > 0
+        ? new Set(allowedForPart)
+        : undefined;
+
+    // Keep current option when it is not vetoed and allowed
     const canKeep =
       currentParts !== undefined &&
       !newlyVetoedParts.has(part) &&
       Boolean(currentParts[part]) &&
-      !vetoedOptionsForPart.has(currentParts[part]);
+      !vetoedOptionsForPart.has(currentParts[part]) &&
+      (allowedSet === undefined || allowedSet.has(currentParts[part]));
 
     if (canKeep) {
       dealtParts[part] = currentParts[part];
@@ -380,12 +388,19 @@ export function dealLanding(input: DealLandingInput): LandingDeal {
 
     // Pick new option
     const allOptions = partOptions(part, kind);
-    const candidates = allOptions.filter(
+    const allowedOptions = allowedSet
+      ? allOptions.filter((opt) => allowedSet.has(opt.id))
+      : allOptions;
+    const candidates = allowedOptions.filter(
       (opt) => !vetoedOptionsForPart.has(opt.id)
     );
 
+    const exhaustedMessage = allowedSet
+      ? `All options for part "${part}" are vetoed or excluded by the art direction`
+      : `All options for part "${part}" are vetoed`;
+
     if (candidates.length === 0) {
-      throw new Error(`All options for part "${part}" are vetoed`);
+      throw new Error(exhaustedMessage);
     }
 
     const recentOptions = new Set(
@@ -406,7 +421,7 @@ export function dealLanding(input: DealLandingInput): LandingDeal {
       // Pick the candidate whose latest use is oldest (never used counts as oldest)
       const firstCandidate = candidates[0];
       if (!firstCandidate) {
-        throw new Error(`All options for part "${part}" are vetoed`);
+        throw new Error(exhaustedMessage);
       }
       let bestCandidate = firstCandidate;
       let bestRank = -1;
