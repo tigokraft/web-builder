@@ -354,7 +354,8 @@ export type CanvasView =
   | "tokens"
   | "kit"
   | "screens"
-  | "branches";
+  | "branches"
+  | "decisions";
 export type CanvasTheme = "light" | "dark";
 
 export interface CanvasSelection {
