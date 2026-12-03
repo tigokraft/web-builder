@@ -85,7 +85,7 @@ export function buildComponentDoc(input: BuildComponentDocInput): string {
       font-weight: 500;
       text-transform: uppercase;
       letter-spacing: 0.5px;
-      color: var(--color-text-muted, #888888);
+      color: var(--color-text-muted, oklch(0.6268 0 0));
       user-select: none;
     }
   </style>
