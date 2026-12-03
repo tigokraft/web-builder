@@ -771,6 +771,51 @@ function checkDarkChroma(
   }
 }
 
+const ACCENT_ROOTS = ["color.accent", "color.primary", "color.brand", "color.link"];
+const ACCENT_FILL_RE = /(^|[.-])(subtle|bg|background|surface|tint|tinted|container|muted|soft|weak|hover|pressed|active|disabled)($|[.-])/;
+const ACCENT_FOREGROUND_RE = /(^|[.-])(text|fg|foreground|link|icon)($|[.-])/;
+
+/**
+ * Accent, brand and link colors on a dark canvas need enough lightness to
+ * read: |Lc| >= 60 when used as text or icons, >= 30 as fills and marks.
+ */
+function checkDarkAccentLightness(
+  flattened: FlattenedToken[],
+  tokenMap: Map<string, FlattenedToken>,
+  canvas: { path: string; parsed: ParsedColor },
+  issues: Issue[]
+): void {
+  const canvasRgb = parsedToRgb255(canvas.parsed);
+  for (const entry of flattened) {
+    const path = entry.path;
+    if (!ACCENT_ROOTS.some((r) => path === r || path.startsWith(`${r}.`))) continue;
+    if (path.includes("on-accent") || path.includes(".on-") || path.endsWith(".on")) continue;
+    const suffix = path.split(".").slice(2).join(".");
+    if (ACCENT_FILL_RE.test(suffix)) continue;
+
+    // Without a dark override the light value renders in dark mode too.
+    const dark = parseVisibleColor(resolveDarkMode(entry.token, tokenMap) ?? entry.resolvedValue);
+    if (!dark || dark.alpha < 1) continue;
+    const isForeground = path === "color.link" || ACCENT_FOREGROUND_RE.test(suffix);
+    const tier: ApcaTier = isForeground ? "ui-text" : "spot";
+    const minLc = APCA_MIN_LC[tier];
+    const lc = apcaContrast(parsedToRgb255(dark), canvasRgb);
+    if (Math.abs(lc) >= minLc) continue;
+
+    const suggested = suggestContrastHex(dark.oklch, canvasRgb, canvas.parsed.oklch.L, tier);
+    const use = isForeground ? "text and icons" : "fills and marks";
+    issues.push({
+      rule: "dark-accent-lightness",
+      severity: "warning",
+      path,
+      message: `Dark mode ${path} (L=${dark.oklch.L.toFixed(3)}) is Lc ${formatLcDisplay(lc)} against ${canvas.path}, below ${minLc} for ${use}.`,
+      fix: suggested
+        ? `Raise ${path} dark mode lightness, for example ${suggested}; light-mode accents are usually too dark on a dark canvas.`
+        : `Raise ${path} dark mode lightness to reach APCA |Lc| >= ${minLc} against ${canvas.path}.`,
+    });
+  }
+}
+
 /**
  * Run universal perceptual color checks (COL-01, COL-02) across flattened design tokens.
  */
@@ -805,6 +850,7 @@ export function colorTokenIssues(
   if (darkCanvas && darkCanvas.parsed.oklch.L < DARK_CANVAS_MAX_L) {
     checkDarkElevation(surfaces, issues);
     checkDarkChroma(flattened, tokenMap, issues);
+    checkDarkAccentLightness(flattened, tokenMap, darkCanvas, issues);
   }
 
   return issues;

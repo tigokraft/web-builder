@@ -554,3 +554,57 @@ describe("colorTokenIssues", () => {
     });
   });
 });
+
+describe("rule: dark-accent-lightness", () => {
+  const darkCanvas = {
+    surface: {
+      base: {
+        $value: "oklch(0.99 0 0)",
+        $extensions: { "design-agent": { modes: { dark: "oklch(0.16 0.01 250)" } } },
+      },
+    },
+  };
+
+  it("warns when the light accent is reused on a dark canvas", () => {
+    const issues = runColorChecks({
+      color: { ...darkCanvas, accent: { $value: "oklch(0.35 0.12 260)" } },
+    }).filter((i) => i.rule === "dark-accent-lightness");
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.severity).toBe("warning");
+    expect(issues[0]?.fix).toMatch(/oklch\(0\.\d+ 0\.12 260\)/);
+  });
+
+  it("holds link and text accents to |Lc| 60", () => {
+    const tokens: TokensFile = {
+      color: {
+        ...darkCanvas,
+        accent: {
+          base: {
+            $value: "oklch(0.5 0.15 260)",
+            $extensions: { "design-agent": { modes: { dark: "oklch(0.6 0.15 260)" } } },
+          },
+          text: {
+            $value: "oklch(0.45 0.15 260)",
+            $extensions: { "design-agent": { modes: { dark: "oklch(0.6 0.15 260)" } } },
+          },
+        },
+      },
+    };
+    const issues = runColorChecks(tokens).filter((i) => i.rule === "dark-accent-lightness");
+    expect(issues.map((i) => i.path)).toEqual(["color.accent.text"]);
+  });
+
+  it("skips on-accent and subtle fills", () => {
+    const issues = runColorChecks({
+      color: {
+        ...darkCanvas,
+        accent: {
+          base: { $value: "oklch(0.75 0.14 260)" },
+          subtle: { $value: "oklch(0.25 0.05 260)" },
+        },
+        "on-accent": { $value: "oklch(0.15 0 0)" },
+      },
+    }).filter((i) => i.rule === "dark-accent-lightness");
+    expect(issues).toEqual([]);
+  });
+});
