@@ -6,6 +6,7 @@ import {
   type CraftContext,
   type CraftFindings,
 } from "./types.js";
+import { shadowFromLayers } from "./shadow.js";
 import { surfaceIssues } from "./surface.js";
 
 const BASE_CTX: CraftContext = {
@@ -42,6 +43,7 @@ function makeBox(overrides: Partial<CraftBox> = {}): CraftBox {
     border: [0, 0, 0, 0],
     borderL: null,
     borderChroma: 0,
+    borderAlpha: 1,
     fillL: null,
     parentFillL: 0.98,
     shadow: null,
@@ -81,7 +83,7 @@ describe("surfaceIssues", () => {
             fillL: 0.94,
             parentFillL: 0.98,
             border: [1, 1, 1, 1],
-            shadow: { blur: 8, spread: 0, alpha: 0.1, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 4, blur: 8, alpha: 0.1 }]),
             isSurface: true,
           }),
         ],
@@ -107,7 +109,7 @@ describe("surfaceIssues", () => {
             fillL: 0.97,
             parentFillL: 0.98,
             border: [0, 0, 1, 0],
-            shadow: { blur: 4, spread: 0, alpha: 0.12, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 2, blur: 4, alpha: 0.12 }]),
             isSurface: true,
           }),
         ],
@@ -130,7 +132,7 @@ describe("surfaceIssues", () => {
             fillL: null,
             parentFillL: 0.18,
             border: [1, 1, 1, 1],
-            shadow: { blur: 12, spread: 0, alpha: 0.3, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 6, blur: 12, alpha: 0.3 }]),
             isSurface: true,
           }),
         ],
@@ -153,14 +155,17 @@ describe("surfaceIssues", () => {
             fillL: 0.9,
             parentFillL: 0.98,
             border: [0, 0, 0, 0],
-            shadow: { blur: 12, spread: 0, alpha: 0.1, chroma: 0 },
+            shadow: shadowFromLayers([
+              { y: 1, blur: 2, alpha: 0.08 },
+              { y: 6, blur: 12, alpha: 0.1 },
+            ]),
             isSurface: true,
           }),
           makeBox({
             fillL: 0.9,
             parentFillL: 0.98,
             border: [0.5, 0.5, 0.5, 0.5],
-            shadow: { blur: 3, spread: 0, alpha: 0.1, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 1, blur: 3, alpha: 0.1 }]),
             isSurface: true,
           }),
           makeBox({
@@ -168,7 +173,7 @@ describe("surfaceIssues", () => {
             fillL: 0.9,
             parentFillL: 0.98,
             border: [1, 1, 1, 1],
-            shadow: { blur: 8, spread: 0, alpha: 0.1, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 4, blur: 8, alpha: 0.1 }]),
             height: 40,
             isSurface: true,
           }),
@@ -177,7 +182,7 @@ describe("surfaceIssues", () => {
             fillL: 0.9,
             parentFillL: 0.98,
             border: [1, 1, 1, 1],
-            shadow: { blur: 8, spread: 0, alpha: 0.1, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 4, blur: 8, alpha: 0.1 }]),
             width: 16,
             height: 16,
             radius: [4, 4, 4, 4],
@@ -187,6 +192,62 @@ describe("surfaceIssues", () => {
       });
 
       expect(surfaceIssues(findings, BASE_CTX)).toEqual([]);
+    });
+  });
+
+  describe("layered shadows", () => {
+    const layeredShadow = shadowFromLayers([
+      { y: 1, blur: 2, alpha: 0.06 },
+      { y: 4, blur: 8, alpha: 0.06 },
+      { y: 12, blur: 24, alpha: 0.08 },
+    ]);
+
+    it("summarizes the dominant layer and ignores rings", () => {
+      const shadow = shadowFromLayers([
+        { spread: 1, alpha: 0.5 },
+        { y: 1, blur: 2 },
+        { y: 12, blur: 24 },
+      ]);
+      expect(shadow.blur).toBe(24);
+      expect(shadow.layers).toHaveLength(3);
+    });
+
+    it("lets a hairline border sit with a fill step and layered shadow", () => {
+      const findings = makeFindings({
+        boxes: [
+          makeBox({ text: "Faint", fillL: 1, parentFillL: 0.96, border: [1, 1, 1, 1], borderAlpha: 0.1, borderL: 0, shadow: layeredShadow, isSurface: true }),
+          makeBox({ text: "Close", fillL: 1, parentFillL: 0.96, border: [1, 1, 1, 1], borderL: 0.94, shadow: layeredShadow, isSurface: true }),
+        ],
+      });
+      expect(surfaceIssues(findings, BASE_CTX)).toEqual([]);
+    });
+
+    it("still errors on a distinct border, ring or thick hairline", () => {
+      const ringed = shadowFromLayers([{ spread: 1, alpha: 0.4 }, ...layeredShadow.layers]);
+      const findings = makeFindings({
+        boxes: [
+          makeBox({ text: "Solid", fillL: 1, parentFillL: 0.96, border: [1, 1, 1, 1], borderL: 0.8, shadow: layeredShadow, isSurface: true }),
+          makeBox({ text: "Ring", fillL: 1, parentFillL: 0.96, shadow: ringed, isSurface: true }),
+          makeBox({ text: "Thick", fillL: 1, parentFillL: 0.96, border: [2, 2, 2, 2], borderAlpha: 0.1, shadow: layeredShadow, isSurface: true }),
+        ],
+      });
+      const issues = surfaceIssues(findings, BASE_CTX).filter((i) => i.rule === "srf-depth-stack");
+      expect(issues.map((i) => i.severity)).toEqual(["error", "error", "error"]);
+    });
+
+    it("warns on one large soft shadow on a light background", () => {
+      const findings = makeFindings({
+        boxes: [
+          makeBox({ text: "Muddy", parentFillL: 0.98, shadow: shadowFromLayers([{ y: 10, blur: 30, alpha: 0.15 }]), isSurface: true }),
+          makeBox({ text: "Layered", parentFillL: 0.98, shadow: layeredShadow, isSurface: true }),
+          makeBox({ text: "Small", parentFillL: 0.98, shadow: shadowFromLayers([{ y: 2, blur: 6 }]), isSurface: true }),
+          makeBox({ text: "Dark", parentFillL: 0.18, shadow: shadowFromLayers([{ y: 10, blur: 30 }]), isSurface: true }),
+        ],
+      });
+      const issues = surfaceIssues(findings, BASE_CTX).filter((i) => i.rule === "srf-shadow-single");
+      expect(issues).toHaveLength(1);
+      expect(issues[0]?.message).toMatch(/"Muddy" casts one 30px blur shadow/);
+      expect(issues[0]?.fix).toMatch(/oklch\(/);
     });
   });
 
@@ -531,7 +592,7 @@ describe("surfaceIssues", () => {
             width: 404,
             height: 56,
             isSurface: true,
-            shadow: { blur: 6, spread: 0, alpha: 0.08, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 3, blur: 6, alpha: 0.08 }]),
             text: "Billing",
           }),
           makeBox({

@@ -1,5 +1,11 @@
 import type { Issue, IssueSeverity } from "../schema.js";
 import {
+  castLayers,
+  hasDistinctRing,
+  hasHairlineBorder,
+  SINGLE_SHADOW_MAX_BLUR,
+} from "./shadow.js";
+import {
   MAX_CRAFT_ISSUES_PER_RULE,
   type CraftBox,
   type CraftContext,
@@ -26,6 +32,11 @@ function hasBorder(b: CraftBox): boolean {
     b.border[2] >= 1 ||
     b.border[3] >= 1
   );
+}
+
+/** A border or ring that reads as its own depth cue; hairlines only define the edge. */
+function hasDistinctBorder(b: CraftBox): boolean {
+  return (hasBorder(b) && !hasHairlineBorder(b)) || hasDistinctRing(b.shadow);
 }
 
 function hasShadow(b: CraftBox): boolean {
@@ -129,7 +140,7 @@ function collectDepthStackIssues(
       continue;
     }
     const fill = hasFillStep(b);
-    const border = hasBorder(b);
+    const border = hasDistinctBorder(b);
     const shadow = hasShadow(b);
 
     if (fill && border && shadow && b.fillL !== null && b.shadow !== null) {
@@ -137,7 +148,7 @@ function collectDepthStackIssues(
       candidates.push({
         severity: "error",
         body: `Surface ${elementLabel(b)} stacks fill step (ΔL=${deltaL.toFixed(2)}), border, and ${formatPx(b.shadow.blur)} shadow`,
-        fix: "Keep one depth cue: remove border, set box-shadow: none, or match background to the parent surface.",
+        fix: "Keep one depth cue: remove the border (a 1px hairline at alpha <= 0.2 is fine), set box-shadow: none, or match background to the parent surface.",
       });
     } else if (
       !fill &&
@@ -149,13 +160,41 @@ function collectDepthStackIssues(
       candidates.push({
         severity: "warning",
         body: `Surface ${elementLabel(b)} stacks border and ${formatPx(b.shadow.blur)} shadow on a light background (L=${b.parentFillL.toFixed(2)})`,
-        fix: "Keep one depth cue: remove border or set box-shadow: none.",
+        fix: "Keep one depth cue: remove the border, fade it to a 1px hairline (alpha <= 0.2), or set box-shadow: none.",
       });
     }
   }
 
   sortErrorsFirst(candidates);
   return emitCapped("srf-depth-stack", candidates, ctx);
+}
+
+const LAYERED_SHADOW_EXAMPLE =
+  "0 1px 2px oklch(0.2 0.02 260 / 0.06), 0 4px 8px oklch(0.2 0.02 260 / 0.06), 0 12px 24px oklch(0.2 0.02 260 / 0.08)";
+
+function collectSingleShadowIssues(
+  boxes: readonly CraftBox[],
+  ctx: CraftContext
+): Issue[] {
+  const candidates: CandidateIssue[] = [];
+
+  for (const b of boxes) {
+    if (!isResting(b) || b.parentFillL <= 0.25) {
+      continue;
+    }
+    const cast = castLayers(b.shadow);
+    const only = cast[0];
+    if (cast.length !== 1 || !only || only.blur < SINGLE_SHADOW_MAX_BLUR) {
+      continue;
+    }
+    candidates.push({
+      severity: "warning",
+      body: `Surface ${elementLabel(b)} casts one ${formatPx(only.blur)} blur shadow with no contact layer`,
+      fix: `Build the shadow from 2–4 layers that grow in offset and blur, each alpha <= 0.18, for example box-shadow: ${LAYERED_SHADOW_EXAMPLE}.`,
+    });
+  }
+
+  return emitCapped("srf-shadow-single", candidates, ctx);
 }
 
 function collectZIndexIssues(
@@ -474,6 +513,7 @@ export function surfaceIssues(
 ): Issue[] {
   return [
     ...collectDepthStackIssues(findings.boxes, ctx),
+    ...collectSingleShadowIssues(findings.boxes, ctx),
     ...collectZIndexIssues(findings.boxes, ctx),
     ...collectClippedOverlayIssues(findings.clippedOverlays, ctx),
     ...collectCheckboxRadiusIssues(findings.boxes, ctx),
