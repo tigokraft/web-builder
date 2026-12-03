@@ -33,6 +33,7 @@ export * from "./fonts/license.js";
 export * from "./fonts/naming.js";
 export * from "./fonts/upload.js";
 export * from "./fonts/unicode.js";
+export * from "./fonts/wordmark.js";
 export * from "./icons/schema.js";
 export * from "./icons/catalog.js";
 export * from "./icons/choose.js";
