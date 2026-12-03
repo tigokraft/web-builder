@@ -108,7 +108,7 @@ function checkLabelCase(
       }
       continue;
     }
-    if (isTitleCase(text)) {
+    if (label.kind !== "heading" && isTitleCase(text)) {
       seen.add(text);
       offenders.push({
         severity: "warning",

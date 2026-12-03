@@ -69,6 +69,12 @@ describe("typ-label-case", () => {
     ]);
   });
 
+  it("leaves headline-case headings to the art direction", () => {
+    expect(
+      run({ labels: [label("Structures of Quiet Ink", { kind: "heading" })] })
+    ).toHaveLength(0);
+  });
+
   it("allows short eyebrows and tracked micro headers", () => {
     expect(
       run({
