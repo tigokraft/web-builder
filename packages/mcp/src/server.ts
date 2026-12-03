@@ -23,6 +23,7 @@ import type {
   Review,
   ReviewGate,
   Stage,
+  StateFile,
   TokensFile,
 } from "@design-agent/rules";
 import {
@@ -96,6 +97,8 @@ import {
   readLandingHistory,
   upsertLandingHistory,
 } from "./landing-history.js";
+import { HistoryStore } from "./history.js";
+import { DesignStateService } from "./state-service.js";
 export { fontsHash, guardrailsHash } from "./guardrails-hash.js";
 
 
@@ -169,6 +172,90 @@ function findLatestSubmittedReview(
 }
 
 
+
+function lockedRefusalError(refusal: string, lockedIds: readonly string[]) {
+  const dotIdx = refusal.indexOf(". ");
+  const hint = dotIdx !== -1 ? refusal.slice(dotIdx + 2) : refusal;
+  const issues = lockedIds.map((id) => ({
+    rule: "locked-node",
+    severity: "error" as const,
+    path: `state.nodes.${id}`,
+    message: `Node "${id}" is locked.`,
+  }));
+  return formatError(refusal, issues, hint);
+}
+
+interface PreWriteState {
+  changed: string[];
+  prevState: StateFile | null;
+}
+
+type LockCheckResult =
+  | { blocked: true; response: ReturnType<typeof formatError> }
+  | { blocked: false; preWrite: PreWriteState };
+
+async function checkLocksBeforeWrite(
+  designState: DesignStateService,
+  overrides: Record<string, string | null>
+): Promise<LockCheckResult> {
+  try {
+    const impact = await designState.impactOf(overrides);
+    const refusal = designState.lockedRefusal(impact);
+    if (refusal) {
+      return {
+        blocked: true,
+        response: lockedRefusalError(refusal, impact.lockedImpact),
+      };
+    }
+    const prevState = await designState.readState();
+    return {
+      blocked: false,
+      preWrite: { changed: impact.changed, prevState },
+    };
+  } catch {
+    return {
+      blocked: false,
+      preWrite: { changed: [], prevState: null },
+    };
+  }
+}
+
+async function finalizeWriteWithState(
+  designState: DesignStateService,
+  preWrite: PreWriteState,
+  summary: string,
+  data: Record<string, unknown>
+) {
+  try {
+    const synced = await designState.sync();
+    const changedApproved = preWrite.changed.filter(
+      (id) => preWrite.prevState?.nodes[id]?.state === "approved"
+    );
+    const lines = [summary];
+    if (synced.stale.length > 0) {
+      lines.push(`Now stale (upstream changed): ${synced.stale.join(", ")}`);
+    }
+    if (changedApproved.length > 0) {
+      lines.push(
+        `Changed approved nodes: ${changedApproved.join(", ")}. If this answers client feedback on approved work, use feedback_propose then patch_scoped.`
+      );
+    }
+    return formatResult(lines.join("\n"), {
+      ...data,
+      state: {
+        stale: synced.stale,
+        lockedStale: synced.lockedStale,
+        changedApproved,
+      },
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return formatResult(summary, {
+      ...data,
+      stateError: message,
+    });
+  }
+}
 
 function formatResult(summary: string, data: unknown) {
   return {
@@ -344,6 +431,8 @@ export function createServer({
 }: ServerContext): McpServer {
   const catalogFamilies = (): FontRecord[] =>
     (fontCatalog ?? getFontCatalog()).families;
+  const history = new HistoryStore(store.designDir);
+  const designState = new DesignStateService(store, history);
   const server = new McpServer({
     name: "design-agent",
     version: "0.1.0",
@@ -1981,6 +2070,12 @@ export function createServer({
           );
         }
         const diff = diffTokens(existing, finalTokens);
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          "tokens.json": JSON.stringify(finalTokens, null, 2) + "\n",
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
         await store.writeTokens(finalTokens);
         const proj = await store.readProject();
         if (
@@ -2022,7 +2117,7 @@ export function createServer({
           (i) => i.severity === "warning"
         ).length;
         const summary = `${formatTokenDiff(diff, replace)}\nValidation: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
-        return formatResult(summary, {
+        return await finalizeWriteWithState(designState, lockCheck.preWrite, summary, {
           ...validation,
           mode: replace ? "replace" : "merge",
           changes: {
@@ -2053,6 +2148,26 @@ export function createServer({
     },
     async (args) => {
       try {
+        const existingComponents = await store.readComponents();
+        const existingIdx = existingComponents.components.findIndex(
+          (c) => c.id === args.component.id
+        );
+        const nextComponents = [...existingComponents.components];
+        if (existingIdx >= 0) {
+          nextComponents[existingIdx] = args.component;
+        } else {
+          nextComponents.push(args.component);
+        }
+        const nextComponentsFile: ComponentsFile = {
+          ...existingComponents,
+          components: nextComponents,
+        };
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          "components.json": JSON.stringify(nextComponentsFile, null, 2) + "\n",
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
         await store.upsertComponent(args.component);
         const proj = await store.readProject();
         if (proj && proj.stage === "tokens") {
@@ -2081,7 +2196,7 @@ export function createServer({
           (i) => i.severity === "warning"
         ).length;
         const summary = `Component "${args.component.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
-        return formatResult(summary, {
+        return await finalizeWriteWithState(designState, lockCheck.preWrite, summary, {
           ok: errors === 0,
           component: args.component,
           issues: allIssues,
@@ -2105,11 +2220,27 @@ export function createServer({
     },
     async (args) => {
       try {
-        await store.removeComponent(args.id);
-        return formatResult(`Component "${args.id}" removed.`, {
-          id: args.id,
-          removed: true,
+        const existingComponents = await store.readComponents();
+        const nextComponentsFile: ComponentsFile = {
+          ...existingComponents,
+          components: existingComponents.components.filter((c) => c.id !== args.id),
+        };
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          "components.json": JSON.stringify(nextComponentsFile, null, 2) + "\n",
         });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
+        await store.removeComponent(args.id);
+        return await finalizeWriteWithState(
+          designState,
+          lockCheck.preWrite,
+          `Component "${args.id}" removed.`,
+          {
+            id: args.id,
+            removed: true,
+          }
+        );
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to remove component: ${message}`);
@@ -2146,7 +2277,15 @@ export function createServer({
             issues
           );
         }
-        await store.upsertScreen(args.screen);
+        const validatedScreen = ScreenSchema.parse(args.screen);
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          [`screens/${validatedScreen.id}.json`]:
+            JSON.stringify(validatedScreen, null, 2) + "\n",
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
+        await store.upsertScreen(validatedScreen);
         const proj = await store.readProject();
         if (proj && proj.stage === "kit") {
           const commentsFile = await store.readComments();
@@ -2159,17 +2298,17 @@ export function createServer({
           }
         }
         const copyCtx = await loadCopyCheckContext(store);
-        const copyIssues = screenCopyIssues(args.screen, copyCtx);
+        const copyIssues = screenCopyIssues(validatedScreen, copyCtx);
         const errors = copyIssues.filter(
           (i) => i.severity === "error"
         ).length;
         const warnings = copyIssues.filter(
           (i) => i.severity === "warning"
         ).length;
-        const summary = `Screen "${args.screen.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
-        return formatResult(summary, {
+        const summary = `Screen "${validatedScreen.id}" upserted: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`;
+        return await finalizeWriteWithState(designState, lockCheck.preWrite, summary, {
           ok: errors === 0,
-          screen: args.screen,
+          screen: validatedScreen,
           issues: copyIssues,
         });
       } catch (err: unknown) {
@@ -2212,6 +2351,13 @@ export function createServer({
           }
         }
 
+        const lockCheck = await checkLocksBeforeWrite(designState, {
+          [`screens/${args.id}.json`]: null,
+        });
+        if (lockCheck.blocked) {
+          return lockCheck.response;
+        }
+
         const removed = await store.removeScreen(args.id);
         if (!removed) {
           return formatError(
@@ -2219,10 +2365,15 @@ export function createServer({
           );
         }
 
-        return formatResult(`Screen "${args.id}" removed.`, {
-          id: args.id,
-          removed: true,
-        });
+        return await finalizeWriteWithState(
+          designState,
+          lockCheck.preWrite,
+          `Screen "${args.id}" removed.`,
+          {
+            id: args.id,
+            removed: true,
+          }
+        );
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to remove screen: ${message}`);
@@ -2812,6 +2963,15 @@ export function createServer({
           }
         }
 
+        let stateError: string | undefined;
+        if (args.gate !== "icon-license") {
+          try {
+            await designState.markGateInReview(args.gate);
+          } catch (err: unknown) {
+            stateError = err instanceof Error ? err.message : String(err);
+          }
+        }
+
         const timeoutMs = (args.timeoutSeconds ?? 50) * 1000;
         const result = await reviews.awaitReview(args.gate, timeoutMs, subjectHash);
 
@@ -2824,12 +2984,22 @@ export function createServer({
             reviewId: result.reviewId,
             canvasUrl,
             instruction: `Review still open at ${canvasUrl}. Call await_review again with the same gate.`,
+            ...(stateError !== undefined ? { stateError } : {}),
           });
         }
 
         const review = result.review;
         const comments = result.comments;
         const isChanges = review.decision === "changes";
+
+        let approvedNodes: string[] | undefined;
+        if (args.gate !== "icon-license" && review.decision === "approved") {
+          try {
+            approvedNodes = await designState.approveGate(args.gate);
+          } catch (err: unknown) {
+            stateError = err instanceof Error ? err.message : String(err);
+          }
+        }
 
         const summary = isChanges
           ? `Review submitted: changes requested. Address each comment, reply with reply_comment, then call await_review again.`
@@ -2841,6 +3011,8 @@ export function createServer({
           decision: review.decision,
           review,
           comments,
+          ...(approvedNodes !== undefined ? { approvedNodes } : {}),
+          ...(stateError !== undefined ? { stateError } : {}),
           ...(isChanges
             ? {
                 instruction:
@@ -3195,6 +3367,277 @@ export function createServer({
         }
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Render check failed: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "checkpoint",
+    {
+      title: "Create Checkpoint",
+      description:
+        'Snapshot every design JSON file (tokens, components, screens, comments, guardrails, art direction, state) under design/.history. Call before risky changes or when the user wants a restore point.\nExample: {"label": "Before accent color change"}',
+      inputSchema: {
+        label: z.string().min(1).describe("Label describing this restore point"),
+      },
+    },
+    async (args) => {
+      try {
+        const { manifest, unchanged } = await history.checkpoint({
+          label: args.label,
+          reason: "manual",
+        });
+        const filesCount = Object.keys(manifest.files).length;
+        const referencesCount = manifest.references.length;
+        const summary = unchanged
+          ? `Checkpoint ${manifest.id} already matches the design (no changes).`
+          : `Checkpoint ${manifest.id} saved (${filesCount} file${filesCount === 1 ? "" : "s"}).`;
+        return formatResult(summary, {
+          id: manifest.id,
+          files: filesCount,
+          references: referencesCount,
+          unchanged,
+          createdAt: manifest.createdAt,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to create checkpoint: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "rollback",
+    {
+      title: "Rollback to Checkpoint",
+      description:
+        'Restore tracked design files from a checkpoint (never restores state.json). Takes a safety checkpoint first. Refuses if the restore touches locked nodes unless unlockApproved is true; unlockApproved is only passed after the user agreed to unlock the listed nodes.\nExample: {"id": "20260601T120000000Z-abcdef12", "unlockApproved": false}',
+      inputSchema: {
+        id: z.string().describe("Checkpoint ID to restore"),
+        unlockApproved: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "Only pass true after the user agreed to unlock the listed locked nodes"
+          ),
+      },
+    },
+    async (args) => {
+      try {
+        await history.read(args.id);
+        const snapshotFiles = await history.readFiles(args.id);
+        const impact = await designState.impactOfFilesSnapshot(snapshotFiles);
+        const refusal = designState.lockedRefusal(impact);
+        let unlocked: string[] = [];
+        if (refusal) {
+          if (args.unlockApproved !== true) {
+            return lockedRefusalError(refusal, impact.lockedImpact);
+          }
+          const unlockRes = await designState.unlock(impact.lockedImpact);
+          unlocked = unlockRes.ids;
+        }
+
+        const safety = await history.checkpoint({
+          reason: "auto-before-rollback",
+          label: `rollback to ${args.id}`,
+        });
+        const plan = await history.restore(args.id, { exclude: ["state.json"] });
+
+        let stale: string[] = [];
+        let stateError: string | undefined;
+        try {
+          const synced = await designState.sync();
+          stale = synced.stale;
+        } catch (err: unknown) {
+          stateError = err instanceof Error ? err.message : String(err);
+        }
+
+        const lines = [
+          `Rolled back to checkpoint ${args.id} (${plan.write.length} written, ${plan.remove.length} removed). Safety checkpoint: ${safety.manifest.id}.`,
+        ];
+        if (unlocked.length > 0) {
+          lines.push(`Unlocked: ${unlocked.join(", ")}.`);
+        }
+        if (stale.length > 0) {
+          lines.push(`Now stale (upstream changed): ${stale.join(", ")}`);
+        }
+
+        return formatResult(lines.join("\n"), {
+          restoredFrom: args.id,
+          safetyCheckpoint: safety.manifest.id,
+          written: plan.write,
+          removed: plan.remove,
+          unlocked,
+          stale,
+          ...(stateError !== undefined ? { stateError } : {}),
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "scope_lock",
+    {
+      title: "Manage Scope Locks",
+      description:
+        'Lock approved work the user wants protected (node ids such as component:button, screen:home, section:home#hero, tokens:color.accent; screen:ID includes its sections). Only lock or unlock when the user asks. Locked nodes, and anything upstream of them, refuse edits from tokens_set, component_upsert, component_remove, screen_upsert and screen_remove.\nExample: {"action": "lock", "ids": ["component:button"], "reason": "User approved button"}',
+      inputSchema: {
+        action: z
+          .enum(["lock", "unlock", "list"])
+          .describe("Action to perform: lock, unlock, or list"),
+        ids: z
+          .array(z.string())
+          .optional()
+          .describe("Node IDs to lock or unlock"),
+        reason: z
+          .string()
+          .optional()
+          .describe("Reason for locking (required when action is lock)"),
+      },
+    },
+    async (args) => {
+      try {
+        if (args.action === "list") {
+          const nodes = await designState.nodes();
+          const counts: Record<string, number> = {};
+          for (const node of nodes) {
+            counts[node.state] = (counts[node.state] ?? 0) + 1;
+          }
+          const parts = Object.entries(counts)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([state, count]) => `${state}: ${count}`);
+          const summary =
+            nodes.length === 0
+              ? "No design nodes found."
+              : `${nodes.length} node${nodes.length === 1 ? "" : "s"} (${parts.join(", ")}).`;
+          return formatResult(summary, {
+            nodes,
+            counts,
+          });
+        }
+
+        if (!args.ids || args.ids.length === 0) {
+          return formatError(
+            `Cannot ${args.action} nodes: "ids" must be a non-empty array.`,
+            [],
+            `Provide non-empty "ids" when calling scope_lock with action "${args.action}".`
+          );
+        }
+
+        if (args.action === "lock") {
+          const reason = args.reason?.trim();
+          if (!reason) {
+            return formatError(
+              'Cannot lock nodes: "reason" is required.',
+              [],
+              'Provide a non-empty "reason" when calling scope_lock with action "lock".'
+            );
+          }
+          const result = await designState.lock(args.ids, reason, "user");
+          return formatResult(
+            `Locked ${result.ids.length} node${result.ids.length === 1 ? "" : "s"}: ${result.ids.join(", ")} (checkpoint ${result.checkpointId}).`,
+            {
+              action: "lock",
+              ids: result.ids,
+              checkpointId: result.checkpointId,
+            }
+          );
+        }
+
+        const result = await designState.unlock(args.ids);
+        return formatResult(
+          `Unlocked ${result.ids.length} node${result.ids.length === 1 ? "" : "s"}: ${result.ids.join(", ")} (checkpoint ${result.checkpointId}).`,
+          {
+            action: "unlock",
+            ids: result.ids,
+            checkpointId: result.checkpointId,
+          }
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "diff_iterations",
+    {
+      title: "Diff Design Iterations",
+      description:
+        'Compare two checkpoints (or a checkpoint against current) across files, token groups, and design graph nodes.\nExample: {"from": "20260601T120000000Z-abcdef12", "to": "current"}',
+      inputSchema: {
+        from: z.string().describe('Source checkpoint ID (or "current")'),
+        to: z
+          .string()
+          .optional()
+          .default("current")
+          .describe('Target checkpoint ID or "current" (default "current")'),
+      },
+    },
+    async (args) => {
+      try {
+        const toId = args.to ?? "current";
+        const [fileDiff, fromFiles, toFiles] = await Promise.all([
+          history.diff(args.from, toId),
+          history.readFiles(args.from),
+          history.readFiles(toId),
+        ]);
+        const fromGraph = designState.graphFor(fromFiles);
+        const toGraph = designState.graphFor(toFiles);
+
+        const addedNodes: string[] = [];
+        const removedNodes: string[] = [];
+        const changedNodes: string[] = [];
+
+        for (const [id, toNode] of Object.entries(toGraph.nodes)) {
+          const fromNode = fromGraph.nodes[id];
+          if (!fromNode) {
+            addedNodes.push(id);
+          } else if (fromNode.hash !== toNode.hash) {
+            changedNodes.push(id);
+          }
+        }
+        for (const id of Object.keys(fromGraph.nodes)) {
+          if (!Object.hasOwn(toGraph.nodes, id)) {
+            removedNodes.push(id);
+          }
+        }
+
+        addedNodes.sort();
+        removedNodes.sort();
+        changedNodes.sort();
+
+        const fileChangeCount =
+          fileDiff.added.length +
+          fileDiff.changed.length +
+          fileDiff.removed.length;
+        const nodeChangeCount =
+          addedNodes.length + changedNodes.length + removedNodes.length;
+        const summary = `Diff ${args.from} -> ${toId}: ${fileChangeCount} file${fileChangeCount === 1 ? "" : "s"} changed (${fileDiff.added.length} added, ${fileDiff.changed.length} changed, ${fileDiff.removed.length} removed); ${nodeChangeCount} node${nodeChangeCount === 1 ? "" : "s"} changed (${addedNodes.length} added, ${changedNodes.length} changed, ${removedNodes.length} removed).`;
+
+        return formatResult(summary, {
+          from: args.from,
+          to: toId,
+          files: {
+            added: fileDiff.added,
+            removed: fileDiff.removed,
+            changed: fileDiff.changed,
+          },
+          tokens: fileDiff.tokens,
+          nodes: {
+            added: addedNodes,
+            removed: removedNodes,
+            changed: changedNodes,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
       }
     }
   );
