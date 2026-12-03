@@ -8,6 +8,7 @@ import type {
 import { flattenTokens, getDarkModeValue, resolveDarkMode } from "./schema.js";
 import { strictest } from "./platforms.js";
 import { gamutMapOklch, oklchToRgb, parseCssColor } from "./color/oklch.js";
+import { colorFormatTokenIssues } from "./color/format.js";
 import { colorTokenIssues } from "./color/token-checks.js";
 
 const MIN_FONT_SIZE_PX = 12;
@@ -658,6 +659,7 @@ export function validateTokens(
     });
   }
 
+  issues.push(...colorFormatTokenIssues(flattened));
   issues.push(...colorTokenIssues(flattened, tokenMap));
 
   const ok = issues.every((i) => i.severity !== "error");
