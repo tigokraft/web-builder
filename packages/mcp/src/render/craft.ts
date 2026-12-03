@@ -395,6 +395,7 @@ export function collectCraftFindings(): CraftFindings {
     hasVisibleBorder: boolean;
     hasAtLeast1PxVisibleBorder: boolean;
     hasTopOrBottomVisibleBorder: boolean;
+    visibleSideCount: number;
   }
 
   function inspectBorders(style: CSSStyleDeclaration): BorderSummary {
@@ -415,6 +416,7 @@ export function collectCraftFindings(): CraftFindings {
     let hasVisibleBorder = false;
     let hasAtLeast1PxVisibleBorder = false;
     let hasTopOrBottomVisibleBorder = false;
+    let visibleSideCount = 0;
 
     for (let i = 0; i < 4; i++) {
       const entry = rawSides[i];
@@ -426,6 +428,7 @@ export function collectCraftFindings(): CraftFindings {
         const parsed = parseColor(bColorStr);
         if (parsed !== null && parsed.alpha > 0) {
           hasVisibleBorder = true;
+          visibleSideCount++;
           if (w >= 1) {
             hasAtLeast1PxVisibleBorder = true;
           }
@@ -447,6 +450,7 @@ export function collectCraftFindings(): CraftFindings {
       hasVisibleBorder,
       hasAtLeast1PxVisibleBorder,
       hasTopOrBottomVisibleBorder,
+      visibleSideCount,
     };
   }
 
@@ -553,11 +557,12 @@ export function collectCraftFindings(): CraftFindings {
           hasVisibleBorder: false,
           hasAtLeast1PxVisibleBorder: false,
           hasTopOrBottomVisibleBorder: false,
+          visibleSideCount: 0,
         };
     const shadow = style ? parseShadow(style.boxShadow) : null;
     const isSurface =
       (fillL !== null && Math.abs(fillL - parentFillL) >= 0.02) ||
-      borders.hasAtLeast1PxVisibleBorder ||
+      (borders.hasAtLeast1PxVisibleBorder && borders.visibleSideCount >= 3) ||
       (shadow !== null && shadow.blur >= 4 && shadow.alpha > 0);
     const data: SurfaceData = {
       fillL,
@@ -593,11 +598,33 @@ export function collectCraftFindings(): CraftFindings {
   }
 
   function computeChildSpacing(
+    style: CSSStyleDeclaration,
     children: Element[],
     vertical: boolean
   ): number | null {
     if (children.length < 2) {
       return null;
+    }
+    const d = style.display;
+    const isFlex = d === "flex" || d === "inline-flex";
+    const isGrid = d === "grid" || d === "inline-grid";
+    const isDistributed = (val: string): boolean => {
+      const norm = val.trim().toLowerCase();
+      return (
+        norm === "space-between" ||
+        norm === "space-around" ||
+        norm === "space-evenly"
+      );
+    };
+    if (
+      (isFlex && isDistributed(style.justifyContent)) ||
+      (isGrid && !vertical && isDistributed(style.justifyContent)) ||
+      (isGrid && vertical && isDistributed(style.alignContent))
+    ) {
+      const declaredGap = vertical
+        ? parsePx(style.rowGap)
+        : parsePx(style.columnGap);
+      return declaredGap > 0 ? roundHalf(declaredGap) : null;
     }
     const rects: DOMRect[] = [];
     for (const child of children) {
@@ -1254,7 +1281,11 @@ export function collectCraftFindings(): CraftFindings {
       display: style.display,
       flexDirection: style.flexDirection,
       childCount,
-      childSpacing: computeChildSpacing(visChildren, isVerticalStack(style)),
+      childSpacing: computeChildSpacing(
+        style,
+        visChildren,
+        isVerticalStack(style)
+      ),
       childrenAreSurfaces,
       radius,
       border: surface.borders.widths,
