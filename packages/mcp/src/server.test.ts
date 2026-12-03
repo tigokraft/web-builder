@@ -213,6 +213,14 @@ describe("design-agent MCP server", () => {
     expect(library).toContain("fluent-2.curveAccelerateMax");
   });
 
+  it("icons_animate returns CSS with its reduced-motion block", async () => {
+    const res = await client.callTool({ name: "icons_animate", arguments: { pattern: "menu-close", selector: ".nav-toggle svg" } });
+    const text = ((res.content as Array<{ text: string }>)[0]?.text ?? "");
+    expect(text).toContain("menu-close: A menu icon that turns into close when the menu opens. 250ms, 1 cycle.");
+    expect(text).toContain("[aria-expanded=\\\"true\\\"] .nav-toggle svg .line-top");
+    expect(text).toContain("prefers-reduced-motion: reduce");
+  });
+
   it("listTools contains all tool names", async () => {
     const listResult = await client.listTools();
     const toolNames = listResult.tools.map((t) => t.name);
@@ -244,6 +252,7 @@ describe("design-agent MCP server", () => {
       "icons_set",
       "icons_add",
       "icons_create",
+      "icons_animate",
       "logos_search",
       "logos_add",
       "checkpoint",
@@ -2448,7 +2457,7 @@ describe("design-agent MCP server", () => {
   describe("tool argument aliases and examples", () => {
     it("each registered tool description ends with Example: followed by a valid JSON argument object", async () => {
       const listResult = await client.listTools();
-      expect(listResult.tools.length).toBe(42);
+      expect(listResult.tools.length).toBe(43);
       for (const tool of listResult.tools) {
         expect(tool.description).toBeDefined();
         const lines = tool.description?.trim().split("\n") ?? [];

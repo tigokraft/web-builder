@@ -35,6 +35,8 @@ import {
   allowedLandingOptions,
   CURVE_SOURCES,
   describeEasing,
+  ICON_ANIMATION_PATTERNS,
+  iconAnimation,
   IconShapeSchema,
   motionFromWords,
   REFERENCE_CURVES,
@@ -1947,6 +1949,23 @@ export function createServer({
 
   // Logos: brand and tool marks, never drawn, never counted as icons.
   const logoToolDeps = { store, loadLogos: loadLogoSet };
+
+  server.registerTool(
+    "icons_animate",
+    {
+      title: "Animate Icon",
+      description:
+        'CSS for a common icon animation, to paste into the screen or component styles. Patterns: draw (stroke drawing to confirm an action), pop (tactile press feedback), spin (indeterminate loading), pulse (live or loading status), bounce and wiggle (attention cues that settle after 1 to 3 cycles), toggle-rotate (chevron following aria-expanded), swap (crossfade one icon into another, such as copy into check), menu-close (three lines into a close mark). Each animates only transform, opacity or stroke-dashoffset, keeps scale uniform, rotates parts around their own box (transform-box: fill-box), takes timing from the motion library (feedback 150 to 250ms, state changes 200 to 300ms, loops 1 to 2s per cycle) and includes its prefers-reduced-motion block. Returns css, the markup it expects and how it is triggered. Only spin and pulse loop; render_check flags endless loops on other icons (icon-anim-loop).\nExample: {"pattern": "swap", "selector": ".copy-button .icon-swap"}',
+      inputSchema: {
+        pattern: z.enum(ICON_ANIMATION_PATTERNS).describe("The animation pattern"),
+        selector: z.string().min(1).optional().describe("Selector of the icon's <svg> (wrapper for swap); defaults to .icon-<pattern>"),
+      },
+    },
+    async (args) => {
+      const anim = iconAnimation({ pattern: args.pattern, ...(args.selector ? { selector: args.selector } : {}) });
+      return formatResult(`${anim.pattern}: ${anim.use} ${anim.durationMs}ms, ${anim.iterations === null ? "loops" : `${anim.iterations} cycle${anim.iterations === 1 ? "" : "s"}`}.`, anim);
+    }
+  );
 
   server.registerTool(
     "logos_search",
