@@ -4,10 +4,12 @@ import * as path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type {
+  ArtDirectionFile,
   ComponentsFile,
   CatalogFile,
   CopyIssue,
   Critique,
+  DecisionRecord,
   FontClass,
   FontPick,
   FontRecord,
@@ -26,6 +28,7 @@ import type {
   Stage,
   StateFile,
   TokensFile,
+  TraitSet,
 } from "@design-agent/rules";
 import {
   allowedLandingOptions,
@@ -36,6 +39,8 @@ import {
   CustomSetSpecSchema,
   CustomizeOperationsSchema,
   dealLanding,
+  DecisionRecordSchema,
+  diversityGate,
   bodyTextWeight,
   FontClassSchema,
   FontRoleSchema,
@@ -43,12 +48,14 @@ import {
   GuardrailsFileSchema,
   InspirationKindSchema,
   LANDING_PART_NAMES,
+  mergeBranchTraits,
   partOptions,
   PlatformSchema,
   resolveArtDirection,
   ReviewGateSchema,
   StageSchema,
   TokensFileSchema,
+  TRAIT_SETS,
   getFontCatalog,
   rankPairs,
   scorePair,
@@ -62,7 +69,7 @@ import {
 import type { PairingBrief, PairingFont, UploadRecord } from "@design-agent/rules";
 import { type ExportFormat, exportTokens } from "./export.js";
 import type { ReviewService } from "./reviews.js";
-import { type DesignStore, ScreenSchema } from "./storage.js";
+import { BranchMetaSchema, type DesignBranch, type DesignStore, ScreenSchema } from "./storage.js";
 import {
   componentCopyIssues,
   loadCopyCheckContext,
@@ -185,6 +192,36 @@ function lockedRefusalError(refusal: string, lockedIds: readonly string[]) {
     message: `Node "${id}" is locked.`,
   }));
   return formatError(refusal, issues, hint);
+}
+
+function makeDdrId(nowIso: string): string {
+  const stamp = nowIso.replace(/[-:.]/g, "");
+  const hex = crypto.randomBytes(3).toString("hex");
+  return `ddr-${stamp}-${hex}`;
+}
+
+function validateDecisionRecord(
+  input: unknown
+):
+  | { ok: true; record: DecisionRecord }
+  | { ok: false; response: ReturnType<typeof formatError> } {
+  const parsed = DecisionRecordSchema.safeParse(input);
+  if (parsed.success) {
+    return { ok: true, record: parsed.data };
+  }
+  const details = parsed.error.issues
+    .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+    .join(", ");
+  const issues = parsed.error.issues.map((issue) => ({
+    rule: "invalid-ddr",
+    severity: "error" as const,
+    path: issue.path.join(".") || "(root)",
+    message: issue.message,
+  }));
+  return {
+    ok: false,
+    response: formatError(`Invalid decision record: ${details}`, issues),
+  };
 }
 
 interface PreWriteState {
@@ -3039,8 +3076,21 @@ export function createServer({
     async () => {
       try {
         const feedback = await reviews.getFeedback();
-        const summary = `Feedback retrieved: ${feedback.unsent.length} unsent comment${feedback.unsent.length === 1 ? "" : "s"}, ${feedback.open.length} open comment${feedback.open.length === 1 ? "" : "s"}.`;
-        return formatResult(summary, feedback);
+        const {
+          do: doCount,
+          try: tryCount,
+          consider: considerCount,
+          untriaged,
+        } = feedback.triageCounts;
+        const lines = [
+          `Feedback retrieved: ${feedback.unsent.length} unsent comment${feedback.unsent.length === 1 ? "" : "s"}, ${feedback.open.length} open comment${feedback.open.length === 1 ? "" : "s"}.`,
+        ];
+        if (doCount + tryCount + considerCount > 0) {
+          lines.push(
+            `Triage: ${doCount} do, ${tryCount} try, ${considerCount} consider, ${untriaged} untriaged.`
+          );
+        }
+        return formatResult(lines.join("\n"), feedback);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(`Failed to get feedback: ${message}`);
@@ -4118,6 +4168,568 @@ export function createServer({
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "branch_fork",
+    {
+      title: "Fork Design Branches",
+      description:
+        'Fork 2 to 3 divergent design branches (full token files plus optional art direction) under design/branches/ID/ for user comparison in the canvas Branches view. Enforces the Vendi diversity gate (0.70 * N) and runs Verbalized Sampling checks and token validation without touching tokens.json.\nExample: {"branches": [{"id": "editorial", "label": "Editorial", "rationale": "Warm serif direction", "probability": 0.6, "tokens": {"color": {"accent": {"$value": "#b91c1c", "$type": "color"}}}}, {"id": "swiss", "label": "Swiss", "rationale": "Crisp high-contrast grid", "probability": 0.2, "tokens": {"color": {"accent": {"$value": "#1d4ed8", "$type": "color"}}}}]}',
+      inputSchema: {
+        branches: z
+          .array(
+            z.object({
+              id: BranchMetaSchema.shape.id.describe(
+                "Branch identifier (1-40 lowercase letters, digits, or dashes)"
+              ),
+              label: BranchMetaSchema.shape.label.describe("Human-readable direction label"),
+              rationale: BranchMetaSchema.shape.rationale.describe(
+                "Why this direction exists and what aesthetic thesis it tests"
+              ),
+              probability: BranchMetaSchema.shape.probability.describe(
+                "Verbalized Sampling probability (0 to 1) that a typical designer would propose this direction"
+              ),
+              tokens: TokensFileSchema.describe("Full W3C DTCG token tree for this branch"),
+              artDirection: ArtDirectionFileSchema.optional().describe(
+                "Optional art direction programme for this branch"
+              ),
+            })
+          )
+          .min(2)
+          .max(3)
+          .describe("Two or three distinct design branches"),
+        replace: z
+          .boolean()
+          .optional()
+          .describe("Set true to replace existing branches (default false)"),
+      },
+    },
+    async (args) => {
+      try {
+        const existingBranches = await store.readBranches();
+        if (existingBranches.length > 0 && args.replace !== true) {
+          const existingIds = existingBranches.map((b) => b.meta.id).join(", ");
+          return formatError(
+            `Cannot fork branches: existing branches already exist (${existingIds}). Pass replace: true to overwrite them.`,
+            existingBranches.map((b) => ({
+              rule: "branches-exist",
+              severity: "error" as const,
+              path: `branches.${b.meta.id}`,
+              message: `Branch "${b.meta.id}" already exists.`,
+            })),
+            "Pass replace: true or discard existing branches with branch_discard first."
+          );
+        }
+
+        const seenIds = new Set<string>();
+        const duplicateIds = new Set<string>();
+        for (const branch of args.branches) {
+          if (seenIds.has(branch.id)) {
+            duplicateIds.add(branch.id);
+          }
+          seenIds.add(branch.id);
+        }
+        if (duplicateIds.size > 0) {
+          const dups = [...duplicateIds].join(", ");
+          return formatError(
+            `Cannot fork branches: duplicate branch id(s): ${dups}.`,
+            [...duplicateIds].map((id) => ({
+              rule: "duplicate-branch-id",
+              severity: "error" as const,
+              path: `branches.${id}`,
+              message: `Duplicate branch id "${id}".`,
+            }))
+          );
+        }
+
+        const gate = diversityGate(
+          args.branches.map((b) => ({ id: b.id, tokens: b.tokens })),
+          0.7
+        );
+
+        if (!gate.ok) {
+          const hint =
+            "Push the named traits apart (different accent hue or chroma, type scale, radius or density) and fork again.";
+          const similarPairs = gate.pairs.filter((p) => p.kernel > 0.5);
+          const issues =
+            similarPairs.length > 0
+              ? similarPairs.map((p) => ({
+                  rule: "branch-diversity",
+                  severity: "error" as const,
+                  path: `branches.${p.ids.join(",")}`,
+                  message: `Pair (${p.ids[0]}, ${p.ids[1]}) has similarity ${p.kernel.toFixed(2)} (> 0.50); closest traits: ${p.closestTraits.join(", ")}.`,
+                }))
+              : [
+                  {
+                    rule: "branch-diversity",
+                    severity: "error" as const,
+                    path: "branches",
+                    message: `Vendi diversity score ${gate.score.toFixed(2)} is below threshold ${gate.threshold.toFixed(2)}.`,
+                  },
+                ];
+          return formatError(
+            `Refused: branch directions fail diversity gate (score ${gate.score.toFixed(2)} < threshold ${gate.threshold.toFixed(2)}).`,
+            issues,
+            hint
+          );
+        }
+
+        const warnings: Array<{
+          rule: string;
+          severity: "warning";
+          path: string;
+          message: string;
+        }> = [];
+        const probSum = args.branches.reduce((sum, b) => sum + b.probability, 0);
+        if (probSum > 1.01) {
+          warnings.push({
+            rule: "branch-probability-sum",
+            severity: "warning",
+            path: "branches",
+            message: `Branch probabilities sum to ${probSum.toFixed(2)} (> 1.01).`,
+          });
+        }
+        if (!args.branches.some((b) => b.probability <= 0.25)) {
+          warnings.push({
+            rule: "branch-no-tail",
+            severity: "warning",
+            path: "branches",
+            message:
+              "No direction has probability at or below 0.25: add a low-probability tail direction.",
+          });
+        }
+
+        const project = await store.readProject();
+        const platforms = project?.platforms ?? ["web"];
+        const branchSummaries = args.branches.map((b) => {
+          const val = validateTokens(b.tokens, platforms);
+          const errors = val.issues.filter((i) => i.severity === "error").length;
+          const warnCount = val.issues.filter((i) => i.severity === "warning").length;
+          return {
+            id: b.id,
+            label: b.label,
+            probability: b.probability,
+            errors,
+            warnings: warnCount,
+          };
+        });
+
+        if (args.replace === true) {
+          await store.removeAllBranches();
+        }
+
+        const now = new Date().toISOString();
+        for (const b of args.branches) {
+          const record: DesignBranch = {
+            meta: {
+              id: b.id,
+              label: b.label,
+              rationale: b.rationale,
+              probability: b.probability,
+              createdAt: now,
+              base: "current",
+            },
+            tokens: b.tokens,
+            artDirection: b.artDirection ?? null,
+          };
+          await store.writeBranch(record);
+        }
+
+        const pairs = gate.pairs.map((p) => ({
+          ids: p.ids,
+          distance: p.overall,
+          similarity: p.kernel,
+          closestTraits: p.closestTraits,
+        }));
+
+        const summary = `Forked ${args.branches.length} branches (diversity score ${gate.score.toFixed(2)} vs threshold ${gate.threshold.toFixed(2)}). Open the canvas Branches view and ask the user which traits to take from which branch.`;
+
+        return formatResult(summary, {
+          branches: branchSummaries,
+          diversity: {
+            score: gate.score,
+            threshold: gate.threshold,
+            pairs,
+          },
+          warnings,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to fork branches: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "branch_merge",
+    {
+      title: "Merge Design Branches",
+      description:
+        'Pick trait sets (color, typography, spacing_grid, surface_shape, motion) from forked branches or "base", run post-merge recoupling, write tokens.json (and optional art-direction.json), checkpoint, record a Design Decision Record (DDR), remove branches unless keepBranches is true, and sync design state.\nExample: {"picks": {"color": "editorial", "typography": "swiss"}, "ddr": {"title": "Hybrid token merge", "context": "Combined warm palette with crisp type", "decision": "Take color from editorial and typography from swiss", "alternatives": [{"option": "Pure editorial", "whyRejected": "Display scale too large for dense tables"}, {"option": "Pure swiss", "whyRejected": "Cool blue palette felt too clinical"}]}}',
+      inputSchema: {
+        picks: z
+          .object({
+            color: z.string().min(1).optional(),
+            typography: z.string().min(1).optional(),
+            spacing_grid: z.string().min(1).optional(),
+            surface_shape: z.string().min(1).optional(),
+            motion: z.string().min(1).optional(),
+          })
+          .describe(
+            'Partial map of trait set (color, typography, spacing_grid, surface_shape, motion) to branch id or "base" (at least one required)'
+          ),
+        artDirectionFrom: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional branch ID whose art-direction.json should be applied"),
+        ddr: z
+          .object({
+            title: z.string().describe("Decision title"),
+            context: z.string().describe("Decision context"),
+            decision: z.string().describe("Chosen decision"),
+            alternatives: z
+              .array(
+                z.object({
+                  option: z.string(),
+                  whyRejected: z.string(),
+                })
+              )
+              .describe("At least 2 rejected alternatives with reasons"),
+            consequences: z
+              .array(z.string())
+              .optional()
+              .describe("Optional consequences"),
+          })
+          .describe("Design Decision Record capturing rejected alternatives"),
+        keepBranches: z
+          .boolean()
+          .optional()
+          .describe("Set true to keep branches on disk after merging (default false)"),
+        unlockApproved: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Only pass true after the user agreed to unlock locked nodes"),
+      },
+    },
+    async (args) => {
+      try {
+        const picks: Partial<Record<TraitSet, string>> = {};
+        for (const trait of TRAIT_SETS) {
+          const val = args.picks[trait];
+          if (val !== undefined) {
+            picks[trait] = val;
+          }
+        }
+        if (Object.keys(picks).length === 0) {
+          return formatError(
+            "Cannot merge branches: at least one trait pick is required.",
+            [],
+            "Provide at least one trait pick in picks (color, typography, spacing_grid, surface_shape, motion)."
+          );
+        }
+
+        const now = new Date().toISOString();
+        const ddrId = makeDdrId(now);
+        const draftDdr = validateDecisionRecord({
+          id: ddrId,
+          title: args.ddr.title,
+          context: args.ddr.context,
+          decision: args.ddr.decision,
+          alternatives: args.ddr.alternatives,
+          ...(args.ddr.consequences !== undefined
+            ? { consequences: args.ddr.consequences }
+            : {}),
+          nodes: [],
+          commentIds: [],
+          status: "accepted",
+          createdAt: now,
+        });
+        if (!draftDdr.ok) {
+          return draftDdr.response;
+        }
+
+        const allBranches = await store.readBranches();
+        const branchMap = new Map<string, DesignBranch>();
+        const branchTokensById: Record<string, TokensFile> = {};
+        for (const b of allBranches) {
+          branchMap.set(b.meta.id, b);
+          branchTokensById[b.meta.id] = b.tokens;
+        }
+
+        const unknownIds = new Set<string>();
+        for (const trait of TRAIT_SETS) {
+          const pick = picks[trait];
+          if (pick !== undefined && pick !== "base" && !branchMap.has(pick)) {
+            unknownIds.add(pick);
+          }
+        }
+        if (
+          args.artDirectionFrom !== undefined &&
+          !branchMap.has(args.artDirectionFrom)
+        ) {
+          unknownIds.add(args.artDirectionFrom);
+        }
+        if (unknownIds.size > 0) {
+          const names = [...unknownIds].sort().join(", ");
+          return formatError(`Unknown branch id(s): ${names}`);
+        }
+
+        const baseTokens = (await store.readTokens()) ?? {};
+        const merged = mergeBranchTraits({
+          base: baseTokens,
+          branches: branchTokensById,
+          picks,
+        });
+
+        const parsedTokens = TokensFileSchema.safeParse(merged.tokens);
+        if (!parsedTokens.success) {
+          const details = parsedTokens.error.issues
+            .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+            .join(", ");
+          return formatError(`Invalid merged tokens: ${details}`);
+        }
+
+        const overrides: Record<string, string | null> = {
+          "tokens.json": JSON.stringify(parsedTokens.data, null, 2) + "\n",
+        };
+        let nextArtDirection: ArtDirectionFile | null = null;
+        if (args.artDirectionFrom !== undefined) {
+          const adBranch = branchMap.get(args.artDirectionFrom);
+          if (adBranch?.artDirection) {
+            nextArtDirection = adBranch.artDirection;
+            overrides["art-direction.json"] =
+              JSON.stringify(nextArtDirection, null, 2) + "\n";
+          }
+        }
+
+        const impact = await designState.impactOf(overrides);
+        const finalDdr = validateDecisionRecord({
+          id: ddrId,
+          title: args.ddr.title,
+          context: args.ddr.context,
+          decision: args.ddr.decision,
+          alternatives: args.ddr.alternatives,
+          ...(args.ddr.consequences !== undefined
+            ? { consequences: args.ddr.consequences }
+            : {}),
+          nodes: impact.changed,
+          commentIds: [],
+          status: "accepted",
+          createdAt: now,
+        });
+        if (!finalDdr.ok) {
+          return finalDdr.response;
+        }
+
+        const refusal = designState.lockedRefusal(impact);
+        let unlocked: string[] = [];
+        if (refusal) {
+          if (args.unlockApproved !== true) {
+            return lockedRefusalError(refusal, impact.lockedImpact);
+          }
+          const unlockRes = await designState.unlock(impact.lockedImpact);
+          unlocked = unlockRes.ids;
+        }
+
+        const cp = await history.checkpoint({
+          reason: "auto-before-patch",
+          label: "branch_merge",
+        });
+
+        await store.writeTokens(parsedTokens.data);
+        if (nextArtDirection !== null) {
+          await store.writeArtDirection(nextArtDirection);
+        }
+        await store.addDecision(finalDdr.record);
+        if (args.keepBranches !== true) {
+          await store.removeAllBranches();
+        }
+        const synced = await designState.sync();
+
+        const pickList = Object.entries(picks)
+          .map(([trait, src]) => `${trait}=${src}`)
+          .join(", ");
+        const adjCount = merged.report.adjustments.length;
+        const unresCount = merged.report.unresolved.length;
+        const summaryLines = [
+          `Merged branch traits (${pickList}); ${adjCount} adjustment${adjCount === 1 ? "" : "s"}, ${unresCount} unresolved. Recorded decision ${finalDdr.record.id} (checkpoint ${cp.manifest.id}).`,
+        ];
+        if (synced.stale.length > 0) {
+          summaryLines.push(
+            `Now stale (upstream changed): ${synced.stale.join(", ")}`
+          );
+        }
+
+        return formatResult(summaryLines.join("\n"), {
+          sources: merged.report.sources,
+          adjustments: merged.report.adjustments,
+          unresolved: merged.report.unresolved,
+          decisionId: finalDdr.record.id,
+          checkpointId: cp.manifest.id,
+          changed: impact.changed,
+          unlocked,
+          state: {
+            stale: synced.stale,
+            lockedStale: synced.lockedStale,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to merge branches: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "branch_discard",
+    {
+      title: "Discard Design Branches",
+      description:
+        'Discard forked branches under design/branches/. Pass ids to remove specific branches, or omit ids to remove all branches. Reports removed and unknown IDs.\nExample: {"ids": ["editorial"]}',
+      inputSchema: {
+        ids: z
+          .array(BranchMetaSchema.shape.id)
+          .optional()
+          .describe("Branch IDs to remove; omit to remove all branches"),
+      },
+    },
+    async (args) => {
+      try {
+        if (args.ids === undefined) {
+          const existing = await store.readBranches();
+          const removed = existing.map((b) => b.meta.id);
+          await store.removeAllBranches();
+          const summary =
+            removed.length === 0
+              ? "No branches to discard."
+              : `Discarded all ${removed.length} branch${removed.length === 1 ? "" : "es"} (${removed.join(", ")}).`;
+          return formatResult(summary, {
+            removed,
+            unknown: [],
+          });
+        }
+
+        const uniqueIds = [...new Set(args.ids)];
+        const removed: string[] = [];
+        const unknown: string[] = [];
+        for (const id of uniqueIds) {
+          if (await store.removeBranch(id)) {
+            removed.push(id);
+          } else {
+            unknown.push(id);
+          }
+        }
+
+        const summary = `Discarded ${removed.length} branch${removed.length === 1 ? "" : "es"}${removed.length > 0 ? ` (${removed.join(", ")})` : ""}${unknown.length > 0 ? `; unknown: ${unknown.join(", ")}` : ""}.`;
+        return formatResult(summary, {
+          removed,
+          unknown,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to discard branches: ${message}`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "decision_record",
+    {
+      title: "Record Design Decision",
+      description:
+        'Record a design decision with at least two rejected alternatives and why each lost; call after choosing between directions, after branch exploration without merge, and when the user settles a debated trade-off.\nExample: {"title": "Primary CTA color", "context": "Need clear contrast on light cards", "decision": "Use deep cobalt #1d4ed8", "alternatives": [{"option": "Amber gold", "whyRejected": "Low contrast on white"}, {"option": "Emerald green", "whyRejected": "Reserved for success states"}]}',
+      inputSchema: {
+        title: z.string().describe("Decision title"),
+        context: z.string().describe("Context and constraints behind the decision"),
+        decision: z.string().describe("The decision made"),
+        alternatives: z
+          .array(
+            z.object({
+              option: z.string(),
+              whyRejected: z.string(),
+            })
+          )
+          .describe("At least 2 distinct rejected alternatives with why each lost"),
+        consequences: z
+          .array(z.string())
+          .optional()
+          .describe("Optional resulting consequences"),
+        nodes: z
+          .array(z.string())
+          .optional()
+          .describe("Optional affected design node IDs"),
+        commentIds: z
+          .array(z.string())
+          .optional()
+          .describe("Optional related review comment IDs"),
+        supersedes: z
+          .string()
+          .optional()
+          .describe("Optional ID of an earlier decision record superseded by this one"),
+      },
+    },
+    async (args) => {
+      try {
+        const now = new Date().toISOString();
+        const id = makeDdrId(now);
+        const validated = validateDecisionRecord({
+          id,
+          title: args.title,
+          context: args.context,
+          decision: args.decision,
+          alternatives: args.alternatives,
+          ...(args.consequences !== undefined
+            ? { consequences: args.consequences }
+            : {}),
+          ...(args.nodes !== undefined ? { nodes: args.nodes } : {}),
+          ...(args.commentIds !== undefined
+            ? { commentIds: args.commentIds }
+            : {}),
+          status: "accepted",
+          createdAt: now,
+        });
+        if (!validated.ok) {
+          return validated.response;
+        }
+
+        if (args.supersedes !== undefined) {
+          const existing = await store.readDecisions();
+          if (!existing.decisions.some((d) => d.id === args.supersedes)) {
+            return formatError(
+              `Cannot supersede unknown decision "${args.supersedes}".`,
+              [
+                {
+                  rule: "unknown-decision",
+                  severity: "error" as const,
+                  path: "supersedes",
+                  message: `Decision "${args.supersedes}" not found.`,
+                },
+              ]
+            );
+          }
+        }
+
+        await store.addDecision(validated.record);
+        if (args.supersedes !== undefined) {
+          await store.supersedeDecision(args.supersedes, validated.record.id);
+        }
+
+        const summary = `Recorded decision ${validated.record.id}: "${validated.record.title}"${args.supersedes ? ` (supersedes ${args.supersedes})` : ""}.`;
+        return formatResult(summary, {
+          id: validated.record.id,
+          decision: validated.record,
+          ...(args.supersedes !== undefined
+            ? { superseded: args.supersedes }
+            : {}),
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(`Failed to record decision: ${message}`);
       }
     }
   );
