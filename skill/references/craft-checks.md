@@ -107,6 +107,7 @@ Compiled CSS output shape: `--motion-easing-snappy: linear(0, 0.0412 4.52%, ...,
 
 - `mot-loop`: Movement (`transform`, `translate`, `rotate`, `scale`, position, `background-position`, `opacity`) on an element larger than `64x64px` that repeats forever or runs `> 5s` (`warning`) — stop it within 5s, run it once, or add a pause control [WCAG 2.2 SC 2.2.2]. Spinners and live dots (`<= 64px`) are exempt.
 - `mot-layout-property` and `mot-duration` also cover script (Web Animations API) animations: layout properties (`error`) and durations `> 1000ms` (`warning`). CSS ones stay with the parsed-CSS checks above.
+- `icon-anim-loop` and `icon-anim-origin`: endless animations on icons outside a loading context, and SVG shapes pivoting on the viewBox corner; see [icons.md](icons.md#animating-icons).
 - `mot-reduced-motion-ignored`: Movement still running with `prefers-reduced-motion: reduce` (`warning`), except status indicators — replace it with a `150–200ms` opacity crossfade or `animation: none`; script animations check `matchMedia('(prefers-reduced-motion: reduce)')` first. The static `reduced-motion` rule only checks that the block exists; this one checks it works.
 
 ## Usability

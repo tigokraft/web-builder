@@ -181,6 +181,17 @@ In a custom set every icon is drawn, so steps 1, 2 and 5 do not apply.
 
 Custom icons are saved to `design/icons/custom/<style>/<name>.svg` with `data-icon="custom:<name>"`, added to the sprite as `icon-<name>`, and listed in `design/icons.json` with their description, queries and `basedOn`. The canvas Icons board shows each one flagged for review: a keyline preview with the live area and center, every size in light and dark, and library icons beside it for comparison. The reviewer comments on an icon with target kind `icon` and the icon name. `validate` checks custom icon files again, so a file edited by hand that breaks a rule is an error.
 
+## Animating icons
+
+Get icon animation CSS from `icons_animate` instead of writing keyframes: `draw` (stroke drawing to confirm), `pop` (press feedback), `spin` and `pulse` (loading or live), `bounce` and `wiggle` (attention cues), `toggle-rotate` (chevrons), `swap` (crossfade one icon into another) and `menu-close`. Animate separate shapes with transforms, strokes with `stroke-dashoffset`, or crossfade two icons; never morph path data.
+
+| Rule | Requirement |
+| --- | --- |
+| `icon-anim-loop` (warning) | Only loading and live indicators loop (`spin`, `loading` or `live` in the name, or inside `role="progressbar"` or `aria-busy="true"`). Attention cues run 1 to 3 cycles and settle. Checked in CSS and in the rendered page. |
+| `icon-anim-duration` (warning) | Icon animations run 100 to 400ms (feedback 150 to 250, state changes 200 to 300); loading loops cycle every 600 to 3000ms (1000 to 2000 by default). Cues named `wiggle`, `bounce`, `shake` or `ring` may run longer. |
+| `icon-anim-morph` (warning) | No animated `d`: morphed paths lose their stroke weight and pixel alignment mid-way. |
+| `icon-anim-origin` (warning, rendered) | A rotating or scaling shape inside an `<svg>` sets `transform-box: fill-box` and a `transform-origin`; the default pivot is the viewBox's top-left corner. |
+
 ## Logos
 
 Brand and tool logos are not icons: they are added one at a time with `logos_search` and `logos_add`, never drawn with `icons_create` and never imitated. Use them only for integrations, tools, payment methods and partners the product really works with.

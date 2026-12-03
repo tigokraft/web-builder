@@ -323,6 +323,17 @@ Instead of `svg`, pass `shapes`: `circle` (`r` omitted draws the 20 keyline), `r
 }
 ```
 
+## icons_animate
+
+CSS for an icon animation pattern: `draw`, `pop`, `spin`, `pulse`, `bounce`, `wiggle`, `toggle-rotate`, `swap` or `menu-close`. `selector` targets the icon's `<svg>` (the wrapper of both icons for `swap`) and defaults to `.icon-<pattern>`. Returns `css` (with its `prefers-reduced-motion` block), `markup` the CSS expects (such as `pathLength="1"` for `draw`), `trigger`, `durationMs`, `iterations` (`null` for loops) and the `curve` it uses. Rules: [icons.md](icons.md#animating-icons).
+
+```json
+{
+  "pattern": "swap",
+  "selector": ".copy-button .icon-swap"
+}
+```
+
 ## logos_search
 
 Search brand and tool logos in `simple-icons` (one colour) and `logos` (full colour), or the `sources` passed, by name, title and alias. Results carry `ref` (`source:name`), `title`, `variant` (`mark` or `wordmark`), `width`, `height`, `color` (`oklch()`) and `license` with `licenseStatus`.
