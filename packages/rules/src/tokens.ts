@@ -10,6 +10,7 @@ import { strictest } from "./platforms.js";
 import { gamutMapOklch, oklchToRgb, parseCssColor } from "./color/oklch.js";
 import { colorFormatTokenIssues } from "./color/format.js";
 import { colorTokenIssues } from "./color/token-checks.js";
+import { semanticColorIssues } from "./color/semantic.js";
 
 const MIN_FONT_SIZE_PX = 12;
 
@@ -661,6 +662,7 @@ export function validateTokens(
 
   issues.push(...colorFormatTokenIssues(flattened));
   issues.push(...colorTokenIssues(flattened, tokenMap));
+  issues.push(...semanticColorIssues(flattened, tokenMap));
 
   const ok = issues.every((i) => i.severity !== "error");
   return { ok, issues };
