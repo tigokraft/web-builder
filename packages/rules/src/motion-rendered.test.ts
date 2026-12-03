@@ -54,3 +54,17 @@ describe("renderedMotionIssues", () => {
     expect(rules(Array.from({ length: 6 }, () => anim({ iterations: null })))).toHaveLength(3);
   });
 });
+
+describe("rendered icon animation", () => {
+  it("lets loading icons loop and flags endless cues on other icons", () => {
+    const icon = { width: 24, height: 24, icon: true, iterations: null, properties: ["rotate"] };
+    expect(rules([anim({ ...icon, loading: true })])).toEqual([]);
+    expect(rules([anim({ ...icon, loading: false, name: "ring" })])).toEqual(["icon-anim-loop"]);
+  });
+
+  it("flags SVG shapes rotating around the viewBox corner", () => {
+    const part = { width: 10, height: 10, icon: true, svgChild: true, properties: ["rotate"] };
+    expect(rules([anim({ ...part, transformBox: "view-box", transformOrigin: "0px 0px" })])).toEqual(["icon-anim-origin"]);
+    expect(rules([anim({ ...part, transformBox: "fill-box", transformOrigin: "5px 5px" })])).toEqual([]);
+  });
+});

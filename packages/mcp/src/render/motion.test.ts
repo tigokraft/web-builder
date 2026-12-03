@@ -70,6 +70,37 @@ describe("rendered motion (real Chromium)", realChromium, () => {
     ]);
   });
 
+  it("tells loading icons from endless cues and catches corner pivots", async (ctx) => {
+    if (!launched) {
+      ctx.skip();
+      return;
+    }
+    const html = `<style>
+  @keyframes ring { 50% { rotate: 12deg; } }
+  @keyframes spin { to { rotate: 360deg; } }
+  .bell path { animation: ring 800ms ease-in-out infinite; }
+  .spinner svg { animation: spin 1s linear infinite; transform-box: fill-box; transform-origin: center; }
+</style>
+<main style="padding: 32px">
+  <button class="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/></svg></button>
+  <div class="spinner" role="progressbar" aria-label="Loading"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg></div>
+</main>`;
+    const result = await renderOnce(launched.browser, {
+      viewport: "desktop",
+      size: { width: 1280, height: 800 },
+      docHtml: buildScreenDoc({ html, title: "t", cssVars: "", theme: "light", measureHook: true }),
+      familiesToCheck: [],
+      isComponent: false,
+      docId: "t",
+      checkMotion: true,
+    });
+    const ring = result.motion.animations.find((a) => a.name === "ring");
+    expect(ring).toMatchObject({ icon: true, svgChild: true, loading: false, transformBox: "view-box" });
+    expect(result.motion.animations.find((a) => a.name === "spin")).toMatchObject({ icon: true, loading: true });
+    const rules = renderedMotionIssues(result.motion, { path: "screens.t", where: "at desktop light" }).map((i) => i.rule);
+    expect(rules).toEqual(["icon-anim-loop", "icon-anim-origin"]);
+  });
+
   it("skips motion collection unless asked", async (ctx) => {
     if (!launched) {
       ctx.skip();

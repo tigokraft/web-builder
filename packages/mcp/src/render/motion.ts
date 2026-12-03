@@ -70,6 +70,27 @@ export function collectRenderedAnimations(): RenderedAnimation[] {
     const iterations =
       typeof timing.iterations === "number" && Number.isFinite(timing.iterations) ? timing.iterations : null;
     const rect = target.getBoundingClientRect();
+    const svg = target.closest("svg");
+    const svgRect = svg ? svg.getBoundingClientRect() : null;
+    const icon = svgRect !== null && svgRect.width <= 64 && svgRect.height <= 64;
+    const svgChild = svg !== null && svg !== target;
+    let loading = false;
+    for (let el: Element | null = target; el && !loading; el = el.parentElement) {
+      const role = el.getAttribute("role");
+      const marker = `${el.getAttribute("class") ?? ""} ${el.id}`;
+      loading =
+        role === "progressbar" ||
+        el.getAttribute("aria-busy") === "true" ||
+        /spin|load|progress|busy|pending|refresh|sync|live|record/i.test(marker);
+    }
+    if (/spin|load|progress|refresh|sync|live/i.test(name)) loading = true;
+    let transformBox: string | undefined;
+    let transformOrigin: string | undefined;
+    if (svgChild) {
+      const cs = getComputedStyle(target);
+      transformBox = cs.transformBox;
+      transformOrigin = cs.transformOrigin;
+    }
 
     out.push({
       kind,
@@ -82,6 +103,11 @@ export function collectRenderedAnimations(): RenderedAnimation[] {
       iterations,
       easing: typeof timing.easing === "string" ? timing.easing : "linear",
       properties: [...properties],
+      icon,
+      loading,
+      svgChild,
+      ...(transformBox !== undefined ? { transformBox } : {}),
+      ...(transformOrigin !== undefined ? { transformOrigin } : {}),
     });
   }
   return out;

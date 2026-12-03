@@ -16,6 +16,15 @@ export interface RenderedAnimation {
   easing: string;
   /** Animated CSS properties, kebab-case. */
   properties: string[];
+  /** The target is an icon: an `<svg>` of at most 64px, or a shape inside one. */
+  icon?: boolean;
+  /** Inside a loading context: role="progressbar", aria-busy, or spin/loading names. */
+  loading?: boolean;
+  /** A shape inside an `<svg>` (not the `<svg>` itself). */
+  svgChild?: boolean;
+  /** Computed `transform-box` and `transform-origin` of an SVG child. */
+  transformBox?: string;
+  transformOrigin?: string;
 }
 
 export interface MotionFindings {
@@ -94,6 +103,28 @@ export function renderedMotionIssues(findings: MotionFindings, ctx: MotionRender
         severity: "warning",
         message: `${label(a)} (${Math.round(a.width)}x${Math.round(a.height)}px) ${length} and starts on its own`,
         fix: "Stop it within 5s, run it once, or add a visible pause control (WCAG 2.2.2); loops are fine only on small status indicators.",
+      });
+    }
+
+    if (a.icon && a.iterations === null && !a.loading) {
+      push(out, counts, ctx, {
+        rule: "icon-anim-loop",
+        severity: "warning",
+        message: `Icon ${label(a)} repeats forever outside a loading state`,
+        fix: "Run attention cues 3 cycles at most and let the icon settle; loop only loading indicators inside role=\"progressbar\" or aria-busy=\"true\".",
+      });
+    }
+    if (
+      a.svgChild &&
+      a.properties.some((p) => /^(transform|rotate|scale)$/.test(p)) &&
+      a.transformBox === "view-box" &&
+      /^0(px)? 0(px)?/.test(a.transformOrigin ?? "")
+    ) {
+      push(out, counts, ctx, {
+        rule: "icon-anim-origin",
+        severity: "warning",
+        message: `${label(a)} rotates or scales around the top-left corner of its viewBox`,
+        fix: "Set transform-box: fill-box and transform-origin: center (or the pivot you want) on the animated shape.",
       });
     }
 
