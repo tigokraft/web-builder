@@ -270,7 +270,9 @@ export function collectSlopFindings(): SlopFindings {
     ) {
       const shadows = splitTopLevelCommas(style.boxShadow);
       for (const shadow of shadows) {
-        const colorMatch = shadow.match(/rgba?\([^)]*\)/i);
+        const colorMatch = shadow.match(
+          /\b(?:rgba?|oklch|oklab|lab|lch|hsla?|color)\([^)]*\)/i
+        );
         if (!colorMatch) {
           continue;
         }

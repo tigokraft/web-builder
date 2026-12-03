@@ -10,6 +10,7 @@ const HEX_PAGE = `<main style="padding: 32px; color: #111827; background: #f8faf
   <h1 style="margin: 0 0 16px">Ledger</h1>
   <div style="background: #2563eb; color: #ffffff; padding: 16px; border-left: 4px solid #f97316">Accent card</div>
   <div style="background: rgba(0, 0, 0, 0); border: 1px solid #e2e8f0; padding: 16px; margin-top: 16px">Plain card</div>
+  <div style="padding: 16px; margin-top: 16px; box-shadow: 0 0 24px rgba(99, 102, 241, 0.5)">Glow card</div>
 </main>`;
 
 function toOklchPage(html: string): string {
@@ -61,6 +62,12 @@ describe("collectors read oklch colors like hex (real Chromium)", realChromium, 
     const hex = await collect(HEX_PAGE);
     const oklch = await collect(oklchPage);
     expect(oklch.layout).toEqual(hex.layout);
-    expect(oklch.slop).toEqual(hex.slop);
+    // oklch literals round to 4 decimals, so chroma can drift in the 4th place.
+    const roundChroma = (slop: typeof hex.slop) =>
+      JSON.parse(JSON.stringify(slop), (k, v: unknown) =>
+        k === "chroma" && typeof v === "number" ? Math.round(v * 100) / 100 : v
+      ) as unknown;
+    expect(roundChroma(oklch.slop)).toEqual(roundChroma(hex.slop));
+    expect(hex.slop.glowShadows).toHaveLength(1);
   });
 });
