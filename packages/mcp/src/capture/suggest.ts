@@ -1,6 +1,7 @@
 import {
   validateTokens,
   contrastRatio,
+  toOklchCss,
   strictest,
   type TokensFile,
   type Platform,
@@ -508,7 +509,28 @@ export function suggestTokens(
     },
   };
 
+  convertColorsToOklch(tokens.color);
   const validation = validateTokens(tokens, platforms);
 
   return { tokens, validation };
+}
+
+/** Rewrites every color `$value` (and dark mode value) under `node` as `oklch()` in place. */
+function convertColorsToOklch(node: unknown): void {
+  if (!node || typeof node !== "object") return;
+  const record = node as Record<string, unknown>;
+  if (typeof record["$value"] === "string") {
+    record["$value"] = toOklchCss(record["$value"]) ?? record["$value"];
+    const ext = record["$extensions"] as Record<string, unknown> | undefined;
+    const modes = (ext?.["design-agent"] as Record<string, unknown> | undefined)?.["modes"] as
+      | Record<string, unknown>
+      | undefined;
+    if (modes && typeof modes["dark"] === "string") {
+      modes["dark"] = toOklchCss(modes["dark"]) ?? modes["dark"];
+    }
+    return;
+  }
+  for (const [key, child] of Object.entries(record)) {
+    if (!key.startsWith("$")) convertColorsToOklch(child);
+  }
 }

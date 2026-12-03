@@ -1,3 +1,4 @@
+import { toOklchCss } from "@design-agent/rules";
 import { describe, it, expect } from "vitest";
 import { contrastRatio, parsePx } from "@design-agent/rules";
 import type { ElementSample, PageSample, ViewportName } from "./types.js";
@@ -184,8 +185,8 @@ describe("suggestTokens", () => {
     const accentVal = colorTokens.accent.base.$value;
     const onAccentVal = colorTokens.on.accent.$value;
 
-    expect(accentVal).toBe("#5e6ad2");
-    expect(onAccentVal).toBe("#ffffff");
+    expect(accentVal).toBe(toOklchCss("#5e6ad2"));
+    expect(onAccentVal).toBe(toOklchCss("#ffffff"));
 
     const ratio = contrastRatio(onAccentVal, accentVal);
     expect(ratio).not.toBeNull();
@@ -230,8 +231,8 @@ describe("suggestTokens", () => {
       border?: { default?: { $value: string }; subtle?: { $value: string } };
     };
 
-    expect(colorTokens.surface.base.$value).toBe("#08090a");
-    expect(colorTokens.text.primary.$value).toBe("#f7f8f8");
+    expect(colorTokens.surface.base.$value).toBe(toOklchCss("#08090a"));
+    expect(colorTokens.text.primary.$value).toBe(toOklchCss("#f7f8f8"));
     // Border differing by < 0.03 from surface must be omitted
     expect(colorTokens.border).toBeUndefined();
   });
@@ -271,9 +272,9 @@ describe("suggestTokens", () => {
       };
     };
 
-    expect(colorTokens.surface.base.$value).toBe("#08090a");
-    expect(colorTokens.text.primary.$value).toBe("#d0d6e0");
-    expect(colorTokens.text.secondary?.$value).toBe("#8a8f98");
+    expect(colorTokens.surface.base.$value).toBe(toOklchCss("#08090a"));
+    expect(colorTokens.text.primary.$value).toBe(toOklchCss("#d0d6e0"));
+    expect(colorTokens.text.secondary?.$value).toBe(toOklchCss("#8a8f98"));
   });
 
   it("keeps heavier text candidate as primary when higher-contrast candidate is below 25% weight", () => {
@@ -311,8 +312,8 @@ describe("suggestTokens", () => {
       };
     };
 
-    expect(colorTokens.surface.base.$value).toBe("#08090a");
-    expect(colorTokens.text.primary.$value).toBe("#8a8f98");
+    expect(colorTokens.surface.base.$value).toBe(toOklchCss("#08090a"));
+    expect(colorTokens.text.primary.$value).toBe(toOklchCss("#8a8f98"));
   });
 
   it("selects highest-contrast white over gray from live capture fixture with 25% weight window", () => {
@@ -378,9 +379,9 @@ describe("suggestTokens", () => {
       };
     };
 
-    expect(colorTokens.surface.base.$value).toBe("#08090a");
-    expect(colorTokens.text.primary.$value).toBe("#ffffff");
-    expect(colorTokens.text.secondary?.$value).toBe("#8a8f98");
+    expect(colorTokens.surface.base.$value).toBe(toOklchCss("#08090a"));
+    expect(colorTokens.text.primary.$value).toBe(toOklchCss("#ffffff"));
+    expect(colorTokens.text.secondary?.$value).toBe(toOklchCss("#8a8f98"));
   });
 
   it("splits border tokens: divider.default for decorative borders and border.default for 3:1 control borders", () => {
@@ -420,7 +421,7 @@ describe("suggestTokens", () => {
       border?: { default?: { $value: string } };
     };
 
-    expect(colorTokensLinear.divider?.default?.$value).toBe("#202122");
+    expect(colorTokensLinear.divider?.default?.$value).toBe(toOklchCss("#202122"));
     expect(colorTokensLinear.divider?.default?.$description).toContain(
       "decorative separator"
     );
@@ -452,8 +453,8 @@ describe("suggestTokens", () => {
       border?: { default?: { $value: string } };
     };
 
-    expect(colorTokensWithControl.divider?.default?.$value).toBe("#202122");
-    expect(colorTokensWithControl.border?.default?.$value).toBe("#71717a");
+    expect(colorTokensWithControl.divider?.default?.$value).toBe(toOklchCss("#202122"));
+    expect(colorTokensWithControl.border?.default?.$value).toBe(toOklchCss("#71717a"));
   });
 
   it("chooses neutral gray 3:1 border over heavier saturated green 3:1 border", () => {
@@ -495,9 +496,9 @@ describe("suggestTokens", () => {
     };
 
     // Divider gets the most weighted border (#27a644)
-    expect(colorTokens.divider?.default?.$value).toBe("#27a644");
+    expect(colorTokens.divider?.default?.$value).toBe(toOklchCss("#27a644"));
     // Border default must be neutral (chroma <= 0.04), so #71717a is chosen over heavier #27a644
-    expect(colorTokens.border?.default?.$value).toBe("#71717a");
+    expect(colorTokens.border?.default?.$value).toBe(toOklchCss("#71717a"));
   });
 
   it("omits border.default when only saturated green 3:1 border exists", () => {
@@ -527,7 +528,7 @@ describe("suggestTokens", () => {
       border?: { default?: { $value: string } };
     };
 
-    expect(colorTokens.divider?.default?.$value).toBe("#27a644");
+    expect(colorTokens.divider?.default?.$value).toBe(toOklchCss("#27a644"));
     // border.default omitted because no 3:1 border has chroma <= 0.04
     expect(colorTokens.border).toBeUndefined();
   });
@@ -571,8 +572,8 @@ describe("suggestTokens", () => {
       text: { primary: { $value: string } };
     };
 
-    expect(colorTokens.surface.base.$value).toBe("#ffffff");
-    expect(colorTokens.text.primary.$value).toBe("#18181b");
+    expect(colorTokens.surface.base.$value).toBe(toOklchCss("#ffffff"));
+    expect(colorTokens.text.primary.$value).toBe(toOklchCss("#18181b"));
   });
 
   it("regression: size shares 13 dominant plus 12, 14, 15, 24, 48 maps correctly with description note", () => {
