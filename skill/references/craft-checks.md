@@ -30,6 +30,7 @@
 - `typ-leading` (TYP-02): Multi-line body (`14–18px`) `line-height` ratio `< 1.3` or `> 1.85` (`error`); display (`>= 36px`) `> 1.25` (`warning`) — set body `1.4–1.6` and display `0.98–1.18`.
 - `typ-caps-body` (TYP-02): `text-transform: uppercase` on `> 120` chars (`error`) — set `text-transform: none`.
 - `typ-justify` (TYP-02): `text-align: justify` on `> 120` chars (`error`) — use `text-align: start` or `left`.
+- `typ-centered-long`: `text-align: center` on text `<= 20px` running `> 3` lines or `> 200` chars (`warning`) — set `text-align: start`; keep centering for headings, short subheads and single-line CTAs.
 - `typ-tabular-nums` (TYP-02): Numeric data in a non-monospace font without `tabular-nums` (`error`) — add `font-variant-numeric: tabular-nums`.
 - `typ-families` (TYP-03): More than `2` non-monospace `font-family` values (`error`) — consolidate to `<= 2` non-monospace families.
 - `typ-xheight-pair` (TYP-03): Top two non-monospace families differ in x-height ratio by `> 0.08` (`warning`) — add `font-size-adjust` or pair closer x-heights.
@@ -99,6 +100,24 @@ Spring easings compile from unit-mass (`m = 1`) harmonic parameters: `k = (2 * p
 
 Compiled CSS output shape: `--motion-easing-snappy: linear(0, 0.0412 4.52%, ..., 1);`.
 
+## Usability
+
+Measured in the rendered page; every rule is a `warning` until calibrated on real renders. Sources and open questions: [docs/research/craft-and-ui-rules.md](../../docs/research/craft-and-ui-rules.md) and [docs/research/measuring-design-quality.md](../../docs/research/measuring-design-quality.md).
+
+- `frm-label`: Visible `input`, `select` or `textarea` without a visible label tied by `<label for>`, a wrapping `<label>` or `aria-labelledby`; the message says whether the placeholder is the only label or nearby text is untied. Search fields with a placeholder or accessible name pass [WCAG 2.2 SC 3.3.2] [NN/g].
+- `frm-prechecked-consent`: A checked checkbox or switch whose label asks for consent, marketing, terms, data sharing or a paid add-on. "Remember me", "Keep me signed in" and "same as billing" pass [GDPR Recital 32].
+- `typ-heading-space`: Heading with stacked content above and below where space above / space below `< 1.5`. Media, icons, eyebrows and chips directly above the heading count as part of its group, so card titles under an image are not checked [Butterick].
+- `typ-label-case`: Buttons, links, labels, tabs and header cells in Title Case (`> 75%` of `>= 3` non-minor, non-acronym words capitalized), and any of these or headings in capitals over `20` chars or `3` words. Tracked micro labels (`<= 12px`, `>= 0.05em`) pass. Headline case on headings is left to the art direction.
+- `typ-numeric-align`: Table column where `>= 60%` of body cells are quantities (amounts, counts, percentages; not IDs, postal codes, years, versions or phone numbers) and most of them sit left or centered — right-align with `tabular-nums`.
+- `ctl-destructive-gap`: Destructive action (delete, remove, discard, revoke, cancel subscription, …) within `24px` of a confirming action (save, submit, pay, …) under the same parent; the message notes identical styling.
+- `hit-target`: Interactive target under `24 × 24px` whose `24px` circle touches another target. Inline links in text, disabled controls and checkboxes or radios with a visible label pass [WCAG 2.2 SC 2.5.8]. The token-level `hit-target` covers `44px`/`48px` platform minimums.
+- `lnk-prose-cue`: Link inside running text with no underline, border, shadow, weight, style or background cue and `< 3:1` contrast with the text around it [WCAG 2.2 SC 1.4.1, G183].
+- `ovl-stacked-modal`: Two or more open `dialog`, `role="dialog"`, `role="alertdialog"` or `aria-modal="true"` boxes overlap.
+- `rt-broken-image`: An `img` finished loading with no pixels.
+- `rt-error`: Uncaught exception, console error, failed request or HTTP `>= 400` response while the page loads (fonts and images are reported by `font-not-loaded` and `rt-broken-image`).
+- `css-inline-style` (screens, `>= 50` elements): `> 20%` of elements carry a `style` attribute.
+- `css-absolute-position` (screens, `>= 50` elements): `> 40%` of elements are `position: absolute` or `fixed`.
+
 ## Writing CSS that passes
 
 - Step nested card padding down by at least one spacing step (`<= 0.75x` parent padding), and keep container padding `>=` its internal `gap`.
@@ -111,3 +130,6 @@ Compiled CSS output shape: `--motion-easing-snappy: linear(0, 0.0412 4.52%, ...,
 - Track `uppercase` labels at `0.05em–0.10em` and never apply `uppercase` or `justify` to copy over `120` characters.
 - Use one depth cue per resting surface (fill step, hairline border, or shadow — not stacked) and `z-index` on a `10`-step scale `<= 100`.
 - Keep checkboxes near-square (`border-radius <= 0.30 * minSide`), never round.
+- Tie every field to a visible `<label>`, render opt-in checkboxes unchecked, underline links in paragraphs, and right-align quantity columns.
+- Give headings about twice the space above as below, keep body copy start-aligned past 3 lines, and use sentence case on buttons and labels.
+- Put destructive actions at the far end of the action row, away from Save, and keep every target `>= 24 × 24px`.

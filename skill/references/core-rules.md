@@ -69,6 +69,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Enhanced interactive target size is 44 by 44 CSS px for Level AAA (`hit-target`) [WCAG 2.2 SC 2.5.5].
 - Apple iOS touch targets must measure at least 44 by 44 pt (`hit-target`) [Apple HIG].
 - Material Android touch targets must measure at least 48 by 48 dp (`hit-target`) [Material 3].
+- Rendered usability checks (labels, opt-ins, links, targets, dialogs, actions): see [craft-checks.md](craft-checks.md#usability).
 
 ## States
 
