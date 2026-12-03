@@ -17,6 +17,7 @@ export * from "./render.js";
 export * from "./motion.js";
 export * from "./motion-physics.js";
 export * from "./color/oklch.js";
+export * from "./color/format.js";
 export * from "./color/apca.js";
 export * from "./color/pixels.js";
 export * from "./fonts/schema.js";
