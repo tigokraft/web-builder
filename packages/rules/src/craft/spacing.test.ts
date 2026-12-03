@@ -7,6 +7,7 @@ import {
   type CraftFindings,
   type CraftText,
 } from "./types.js";
+import { shadowFromLayers } from "./shadow.js";
 import { insetScalingIssues, spacingIssues } from "./spacing.js";
 
 function makeBox(overrides: Partial<CraftBox> & { id: number }): CraftBox {
@@ -32,6 +33,7 @@ function makeBox(overrides: Partial<CraftBox> & { id: number }): CraftBox {
     border: [0, 0, 0, 0],
     borderL: null,
     borderChroma: 0,
+    borderAlpha: 1,
     fillL: null,
     parentFillL: 1,
     shadow: null,
@@ -372,7 +374,7 @@ describe("spacingIssues", () => {
             tag: "figure",
             isSurface: true,
             width: 300,
-            shadow: { blur: 8, spread: 0, alpha: 0.1, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 4, blur: 8, alpha: 0.1 }]),
             text: "Chart",
           }),
           makeBox({
@@ -410,7 +412,7 @@ describe("spacingIssues", () => {
             parent: 1,
             isSurface: true,
             width: 500,
-            shadow: { blur: 6, spread: 0, alpha: 0.12, chroma: 0 },
+            shadow: shadowFromLayers([{ y: 3, blur: 6, alpha: 0.12 }]),
             text: "Card 2",
           }),
           makeBox({

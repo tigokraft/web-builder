@@ -48,6 +48,7 @@ function makeBox(overrides: Partial<CraftBox> = {}): CraftBox {
     border: [0, 0, 0, 0],
     borderL: null,
     borderChroma: 0,
+    borderAlpha: 1,
     fillL: 0.95,
     parentFillL: 1,
     shadow: null,

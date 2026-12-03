@@ -5,6 +5,7 @@ import type {
   CraftFont,
   CraftIcon,
   CraftShadow,
+  CraftShadowLayer,
   CraftText,
   Sides,
 } from "@design-agent/rules";
@@ -392,6 +393,7 @@ export function collectCraftFindings(): CraftFindings {
     widths: Sides;
     borderL: number | null;
     borderChroma: number;
+    borderAlpha: number;
     hasVisibleBorder: boolean;
     hasAtLeast1PxVisibleBorder: boolean;
     hasTopOrBottomVisibleBorder: boolean;
@@ -447,6 +449,7 @@ export function collectCraftFindings(): CraftFindings {
       widths,
       borderL: widestColor !== null ? widestColor.L : null,
       borderChroma: widestColor !== null ? widestColor.chroma : 0,
+      borderAlpha: widestColor !== null ? widestColor.alpha : 0,
       hasVisibleBorder,
       hasAtLeast1PxVisibleBorder,
       hasTopOrBottomVisibleBorder,
@@ -458,8 +461,8 @@ export function collectCraftFindings(): CraftFindings {
     if (!boxShadow || boxShadow === "none") {
       return null;
     }
-    const shadows = splitTopLevelCommas(boxShadow);
-    for (const shadow of shadows) {
+    const layers: CraftShadowLayer[] = [];
+    for (const shadow of splitTopLevelCommas(boxShadow)) {
       const tokens = splitTopLevelWhitespace(shadow);
       if (tokens.some((tok) => tok.toLowerCase() === "inset")) {
         continue;
@@ -487,14 +490,35 @@ export function collectCraftFindings(): CraftFindings {
       if (lengths.length < 2) {
         continue;
       }
-      return {
+      layers.push({
+        x: lengths[0] ?? 0,
+        y: lengths[1] ?? 0,
         blur: lengths[2] ?? 0,
         spread: lengths[3] ?? 0,
         alpha: color ? color.alpha : 0,
         chroma: color ? color.chroma : 0,
-      };
+      });
     }
-    return null;
+    const first = layers[0];
+    if (!first) {
+      return null;
+    }
+    // A layer with no blur or offset is a ring drawn like a border.
+    const isRing = (l: CraftShadowLayer): boolean =>
+      l.blur === 0 && l.x === 0 && l.y === 0;
+    let dominant: CraftShadowLayer | null = null;
+    for (const layer of layers) {
+      if (layer.alpha <= 0 || isRing(layer)) continue;
+      if (dominant === null || layer.blur > dominant.blur) dominant = layer;
+    }
+    const lead = dominant ?? first;
+    return {
+      blur: lead.blur,
+      spread: lead.spread,
+      alpha: lead.alpha,
+      chroma: lead.chroma,
+      layers,
+    };
   }
 
   const fillLCache = new Map<Element, number | null>();
@@ -554,6 +578,7 @@ export function collectCraftFindings(): CraftFindings {
           widths: [0, 0, 0, 0] as Sides,
           borderL: null,
           borderChroma: 0,
+          borderAlpha: 0,
           hasVisibleBorder: false,
           hasAtLeast1PxVisibleBorder: false,
           hasTopOrBottomVisibleBorder: false,
@@ -1291,6 +1316,7 @@ export function collectCraftFindings(): CraftFindings {
       border: surface.borders.widths,
       borderL: surface.borders.borderL,
       borderChroma: surface.borders.borderChroma,
+      borderAlpha: surface.borders.borderAlpha,
       fillL: surface.fillL,
       parentFillL: surface.parentFillL,
       shadow: surface.shadow,

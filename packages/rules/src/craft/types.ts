@@ -3,13 +3,29 @@ import type { ResolvedArtDirection } from "../art-direction.js";
 /** Edge widths or corner radii: [top, right, bottom, left]; for radius: [top-left, top-right, bottom-right, bottom-left]. */
 export type Sides = [number, number, number, number];
 
-/** First outer, non-inset box-shadow on an element. */
+/** One outer (non-inset) `box-shadow` layer. */
+export interface CraftShadowLayer {
+  x: number;
+  y: number;
+  blur: number;
+  spread: number;
+  alpha: number;
+  /** OKLCH chroma of the shadow color. */
+  chroma: number;
+}
+
+/**
+ * Outer `box-shadow` of an element. The top-level fields describe the
+ * dominant layer: the visible one with the largest blur, ignoring rings.
+ */
 export interface CraftShadow {
   blur: number;
   spread: number;
   alpha: number;
   /** OKLCH chroma of the shadow color. */
   chroma: number;
+  /** Every outer layer in declaration order, rings included. */
+  layers: CraftShadowLayer[];
 }
 
 export interface CraftFont {
@@ -71,6 +87,8 @@ export interface CraftBox {
   /** OKLab lightness of the widest visible border color. */
   borderL: number | null;
   borderChroma: number;
+  /** Alpha of the widest visible border color, `0` when none. */
+  borderAlpha: number;
   /** OKLab L of an opaque own background, `null` when transparent. */
   fillL: number | null;
   /** OKLab L of the nearest opaque ancestor background, `1` when none. */
