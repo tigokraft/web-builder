@@ -399,4 +399,140 @@ describe("DesignStateService", () => {
       await fsPromises.readFile(path.join(store.designDir, "tokens.json"), "utf-8")
     ).toBe(makeTokensJson("#2563eb"));
   });
+
+  it("addProposal, getProposal, markProposalApplied, and dismissProposal manage proposals and validate distinctness and targets", async () => {
+    await expect(
+      service.addProposal({
+        feedback: "Fix button",
+        hypotheses: [
+          {
+            statement: "Too small",
+            predicts: "Bigger button",
+            evidence: ["c-1"],
+            targets: ["component:missing"],
+          },
+          {
+            statement: "Wrong color",
+            predicts: "Better contrast",
+            evidence: ["c-1"],
+            targets: ["tokens:color.accent"],
+          },
+        ],
+      })
+    ).rejects.toThrow(/component:missing/);
+
+    await expect(
+      service.addProposal({
+        feedback: "Fix button",
+        hypotheses: [
+          {
+            statement: "  Too Quiet  ",
+            predicts: "P1",
+            evidence: ["c-1"],
+            targets: ["component:button"],
+          },
+          {
+            statement: "too quiet",
+            predicts: "P2",
+            evidence: ["c-1"],
+            targets: ["tokens:color.accent"],
+          },
+        ],
+      })
+    ).rejects.toThrow(/distinct/i);
+
+    await expect(
+      service.addProposal({
+        feedback: "Fix button",
+        hypotheses: [
+          {
+            statement: "H1",
+            predicts: "P1",
+            evidence: ["c-1"],
+            targets: ["component:button", "tokens:color.accent"],
+          },
+          {
+            statement: "H2",
+            predicts: "P2",
+            evidence: ["c-1"],
+            targets: ["tokens:color.accent", "component:button"],
+          },
+        ],
+      })
+    ).rejects.toThrow(/distinct/i);
+
+    await service.lock(["section:home#cta"], "Lock CTA", "user");
+
+    const proposal = await service.addProposal({
+      feedback: "Accent feels weak",
+      commentIds: ["c-1"],
+      hypotheses: [
+        {
+          statement: "Accent color lacks contrast",
+          predicts: "Darkening accent raises contrast",
+          evidence: ["comment:c-1"],
+          targets: ["tokens:color.accent"],
+        },
+        {
+          statement: "Home screen layout hides CTA",
+          predicts: "Restructuring home surfaces CTA",
+          evidence: ["comment:c-1"],
+          targets: ["screen:home"],
+        },
+      ],
+    });
+
+    expect(proposal.id).toMatch(/^prop-\d{8}T\d{9}Z-[0-9a-f]{6}$/);
+    expect(proposal.status).toBe("pending");
+    expect(proposal.hypotheses[0]?.blastRadius).toEqual([
+      "component:button",
+      "screen:home",
+      "section:home#cta",
+      "section:home#hero",
+      "tokens:color.accent",
+    ]);
+    expect(proposal.hypotheses[0]?.lockedImpact).toEqual(["section:home#cta"]);
+    expect(proposal.hypotheses[1]?.blastRadius).toEqual([
+      "screen:home",
+      "section:home#cta",
+      "section:home#hero",
+    ]);
+
+    expect(await service.getProposal(proposal.id)).toEqual(proposal);
+    expect(await service.getProposal("prop-missing")).toBeNull();
+
+    const applied = await service.markProposalApplied(
+      proposal.id,
+      0,
+      "Go with the darker accent"
+    );
+    expect(applied.status).toBe("applied");
+    expect(applied.chosen).toBe(0);
+    expect(applied.confirmation?.quote).toBe("Go with the darker accent");
+    expect(typeof applied.appliedAt).toBe("string");
+
+    await expect(
+      service.markProposalApplied(proposal.id, 0, "Again")
+    ).rejects.toThrow(/applied/);
+
+    const second = await service.addProposal({
+      feedback: "Another check",
+      hypotheses: [
+        {
+          statement: "One",
+          predicts: "P1",
+          evidence: ["c-2"],
+          targets: ["component:button"],
+        },
+        {
+          statement: "Two",
+          predicts: "P2",
+          evidence: ["c-2"],
+          targets: ["screen:settings"],
+        },
+      ],
+    });
+    const dismissed = await service.dismissProposal(second.id);
+    expect(dismissed.status).toBe("dismissed");
+  });
 });

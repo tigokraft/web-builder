@@ -20,6 +20,7 @@ import type {
   LandingPartName,
   LayoutMetrics,
   ProjectFile,
+  Proposal,
   Review,
   ReviewGate,
   Stage,
@@ -47,6 +48,7 @@ import {
   resolveArtDirection,
   ReviewGateSchema,
   StageSchema,
+  TokensFileSchema,
   getFontCatalog,
   rankPairs,
   scorePair,
@@ -3633,6 +3635,484 @@ export function createServer({
             added: addedNodes,
             removed: removedNodes,
             changed: changedNodes,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "feedback_propose",
+    {
+      title: "Propose Scoped Feedback Hypotheses",
+      description:
+        'Before changing approved work in response to client feedback, state two or three falsifiable hypotheses about what the client is reacting to, each with predicts (the observable change that would satisfy the feedback), evidence (telemetry: render_check rules or metrics, critique items, comment ids) and target node ids (see scope_lock list). Read-only for design files; stores the pending proposal with computed blast radius and locked nodes in state.json.\nExample: {"feedback": "Primary button feels too quiet", "commentIds": ["c-1"], "hypotheses": [{"statement": "Accent token contrast is too low", "predicts": "Darkening color.accent raises contrast above 4.5:1", "evidence": ["comment:c-1", "render_check:contrast-aa"], "targets": ["tokens:color.accent"]}, {"statement": "Button padding is too tight", "predicts": "Increasing padding makes the CTA visually clearer", "evidence": ["comment:c-1"], "targets": ["component:button"]}]}',
+      inputSchema: {
+        feedback: z.string().min(1).describe("The client feedback being addressed"),
+        commentIds: z
+          .array(z.string())
+          .optional()
+          .describe("Optional comment IDs associated with this feedback"),
+        hypotheses: z
+          .array(
+            z.object({
+              statement: z
+                .string()
+                .min(1)
+                .describe("Falsifiable hypothesis about what the client is reacting to"),
+              predicts: z
+                .string()
+                .min(1)
+                .describe("The observable change that would satisfy the feedback"),
+              evidence: z
+                .array(z.string())
+                .min(1)
+                .describe("Telemetry: render_check rules or metrics, critique items, comment ids"),
+              targets: z
+                .array(z.string())
+                .min(1)
+                .describe("Target node IDs (see scope_lock list)"),
+            })
+          )
+          .min(2)
+          .max(3)
+          .describe("Two or three distinct falsifiable hypotheses"),
+      },
+    },
+    async (args) => {
+      try {
+        const proposal = await designState.addProposal({
+          feedback: args.feedback,
+          ...(args.commentIds !== undefined ? { commentIds: args.commentIds } : {}),
+          hypotheses: args.hypotheses,
+        });
+        const instruction =
+          "Show each hypothesis with its blast radius and locked nodes to the user, ask which to apply, then call patch_scoped with proposalId, hypothesis (0-based index) and confirmation (the user's words).";
+        const lines = [
+          `Proposal ${proposal.id} stored (${proposal.hypotheses.length} hypotheses):`,
+          ...proposal.hypotheses.map((h, index) => {
+            const count = h.blastRadius.length;
+            const lockedNote =
+              h.lockedImpact.length > 0
+                ? `, locked: ${h.lockedImpact.join(", ")}`
+                : "";
+            return `  [${index}] ${h.statement} (blast radius: ${count} node${count === 1 ? "" : "s"}${lockedNote})`;
+          }),
+        ];
+        return formatResult(lines.join("\n"), {
+          proposal,
+          instruction,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return formatError(message);
+      }
+    }
+  );
+
+  server.registerTool(
+    "patch_scoped",
+    {
+      title: "Apply Scoped Patch",
+      description:
+        'Apply a scoped change to tokens, components, and/or screens. Patches touching only draft, in_review, or stale nodes may run without a proposal. Patches changing approved or approved_locked nodes require proposalId, hypothesis (0-based index), and confirmation (the user\'s own words) from feedback_propose, with all changed nodes inside that hypothesis\'s blast radius. Locked targets additionally require unlockApproved: true. Takes an auto-before-patch checkpoint before writing.\nExample: {"proposalId": "prop-20260601T120000000Z-a1b2c3", "hypothesis": 0, "confirmation": "Go with the darker accent", "changes": {"tokens": {"color": {"accent": {"500": {"$value": "#1d4ed8", "$type": "color"}}}}}}',
+      inputSchema: {
+        proposalId: z
+          .string()
+          .optional()
+          .describe("Pending proposal ID from feedback_propose (required when touching approved nodes)"),
+        hypothesis: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("0-based index of the chosen hypothesis in the proposal"),
+        confirmation: z
+          .string()
+          .optional()
+          .describe("The user's own words confirming the chosen hypothesis"),
+        unlockApproved: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Only pass true after the user agreed to unlock locked nodes"),
+        changes: z
+          .object({
+            tokens: z
+              .record(z.string(), z.unknown())
+              .optional()
+              .describe("DTCG token record deep-merged into tokens.json"),
+            components: z
+              .array(ComponentSchema)
+              .optional()
+              .describe("Components to upsert"),
+            removeComponents: z
+              .array(z.string())
+              .optional()
+              .describe("Component IDs to remove"),
+            screens: z
+              .array(ScreenSchema)
+              .optional()
+              .describe("Screens to upsert"),
+            removeScreens: z
+              .array(z.string())
+              .optional()
+              .describe("Screen IDs to remove"),
+          })
+          .describe("Scoped changes to apply"),
+      },
+    },
+    async (args) => {
+      try {
+        const hasTokens =
+          args.changes.tokens !== undefined &&
+          Object.keys(args.changes.tokens).length > 0;
+        const componentsToUpsert = args.changes.components ?? [];
+        const componentsToRemove = args.changes.removeComponents ?? [];
+        const screensToUpsert = args.changes.screens ?? [];
+        const screensToRemove = args.changes.removeScreens ?? [];
+
+        if (
+          !hasTokens &&
+          componentsToUpsert.length === 0 &&
+          componentsToRemove.length === 0 &&
+          screensToUpsert.length === 0 &&
+          screensToRemove.length === 0
+        ) {
+          return formatError(
+            "Cannot patch: at least one change is required.",
+            [],
+            "Provide tokens, components, removeComponents, screens, or removeScreens in changes."
+          );
+        }
+
+        const isValidScreenId = (id: string): boolean =>
+          Boolean(id) &&
+          id !== "." &&
+          !id.includes("/") &&
+          !id.includes("\\") &&
+          !id.includes("..");
+
+        const overrides: Record<string, string | null> = {};
+        let mergedTokens: TokensFile | undefined;
+        let tokenGroupsChanged: string[] = [];
+
+        if (hasTokens && args.changes.tokens !== undefined) {
+          const existingTokens = await store.readTokens();
+          const rawMerged = existingTokens
+            ? deepMerge(
+                existingTokens as Record<string, unknown>,
+                args.changes.tokens
+              )
+            : args.changes.tokens;
+          const parsedTokens = TokensFileSchema.safeParse(rawMerged);
+          if (!parsedTokens.success) {
+            const details = parsedTokens.error.issues
+              .map(
+                (issue) =>
+                  `${issue.path.join(".") || "(root)"}: ${issue.message}`
+              )
+              .join(", ");
+            return formatError(`Invalid tokens after merge: ${details}`);
+          }
+          mergedTokens = parsedTokens.data;
+          overrides["tokens.json"] = JSON.stringify(mergedTokens, null, 2) + "\n";
+          const tokenDiff = diffTokens(existingTokens, mergedTokens);
+          tokenGroupsChanged = [
+            ...new Set([
+              ...tokenDiff.added.map((g) => g.group),
+              ...tokenDiff.changed.map((g) => g.group),
+              ...tokenDiff.removed.map((g) => g.group),
+            ]),
+          ].sort();
+        }
+
+        const existingComponentsFile = await store.readComponents();
+        const existingComponentIds = new Set(
+          existingComponentsFile.components.map((c) => c.id)
+        );
+        let nextComponents = [...existingComponentsFile.components];
+        if (componentsToRemove.length > 0) {
+          const removeCompSet = new Set(componentsToRemove);
+          nextComponents = nextComponents.filter(
+            (c) => !removeCompSet.has(c.id)
+          );
+        }
+        for (const comp of componentsToUpsert) {
+          const idx = nextComponents.findIndex((c) => c.id === comp.id);
+          if (idx >= 0) {
+            nextComponents[idx] = comp;
+          } else {
+            nextComponents.push(comp);
+          }
+        }
+        if (componentsToRemove.length > 0 || componentsToUpsert.length > 0) {
+          const nextComponentsFile: ComponentsFile = {
+            ...existingComponentsFile,
+            components: nextComponents,
+          };
+          overrides["components.json"] =
+            JSON.stringify(nextComponentsFile, null, 2) + "\n";
+        }
+
+        for (const screenId of screensToRemove) {
+          if (!isValidScreenId(screenId)) {
+            return formatError(`Invalid screen ID: "${screenId}"`);
+          }
+          overrides[`screens/${screenId}.json`] = null;
+        }
+        for (const screen of screensToUpsert) {
+          if (!isValidScreenId(screen.id)) {
+            return formatError(`Invalid screen ID: "${screen.id}"`);
+          }
+          overrides[`screens/${screen.id}.json`] =
+            JSON.stringify(screen, null, 2) + "\n";
+        }
+
+        const existingScreens = await store.readScreens();
+        const removeScreenSet = new Set(screensToRemove);
+        const postScreens = new Map(
+          existingScreens
+            .filter((s) => !removeScreenSet.has(s.id))
+            .map((s) => [s.id, s])
+        );
+        for (const screen of screensToUpsert) {
+          postScreens.set(screen.id, screen);
+        }
+        const postComponentIds = new Set(nextComponents.map((c) => c.id));
+        const unknownCompIssues: Array<{
+          rule: string;
+          severity: "error";
+          path: string;
+          message: string;
+        }> = [];
+        const unknownCompMessages: string[] = [];
+        for (const screen of postScreens.values()) {
+          const unknownIds = screen.components.filter(
+            (id) => !postComponentIds.has(id)
+          );
+          if (unknownIds.length > 0) {
+            unknownCompMessages.push(
+              `Screen "${screen.id}" references unknown components: ${unknownIds.join(", ")}.`
+            );
+            for (const id of unknownIds) {
+              unknownCompIssues.push({
+                rule: "unknown-component",
+                severity: "error",
+                path: `screens.${screen.id}.components`,
+                message: `Unknown component ID "${id}". Component must exist in components.json.`,
+              });
+            }
+          }
+        }
+        if (unknownCompIssues.length > 0) {
+          return formatError(
+            unknownCompMessages.join(" "),
+            unknownCompIssues
+          );
+        }
+
+        const impact = await designState.impactOf(overrides);
+        const syncedState = await designState.readState();
+        const approvedTouched = impact.changed.filter((id) => {
+          const nodeState = syncedState?.nodes[id]?.state;
+          return nodeState === "approved" || nodeState === "approved_locked";
+        });
+
+        let proposal: Proposal | undefined;
+        if (args.proposalId !== undefined) {
+          const found = await designState.getProposal(args.proposalId);
+          if (!found) {
+            return formatError(
+              `Proposal "${args.proposalId}" not found.`,
+              [
+                {
+                  rule: "invalid-proposal",
+                  severity: "error" as const,
+                  path: "proposalId",
+                  message: `Proposal "${args.proposalId}" not found.`,
+                },
+              ],
+              "Call feedback_propose to create a proposal."
+            );
+          }
+          if (found.status !== "pending") {
+            return formatError(
+              `Proposal "${args.proposalId}" has status "${found.status}" and cannot be reused.`,
+              [
+                {
+                  rule: "proposal-not-pending",
+                  severity: "error" as const,
+                  path: "proposalId",
+                  message: `Proposal "${args.proposalId}" has status "${found.status}", expected "pending".`,
+                },
+              ],
+              "Call feedback_propose to create a new proposal."
+            );
+          }
+          if (
+            args.hypothesis === undefined ||
+            args.hypothesis < 0 ||
+            args.hypothesis >= found.hypotheses.length
+          ) {
+            return formatError(
+              `Invalid hypothesis index ${String(args.hypothesis)} for proposal "${found.id}" (valid: 0 to ${found.hypotheses.length - 1}).`,
+              [
+                {
+                  rule: "invalid-hypothesis",
+                  severity: "error" as const,
+                  path: "hypothesis",
+                  message: `Hypothesis index must be between 0 and ${found.hypotheses.length - 1}.`,
+                },
+              ]
+            );
+          }
+          if (!args.confirmation || args.confirmation.trim().length === 0) {
+            return formatError(
+              `Confirmation is required when applying proposal "${found.id}".`,
+              [
+                {
+                  rule: "missing-confirmation",
+                  severity: "error" as const,
+                  path: "confirmation",
+                  message: "Confirmation quote must be non-empty.",
+                },
+              ],
+              "Show the hypotheses to the user and pass the user's own words as confirmation."
+            );
+          }
+          const chosenHypothesis = found.hypotheses[args.hypothesis];
+          if (!chosenHypothesis) {
+            return formatError(`Hypothesis ${args.hypothesis} not found.`);
+          }
+          const allowedSet = new Set(chosenHypothesis.blastRadius);
+          const outOfScope = impact.changed.filter((id) => !allowedSet.has(id));
+          if (outOfScope.length > 0) {
+            return formatError(
+              `Refused: patch changes node(s) outside hypothesis ${args.hypothesis} blast radius: ${outOfScope.join(", ")}.`,
+              outOfScope.map((id) => ({
+                rule: "out-of-scope",
+                severity: "error" as const,
+                path: `state.nodes.${id}`,
+                message: `Node "${id}" is outside hypothesis ${args.hypothesis} blast radius.`,
+              })),
+              "Call feedback_propose again with wider targets covering these nodes."
+            );
+          }
+          proposal = found;
+        } else if (approvedTouched.length > 0) {
+          const hint =
+            "Call feedback_propose, show the hypotheses to the user, then call patch_scoped with proposalId, hypothesis and confirmation.";
+          return formatError(
+            `Refused: patch touches approved node(s) without a confirmed proposal: ${approvedTouched.join(", ")}.`,
+            approvedTouched.map((id) => ({
+              rule: "confirm-before-mutate",
+              severity: "error" as const,
+              path: `state.nodes.${id}`,
+              message: `Node "${id}" is ${syncedState?.nodes[id]?.state ?? "approved"} and requires a confirmed proposal before mutating.`,
+            })),
+            hint
+          );
+        }
+
+        const refusal = designState.lockedRefusal(impact);
+        let unlocked: string[] = [];
+        if (refusal) {
+          if (args.unlockApproved !== true) {
+            return lockedRefusalError(refusal, impact.lockedImpact);
+          }
+          const unlockRes = await designState.unlock(impact.lockedImpact);
+          unlocked = unlockRes.ids;
+        }
+
+        const cp = await history.checkpoint({
+          reason: "auto-before-patch",
+          label: proposal ? `patch_scoped ${proposal.id}` : "patch_scoped",
+        });
+
+        if (mergedTokens !== undefined) {
+          await store.writeTokens(mergedTokens);
+        }
+        const componentsRemoved: string[] = [];
+        for (const compId of componentsToRemove) {
+          if (existingComponentIds.has(compId)) {
+            componentsRemoved.push(compId);
+          }
+          await store.removeComponent(compId);
+        }
+        for (const comp of componentsToUpsert) {
+          await store.upsertComponent(comp);
+        }
+        const screensRemoved: string[] = [];
+        for (const screenId of screensToRemove) {
+          if (await store.removeScreen(screenId)) {
+            screensRemoved.push(screenId);
+          }
+        }
+        for (const screen of screensToUpsert) {
+          await store.upsertScreen(screen);
+        }
+
+        let updatedProposal: Proposal | undefined;
+        if (
+          proposal &&
+          args.hypothesis !== undefined &&
+          args.confirmation !== undefined
+        ) {
+          updatedProposal = await designState.markProposalApplied(
+            proposal.id,
+            args.hypothesis,
+            args.confirmation
+          );
+        }
+
+        const synced = await designState.sync();
+        const validation = await store.validate();
+        const validationIssues = [
+          ...validation.tokens.issues,
+          ...validation.components.issues,
+        ];
+        const errors = validationIssues.filter(
+          (i) => i.severity === "error"
+        ).length;
+        const warnings = validationIssues.filter(
+          (i) => i.severity === "warning"
+        ).length;
+
+        const n = impact.changed.length;
+        const summaryLines = [
+          `Patched ${n} node${n === 1 ? "" : "s"} (checkpoint ${cp.manifest.id}).`,
+        ];
+        if (synced.stale.length > 0) {
+          summaryLines.push(
+            `Now stale (upstream changed): ${synced.stale.join(", ")}`
+          );
+        }
+
+        return formatResult(summaryLines.join("\n"), {
+          applied: {
+            tokenGroups: tokenGroupsChanged,
+            componentsUpserted: componentsToUpsert.map((c) => c.id),
+            componentsRemoved,
+            screensUpserted: screensToUpsert.map((s) => s.id),
+            screensRemoved,
+          },
+          changed: impact.changed,
+          approvedTouched,
+          unlocked,
+          checkpointId: cp.manifest.id,
+          ...(updatedProposal ? { proposal: updatedProposal } : {}),
+          state: {
+            stale: synced.stale,
+            lockedStale: synced.lockedStale,
+          },
+          validation: {
+            ok: errors === 0,
+            errors,
+            warnings,
           },
         });
       } catch (err: unknown) {

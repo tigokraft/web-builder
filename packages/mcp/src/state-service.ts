@@ -2,10 +2,13 @@ import * as crypto from "node:crypto";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import {
+  ProposalSchema,
   StateFileSchema,
   approveNodes,
   buildDesignGraph,
+  descendants,
   lockNodes,
+  lockedImpact,
   markInReview,
   nodesForGate,
   reconcileState,
@@ -16,7 +19,9 @@ import {
   type DesignNodeState,
   type DesignScreenSnapshot,
   type DesignSnapshot,
+  type Hypothesis,
   type NodeLock,
+  type Proposal,
   type ReconcileResult,
   type ReviewGate,
   type StateFile,
@@ -47,6 +52,19 @@ export interface DesignNodeInfo {
   state: DesignNodeState;
   lock?: NodeLock;
   upstream: string[];
+}
+
+export interface ProposalHypothesisInput {
+  statement: string;
+  predicts: string;
+  evidence: string[];
+  targets: string[];
+}
+
+export interface AddProposalInput {
+  feedback: string;
+  commentIds?: string[];
+  hypotheses: ProposalHypothesisInput[];
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
@@ -456,5 +474,161 @@ export class DesignStateService {
     }
 
     return result;
+  }
+
+  async addProposal(input: AddProposalInput): Promise<Proposal> {
+    if (input.feedback.trim().length === 0) {
+      throw new Error("Proposal feedback must not be empty.");
+    }
+    if (input.hypotheses.length < 2 || input.hypotheses.length > 3) {
+      throw new Error("Proposal must contain 2 or 3 hypotheses.");
+    }
+
+    const seenStatements = new Set<string>();
+    const seenTargets = new Set<string>();
+    for (const hyp of input.hypotheses) {
+      const normalizedStatement = hyp.statement.trim().toLowerCase();
+      if (!normalizedStatement) {
+        throw new Error("Hypothesis statement must not be empty.");
+      }
+      if (seenStatements.has(normalizedStatement)) {
+        throw new Error("The hypotheses must be distinct: duplicate statement.");
+      }
+      seenStatements.add(normalizedStatement);
+
+      if (hyp.targets.length === 0) {
+        throw new Error("Hypothesis targets must not be empty.");
+      }
+      const sortedTargets = [...new Set(hyp.targets)].sort(compareStrings);
+      const targetKey = JSON.stringify(sortedTargets);
+      if (seenTargets.has(targetKey)) {
+        throw new Error("The hypotheses must be distinct: duplicate target set.");
+      }
+      seenTargets.add(targetKey);
+    }
+
+    const synced = await this.sync();
+    const graph = this.graphFor(await this.currentFiles());
+
+    const builtHypotheses: Hypothesis[] = [];
+    for (const hyp of input.hypotheses) {
+      const expanded = this.expandIds(graph, hyp.targets);
+      if (expanded.unknown.length > 0) {
+        throw new Error(`Unknown node id(s): ${expanded.unknown.join(", ")}`);
+      }
+      const desc = descendants(graph, expanded.ids);
+      const blastRadius = [...new Set([...expanded.ids, ...desc])].sort(
+        compareStrings
+      );
+      const locked = lockedImpact(synced.state, graph, expanded.ids);
+      builtHypotheses.push({
+        statement: hyp.statement,
+        predicts: hyp.predicts,
+        evidence: [...hyp.evidence],
+        targets: [...hyp.targets],
+        blastRadius,
+        lockedImpact: locked,
+      });
+    }
+
+    const createdAt = this.now();
+    const stamp = createdAt.replace(/[-:.]/g, "");
+    const hex = crypto.randomBytes(3).toString("hex");
+    const proposal = ProposalSchema.parse({
+      id: `prop-${stamp}-${hex}`,
+      createdAt,
+      feedback: input.feedback,
+      commentIds: [...(input.commentIds ?? [])],
+      hypotheses: builtHypotheses,
+      status: "pending",
+    });
+
+    const nextState: StateFile = {
+      ...synced.state,
+      proposals: [...synced.state.proposals, proposal],
+    };
+    await this.writeState(nextState);
+    return proposal;
+  }
+
+  async getProposal(id: string): Promise<Proposal | null> {
+    const state = await this.readState();
+    if (!state) return null;
+    return state.proposals.find((p) => p.id === id) ?? null;
+  }
+
+  async markProposalApplied(
+    id: string,
+    chosen: number,
+    quote: string
+  ): Promise<Proposal> {
+    const state = await this.readState();
+    if (!state) {
+      throw new Error(`Proposal not found: ${id}`);
+    }
+    const index = state.proposals.findIndex((p) => p.id === id);
+    const existing = index >= 0 ? state.proposals[index] : undefined;
+    if (!existing) {
+      throw new Error(`Proposal not found: ${id}`);
+    }
+    if (existing.status !== "pending") {
+      throw new Error(`Proposal "${id}" is already ${existing.status}.`);
+    }
+    if (
+      !Number.isInteger(chosen) ||
+      chosen < 0 ||
+      chosen >= existing.hypotheses.length
+    ) {
+      throw new Error(
+        `Invalid hypothesis index ${chosen} for proposal "${id}".`
+      );
+    }
+    if (quote.trim().length === 0) {
+      throw new Error("Confirmation quote must not be empty.");
+    }
+    const at = this.now();
+    const updated: Proposal = ProposalSchema.parse({
+      ...existing,
+      status: "applied",
+      chosen,
+      confirmation: {
+        quote,
+        at,
+      },
+      appliedAt: at,
+    });
+    const nextProposals = [...state.proposals];
+    nextProposals[index] = updated;
+    await this.writeState({
+      ...state,
+      proposals: nextProposals,
+    });
+    return updated;
+  }
+
+  async dismissProposal(id: string): Promise<Proposal> {
+    const state = await this.readState();
+    if (!state) {
+      throw new Error(`Proposal not found: ${id}`);
+    }
+    const index = state.proposals.findIndex((p) => p.id === id);
+    const existing = index >= 0 ? state.proposals[index] : undefined;
+    if (!existing) {
+      throw new Error(`Proposal not found: ${id}`);
+    }
+    if (existing.status !== "pending") {
+      throw new Error(`Proposal "${id}" is already ${existing.status}.`);
+    }
+    const updated: Proposal = ProposalSchema.parse({
+      ...existing,
+      status: "dismissed",
+    });
+    const nextProposals = [...state.proposals];
+    nextProposals[index] = updated;
+    await this.writeState({
+      ...state,
+      proposals: nextProposals,
+    });
+    return updated;
   }
 }
