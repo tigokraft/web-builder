@@ -27,6 +27,11 @@ import {
   slopIssues,
   specDriftIssues,
   usabilityIssues,
+  EMPTY_MOTION_FINDINGS,
+  movesContent,
+  renderedMotionIssues,
+  type MotionFindings,
+  type RenderedAnimation,
   validateGuardrails,
 } from "@design-agent/rules";
 import type { Browser, Page } from "playwright-core";
@@ -53,6 +58,7 @@ import { type RenderTargetKind, versionHash } from "./hash.js";
 import { measureDocument } from "./measure.js";
 import { collectSlopFindings } from "./slop.js";
 import { collectUsabilityFindings } from "./usability.js";
+import { collectRenderedAnimations } from "./motion.js";
 
 export type ViewportName = "desktop" | "mobile";
 export type ThemeChoice = "light" | "dark" | "both";
@@ -463,6 +469,7 @@ export interface RenderOnceResult {
   craft: CraftFindings;
   composition: CompositionFindings;
   usability: UsabilityFindings;
+  motion: MotionFindings;
   fontFailures: FontLoadFailure[];
 }
 
@@ -474,6 +481,8 @@ export interface RenderOnceParams {
   isComponent: boolean;
   docId: string;
   docStates?: string[];
+  /** Collect running animations and rerun with prefers-reduced-motion: reduce when any move content. */
+  checkMotion?: boolean;
 }
 
 export async function withDeadline<T>(
@@ -565,6 +574,7 @@ export async function renderOnce(
   let composition: CompositionFindings = EMPTY_COMPOSITION_FINDINGS;
   let usability: UsabilityFindings = EMPTY_USABILITY_FINDINGS;
   let fontFailures: FontLoadFailure[] = [];
+  let animations: RenderedAnimation[] = [];
 
   try {
     const page = await context.newPage();
@@ -577,6 +587,14 @@ export async function renderOnce(
       );
     }
     await page.evaluate(() => document.fonts?.ready);
+    if (params.checkMotion) {
+      try {
+        const measured: unknown = await page.evaluate(collectRenderedAnimations);
+        animations = Array.isArray(measured) ? (measured as RenderedAnimation[]) : [];
+      } catch {
+        animations = [];
+      }
+    }
     await page.evaluate(settleAnimations);
 
     screenshotBuffer = (await page.screenshot({
@@ -630,6 +648,11 @@ export async function renderOnce(
     await context.close();
   }
 
+  const motion: MotionFindings = { ...EMPTY_MOTION_FINDINGS, animations };
+  if (animations.some(movesContent)) {
+    motion.reduced = await collectReducedMotion(browser, params);
+  }
+
   return {
     screenshotBuffer,
     layout,
@@ -639,8 +662,31 @@ export async function renderOnce(
     craft,
     composition,
     usability,
+    motion,
     fontFailures,
   };
+}
+
+/** Animations still running when the page loads with prefers-reduced-motion: reduce. */
+async function collectReducedMotion(
+  browser: Browser,
+  params: RenderOnceParams
+): Promise<RenderedAnimation[] | null> {
+  const context = await browser.newContext({
+    viewport: { width: params.size.width, height: params.size.height },
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await context.newPage();
+    await page.setContent(params.docHtml, { waitUntil: "load" });
+    await page.evaluate(() => document.fonts?.ready);
+    const measured: unknown = await page.evaluate(collectRenderedAnimations);
+    return Array.isArray(measured) ? (measured as RenderedAnimation[]) : null;
+  } catch {
+    return null;
+  } finally {
+    await context.close();
+  }
 }
 
 export async function renderTarget(
@@ -853,6 +899,7 @@ export async function renderTarget(
             isComponent: doc.isComponent,
             docId: doc.id,
             docStates: doc.states,
+            checkMotion: viewport === viewports[0] && theme === themes[0],
           };
 
           let renderResult: RenderOnceResult;
@@ -908,6 +955,7 @@ export async function renderTarget(
             craft,
             composition,
             usability,
+            motion,
             fontFailures,
           } = renderResult;
 
@@ -975,6 +1023,10 @@ export async function renderTarget(
             where,
             isScreen,
           });
+          const motionCheckIssues = renderedMotionIssues(motion, {
+            path: evalPath,
+            where,
+          });
           if (!doc.isComponent && theme === scalingTheme) {
             scalingRenders.push({ viewportWidth: size.width, findings: craft });
           }
@@ -1036,6 +1088,7 @@ export async function renderTarget(
             ...craftCheckIssues,
             ...compositionCheckIssues,
             ...usabilityCheckIssues,
+            ...motionCheckIssues,
             ...driftIssues,
             ...colorAreaIssues,
             ...docGuardrailIssues,
@@ -1048,6 +1101,7 @@ export async function renderTarget(
             ...craftCheckIssues,
             ...compositionCheckIssues,
             ...usabilityCheckIssues,
+            ...motionCheckIssues,
             ...driftIssues,
             ...colorAreaIssues,
             ...stateIssues,
