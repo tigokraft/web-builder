@@ -1,5 +1,6 @@
 import { withOklchColors } from "./color-output.js";
 import * as crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -486,7 +487,7 @@ export function createServer({
   const designState = new DesignStateService(store, history);
   const server = new McpServer({
     name: "design-agent",
-    version: "0.1.0",
+    version: packageVersion(),
   });
 
   server.registerTool(
@@ -4828,4 +4829,19 @@ export function createServer({
   );
 
   return server;
+}
+
+function packageVersion(): string {
+  const pkg: unknown = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8")
+  );
+  if (
+    typeof pkg === "object" &&
+    pkg !== null &&
+    "version" in pkg &&
+    typeof pkg.version === "string"
+  ) {
+    return pkg.version;
+  }
+  return "0.0.0";
 }
