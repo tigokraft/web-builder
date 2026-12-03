@@ -67,6 +67,15 @@ Do not verify these properties in self-critique; `validate` enforces them determ
 - `content-next-step`: Every screen guides the user to a clear next action. [Vercel]
 - `content-functional-space`: Every non-text element serves a concrete purpose (separate, label, guide, confirm); decorative filler is removed. [Rams]
 
+### Patterns
+
+Rules in [product-patterns.md](product-patterns.md).
+
+- `pattern-forms`: Visible labels, one column, errors beside their fields with `aria-describedby`, fixed-length fields sized to their content.
+- `pattern-overlays`: The lightest overlay that fits; dialogs trap and return focus, close on Escape, never stack; destructive actions styled apart and at least 24px from confirm.
+- `pattern-feedback`: No spinner under 300ms; toasts with actions or errors stay; empty states match their cause (first use, no results, read-only, cleared).
+- `pattern-translation`: Labels survive +40% length; logical properties; locale-formatted dates, numbers and currency.
+
 ### Accessibility
 
 - `a11y-focus-visible`: Visible focus indicators appear on every interactive stop; tab navigation order matches visual reading flow. [Vercel] [WCAG 2.2 SC 2.4.7]
