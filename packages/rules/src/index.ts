@@ -41,6 +41,8 @@ export * from "./icons/validate.js";
 export * from "./icons/geometry.js";
 export * from "./icons/custom.js";
 export * from "./icons/build.js";
+export * from "./icons/animate.js";
+export * from "./icons/animation-checks.js";
 export * from "./icons/license.js";
 export * from "./icons/measure.js";
 export * from "./icons/upload.js";

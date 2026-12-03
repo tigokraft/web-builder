@@ -4,6 +4,7 @@ import { parseHtml, findAll, textOf } from "./copy-html.js";
 import type { ResolvedArtDirection } from "./art-direction.js";
 import type { LayoutProfileName } from "./metrics.js";
 import { motionPhysicsIssues } from "./motion-physics.js";
+import { iconAnimationIssues } from "./icons/animation-checks.js";
 
 export interface MotionComponentInput {
   id: string;
@@ -323,6 +324,7 @@ export function validateMotion(
         ...(resolved !== undefined ? { resolved } : {}),
       })
     );
+    issues.push(...iconAnimationIssues({ path: compPath, css: compCss }));
   }
 
   for (const screen of screens) {
@@ -383,6 +385,7 @@ export function validateMotion(
         ...(resolved !== undefined ? { resolved } : {}),
       })
     );
+    issues.push(...iconAnimationIssues({ path: screenPath, css: screenOwnCss }));
 
     if (screen.marketing) {
       const root = parseHtml(screen.html);
