@@ -2,13 +2,12 @@ import type { FlattenedToken, TokensFile } from "@design-agent/rules";
 import {
   SpringEasingValueSchema,
   flattenTokens,
-  parseCssColor,
+  toOklchCss,
   resolveDarkMode,
   springEasingCss,
-  toSrgbHex,
 } from "@design-agent/rules";
 
-const OKLCH_OR_OKLAB_RE = /^okl(?:ch|ab)\(/i;
+const OKLCH_RE = /^oklch\(/i;
 
 function isDimensionGroup(path: string): boolean {
   return (
@@ -110,42 +109,29 @@ export function formatCssValue(
   return String(val);
 }
 
-/**
- * Returns the sRGB hex fallback for an oklch()/oklab() value along with the
- * original value for a `@supports (color: oklch(0 0 0))` override block.
- */
-export function resolveCssColorFallback(formatted: string): {
-  fallback: string;
-  supportsValue: string | null;
-} {
-  if (!OKLCH_OR_OKLAB_RE.test(formatted)) {
-    return { fallback: formatted, supportsValue: null };
+const LEGACY_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklab)\(.*\)|black|white|transparent)$/i;
+
+/** Writes a color value as `oklch()`: legacy syntaxes are converted, everything else passes through. */
+export function toCssColor(formatted: string): string {
+  const trimmed = formatted.trim();
+  if (OKLCH_RE.test(trimmed) || !LEGACY_COLOR_RE.test(trimmed)) {
+    return formatted;
   }
-  const parsed = parseCssColor(formatted);
-  if (!parsed) {
-    return { fallback: formatted, supportsValue: null };
-  }
-  return {
-    fallback: toSrgbHex(parsed.oklch, parsed.alpha),
-    supportsValue: formatted,
-  };
+  return toOklchCss(trimmed) ?? formatted;
 }
 
 /**
- * Appends a CSS custom property declaration with its fallback value to
- * `normalLines`, and queues the original OKLCH/OKLab value into `supportsLines`.
+ * Appends a CSS custom property declaration to `normalLines`. Colors are
+ * always written as `oklch()`, with no sRGB fallback; `supportsLines` stays
+ * empty and is kept for callers that build optional override blocks.
  */
 export function pushCssDeclaration(
   varName: string,
   formatted: string,
   normalLines: string[],
-  supportsLines: string[]
+  _supportsLines: string[]
 ): void {
-  const { fallback, supportsValue } = resolveCssColorFallback(formatted);
-  normalLines.push(`  ${varName}: ${fallback};`);
-  if (supportsValue !== null) {
-    supportsLines.push(`  ${varName}: ${supportsValue};`);
-  }
+  normalLines.push(`  ${varName}: ${toCssColor(formatted)};`);
 }
 
 function indentBlock(block: string): string {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokensFile } from "@design-agent/rules";
-import { parseCssColor, toSrgbHex } from "@design-agent/rules";
+import { toOklchCss } from "@design-agent/rules";
 import { formatCssValue, tokensToCss } from "./css.js";
 
 describe("tokensToCss", () => {
@@ -11,7 +11,7 @@ describe("tokensToCss", () => {
     expect(formatCssValue("font.size.body", 16)).toBe("16px");
     expect(formatCssValue("font.weight.bold", 700)).toBe("700");
     expect(formatCssValue("font.lineHeight.body", 1.5)).toBe("1.5");
-    expect(formatCssValue("color.text.primary", "#111111")).toBe("#111111");
+    expect(formatCssValue("color.text.primary", "oklch(0.1776 0 0)")).toBe("oklch(0.1776 0 0)");
     expect(formatCssValue("token.object", { nested: "val" })).toBeNull();
   });
 
@@ -20,12 +20,12 @@ describe("tokensToCss", () => {
       color: {
         text: {
           primary: {
-            $value: "#111111",
+            $value: "oklch(0.1776 0 0)",
             $type: "color",
             $extensions: {
               "design-agent": {
                 modes: {
-                  dark: "#f5f5f5",
+                  dark: "oklch(0.9702 0 0)",
                 },
               },
             },
@@ -65,7 +65,7 @@ describe("tokensToCss", () => {
 
     // Light block
     expect(css).toContain(":root {");
-    expect(css).toContain("--color-text-primary: #111111;");
+    expect(css).toContain("--color-text-primary: oklch(0.1776 0 0);");
     expect(css).toContain("--space-4: 16px;");
     expect(css).toContain("--radius-md: 8px;");
     expect(css).toContain("--font-size-body: 16px;");
@@ -74,7 +74,7 @@ describe("tokensToCss", () => {
 
     // Dark block
     expect(css).toContain(":root[data-theme=dark] {");
-    expect(css).toContain("--color-text-primary: #f5f5f5;");
+    expect(css).toContain("--color-text-primary: oklch(0.9702 0 0);");
 
     // Media query
     expect(css).toContain("@media (prefers-color-scheme: dark) {");
@@ -90,13 +90,13 @@ describe("tokensToCss", () => {
       },
       color: {
         brand: {
-          $value: "#0055ff",
+          $value: "oklch(0.5332 0.2596 262.64)",
         },
       },
     };
 
     const css = tokensToCss(tokensWithObject);
-    expect(css).toContain("--color-brand: #0055ff;");
+    expect(css).toContain("--color-brand: oklch(0.5332 0.2596 262.64);");
     expect(css).not.toContain("--composite-shadow");
   });
 
@@ -184,7 +184,7 @@ describe("tokensToCss", () => {
       },
       color: {
         primary: {
-          $value: "#123456",
+          $value: "oklch(0.3192 0.0725 251.17)",
         },
       },
     };
@@ -199,55 +199,45 @@ describe("tokensToCss", () => {
     );
     expect(css).toContain("--motion-easing-linear: linear;");
     expect(css).toContain("--motion-easing-easeOut: ease-out;");
-    expect(css).toContain("--color-primary: #123456;");
+    expect(css).toContain("--color-primary: oklch(0.3192 0.0725 251.17);");
 
     expect(css).not.toContain("--motion-easing-badArray");
     expect(css).not.toContain("--other-skippedArray");
   });
 
-  it("produces byte-identical output with no @supports block for hex and rgb tokens", () => {
-    const hexTokens: TokensFile = {
+  it("converts hex and rgb tokens to oklch with no fallback block", () => {
+    const legacyTokens: TokensFile = {
       color: {
         text: {
           primary: {
             $value: "#111111",
             $type: "color",
-            $extensions: {
-              "design-agent": {
-                modes: {
-                  dark: "#f5f5f5",
-                },
-              },
-            },
+            $extensions: { "design-agent": { modes: { dark: "#f5f5f5" } } },
           },
         },
-        accent: {
-          $value: "rgb(0, 102, 204)",
-          $type: "color",
-        },
+        accent: { $value: "rgb(0, 102, 204)", $type: "color" },
       },
-      space: {
-        "4": {
-          $value: 16,
-        },
-      },
+      space: { "4": { $value: 16 } },
     };
+    const text = toOklchCss("#111111");
+    const dark = toOklchCss("#f5f5f5");
+    const accent = toOklchCss("rgb(0, 102, 204)");
 
-    expect(tokensToCss(hexTokens)).toBe(
+    expect(tokensToCss(legacyTokens)).toBe(
       [
         ":root {",
-        "  --color-text-primary: #111111;",
-        "  --color-accent: rgb(0, 102, 204);",
+        `  --color-text-primary: ${text};`,
+        `  --color-accent: ${accent};`,
         "  --space-4: 16px;",
         "}",
         "",
         ":root[data-theme=dark] {",
-        "  --color-text-primary: #f5f5f5;",
+        `  --color-text-primary: ${dark};`,
         "}",
         "",
         "@media (prefers-color-scheme: dark) {",
         "  :root:not([data-theme=light]) {",
-        "    --color-text-primary: #f5f5f5;",
+        `    --color-text-primary: ${dark};`,
         "  }",
         "}",
         "",
@@ -255,121 +245,24 @@ describe("tokensToCss", () => {
     );
   });
 
-  it("emits sRGB hex fallbacks in normal blocks and original oklch values in @supports for light and dark", () => {
-    const tokens: TokensFile = {
-      color: {
-        bg: {
-          $value: "oklch(1 0 0)",
-          $type: "color",
-          $extensions: {
-            "design-agent": {
-              modes: {
-                dark: "oklch(0 0 0)",
-              },
-            },
-          },
-        },
-        text: {
-          $value: "#111111",
-          $type: "color",
-        },
-      },
-    };
-
-    expect(tokensToCss(tokens)).toBe(
-      [
-        ":root {",
-        "  --color-bg: #ffffff;",
-        "  --color-text: #111111;",
-        "}",
-        "",
-        ":root[data-theme=dark] {",
-        "  --color-bg: #000000;",
-        "}",
-        "",
-        "@media (prefers-color-scheme: dark) {",
-        "  :root:not([data-theme=light]) {",
-        "    --color-bg: #000000;",
-        "  }",
-        "}",
-        "",
-        "@supports (color: oklch(0 0 0)) {",
-        "  :root {",
-        "    --color-bg: oklch(1 0 0);",
-        "  }",
-        "",
-        "  :root[data-theme=dark] {",
-        "    --color-bg: oklch(0 0 0);",
-        "  }",
-        "",
-        "  @media (prefers-color-scheme: dark) {",
-        "    :root:not([data-theme=light]) {",
-        "      --color-bg: oklch(0 0 0);",
-        "    }",
-        "  }",
-        "}",
-        "",
-      ].join("\n")
-    );
-  });
-
-  it("gamut-maps out-of-gamut oklch and oklab tokens with alpha and case-insensitivity", () => {
-    const lightOklch = "OKLCH(0.7 0.4 150)";
-    const darkOklchAlpha = "oklch(0.6 0.15 250 / 0.5)";
-    const lightOklab = "OKLab(0.628 0.225 0.126 / 75%)";
-
-    const parsedLight = parseCssColor(lightOklch);
-    const parsedDark = parseCssColor(darkOklchAlpha);
-    const parsedOklab = parseCssColor(lightOklab);
-    expect(parsedLight).not.toBeNull();
-    expect(parsedDark).not.toBeNull();
-    expect(parsedOklab).not.toBeNull();
-
-    const expectedLightHex = toSrgbHex(parsedLight!.oklch, parsedLight!.alpha);
-    const expectedDarkHex = toSrgbHex(parsedDark!.oklch, parsedDark!.alpha);
-    const expectedOklabHex = toSrgbHex(parsedOklab!.oklch, parsedOklab!.alpha);
-
-    expect(expectedLightHex).toMatch(/^#[0-9a-f]{6}$/);
-    expect(expectedDarkHex).toMatch(/^#[0-9a-f]{6}80$/);
-    expect(expectedOklabHex).toMatch(/^#[0-9a-f]{6}bf$/);
-
+  it("writes oklch tokens unchanged, converts oklab, and never emits sRGB fallbacks", () => {
     const tokens: TokensFile = {
       color: {
         accent: {
-          $value: lightOklch,
+          $value: "OKLCH(0.7 0.4 150)",
           $type: "color",
-          $extensions: {
-            "design-agent": {
-              modes: {
-                dark: darkOklchAlpha,
-              },
-            },
-          },
+          $extensions: { "design-agent": { modes: { dark: "oklch(0.6 0.15 250 / 0.5)" } } },
         },
-        warning: {
-          $value: lightOklab,
-          $type: "color",
-        },
+        warning: { $value: "OKLab(0.628 0.225 0.126 / 75%)", $type: "color" },
       },
     };
 
     const css = tokensToCss(tokens);
-    const supportsIdx = css.indexOf("@supports (color: oklch(0 0 0))");
-    expect(supportsIdx).toBeGreaterThan(0);
-
-    const normalSection = css.slice(0, supportsIdx);
-    const supportsSection = css.slice(supportsIdx);
-
-    expect(normalSection).toContain(`--color-accent: ${expectedLightHex};`);
-    expect(normalSection).toContain(`--color-warning: ${expectedOklabHex};`);
-    expect(normalSection).toContain(`--color-accent: ${expectedDarkHex};`);
-    expect(normalSection).not.toContain("OKLCH(");
-    expect(normalSection).not.toContain("oklch(");
-    expect(normalSection).not.toContain("OKLab(");
-
-    expect(supportsSection).toContain(`--color-accent: ${lightOklch};`);
-    expect(supportsSection).toContain(`--color-warning: ${lightOklab};`);
-    expect(supportsSection).toContain(`--color-accent: ${darkOklchAlpha};`);
+    expect(css).toContain("--color-accent: OKLCH(0.7 0.4 150);");
+    expect(css).toContain("--color-accent: oklch(0.6 0.15 250 / 0.5);");
+    expect(css).toMatch(/--color-warning: oklch\(0\.\d+ 0\.\d+ [\d.]+ \/ 0\.75\);/);
+    expect(css).not.toContain("@supports");
+    expect(css).not.toMatch(/#[0-9a-f]{6}/i);
   });
 
   it("formats spring easing tokens under motion.easing.* as linear() CSS", () => {

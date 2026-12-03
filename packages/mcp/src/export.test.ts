@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokensFile } from "@design-agent/rules";
-import { parseCssColor, toSrgbHex } from "@design-agent/rules";
+import { parseCssColor, toOklchCss, toSrgbHex } from "@design-agent/rules";
 import { exportTokens, toIdentifier, toLowerCamelCase } from "./export.js";
 
 describe("exportTokens", () => {
@@ -50,24 +50,24 @@ describe("exportTokens", () => {
   it("exports CSS format with tokens.css and expected values", () => {
     const result = exportTokens(sampleTokens, "css");
     expect(result.filename).toBe("tokens.css");
-    expect(result.content).toContain("--color-text-primary: #111111;");
+    expect(result.content).toContain(`--color-text-primary: ${toOklchCss("#111111")};`);
     expect(result.content).toContain("--space-4: 16px;");
     expect(result.content).toContain("--radius-md: 8px;");
     expect(result.content).toContain("--font-size-body: 16px;");
     expect(result.content).toContain(":root[data-theme=dark] {");
-    expect(result.content).toContain("--color-text-primary: #f5f5f5;");
+    expect(result.content).toContain(`--color-text-primary: ${toOklchCss("#f5f5f5")};`);
   });
 
   it("exports Tailwind format with tailwind.css and @theme mappings", () => {
     const result = exportTokens(sampleTokens, "tailwind");
     expect(result.filename).toBe("tailwind.css");
     expect(result.content).toContain("@theme {");
-    expect(result.content).toContain("--color-text-primary: #111111;");
+    expect(result.content).toContain(`--color-text-primary: ${toOklchCss("#111111")};`);
     expect(result.content).toContain("--spacing-4: 16px;");
     expect(result.content).toContain("--radius-md: 8px;");
     expect(result.content).toContain("--text-body: 16px;");
     expect(result.content).toContain(":root[data-theme=dark] {");
-    expect(result.content).toContain("--color-text-primary: #f5f5f5;");
+    expect(result.content).toContain(`--color-text-primary: ${toOklchCss("#f5f5f5")};`);
     expect(result.content).toContain("@media (prefers-color-scheme: dark) {");
   });
 
@@ -107,24 +107,24 @@ describe("exportTokens", () => {
     expect(result.content).toContain("val body = 16.sp");
   });
 
-  it("exports Tailwind format byte-identically without @supports for hex tokens", () => {
+  it("exports Tailwind format with hex tokens converted to oklch", () => {
     const result = exportTokens(sampleTokens, "tailwind");
     expect(result.content).toBe(
       [
         "@theme {",
-        "  --color-text-primary: #111111;",
+        `  --color-text-primary: ${toOklchCss("#111111")};`,
         "  --spacing-4: 16px;",
         "  --radius-md: 8px;",
         "  --text-body: 16px;",
         "}",
         "",
         ":root[data-theme=dark] {",
-        "  --color-text-primary: #f5f5f5;",
+        `  --color-text-primary: ${toOklchCss("#f5f5f5")};`,
         "}",
         "",
         "@media (prefers-color-scheme: dark) {",
         "  :root:not([data-theme=light]) {",
-        "    --color-text-primary: #f5f5f5;",
+        `    --color-text-primary: ${toOklchCss("#f5f5f5")};`,
         "  }",
         "}",
         "",
@@ -132,63 +132,32 @@ describe("exportTokens", () => {
     );
   });
 
-  it("exports Tailwind format with sRGB hex fallbacks and @supports overrides for oklch and oklab tokens", () => {
-    const lightOklch = "oklch(0.7 0.4 150)";
-    const darkOklab = "oklab(0.3 -0.05 0.05)";
-    const parsedLight = parseCssColor(lightOklch);
-    const parsedDark = parseCssColor(darkOklab);
-    expect(parsedLight).not.toBeNull();
-    expect(parsedDark).not.toBeNull();
-
-    const lightHex = toSrgbHex(parsedLight!.oklch, parsedLight!.alpha);
-    const darkHex = toSrgbHex(parsedDark!.oklch, parsedDark!.alpha);
-
+  it("exports Tailwind format with oklch kept, oklab converted, and no sRGB fallback", () => {
     const tokens: TokensFile = {
       color: {
         accent: {
-          $value: lightOklch,
+          $value: "oklch(0.7 0.4 150)",
           $type: "color",
-          $extensions: {
-            "design-agent": {
-              modes: {
-                dark: darkOklab,
-              },
-            },
-          },
+          $extensions: { "design-agent": { modes: { dark: "oklab(0.3 -0.05 0.05)" } } },
         },
       },
     };
+    const dark = toOklchCss("oklab(0.3 -0.05 0.05)");
 
     const result = exportTokens(tokens, "tailwind");
     expect(result.content).toBe(
       [
         "@theme {",
-        `  --color-accent: ${lightHex};`,
+        "  --color-accent: oklch(0.7 0.4 150);",
         "}",
         "",
         ":root[data-theme=dark] {",
-        `  --color-accent: ${darkHex};`,
+        `  --color-accent: ${dark};`,
         "}",
         "",
         "@media (prefers-color-scheme: dark) {",
         "  :root:not([data-theme=light]) {",
-        `    --color-accent: ${darkHex};`,
-        "  }",
-        "}",
-        "",
-        "@supports (color: oklch(0 0 0)) {",
-        "  :root {",
-        `    --color-accent: ${lightOklch};`,
-        "  }",
-        "",
-        "  :root[data-theme=dark] {",
-        `    --color-accent: ${darkOklab};`,
-        "  }",
-        "",
-        "  @media (prefers-color-scheme: dark) {",
-        "    :root:not([data-theme=light]) {",
-        `      --color-accent: ${darkOklab};`,
-        "    }",
+        `    --color-accent: ${dark};`,
         "  }",
         "}",
         "",
