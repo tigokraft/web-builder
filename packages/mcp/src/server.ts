@@ -1,3 +1,4 @@
+import { withOklchColors } from "./color-output.js";
 import * as crypto from "node:crypto";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
@@ -749,7 +750,7 @@ export function createServer({
           const itemCount = compactItems.length;
           const summary = `${itemCount} item${itemCount === 1 ? "" : "s"}, ${totalRegions} region${totalRegions === 1 ? "" : "s"}. Call inspiration_get with an id to see region crops.`;
           return formatResult(summary, {
-            items: compactItems,
+            items: withOklchColors(compactItems),
           });
         }
 
@@ -762,7 +763,7 @@ export function createServer({
           return formatResult(
             `Inspiration capture for "${args.id}" is still pending.`,
             {
-              item,
+              item: withOklchColors(item),
               status: "pending",
             }
           );
@@ -774,8 +775,8 @@ export function createServer({
           return formatResult(
             `Inspiration item "${args.id}" retrieved.`,
             {
-              item,
-              capture: captureData,
+              item: withOklchColors(item),
+              capture: withOklchColors(captureData),
             }
           );
         }
@@ -853,8 +854,8 @@ export function createServer({
               type: "text" as const,
               text: `${summary}\n\n${JSON.stringify(
                 {
-                  item,
-                  capture: captureData,
+                  item: withOklchColors(item),
+                  capture: withOklchColors(captureData),
                   regions: regionsPayload,
                 },
                 null,
@@ -1939,7 +1940,7 @@ export function createServer({
     {
       title: "Search Logos",
       description:
-        'Search brand and tool logos by name, title and alias in Simple Icons (simple-icons: one-colour marks with the brand hex and guidelines) and SVG Logos by Gil Barbara (logos: full colour; names ending in -icon are the mark alone, others include the wordmark). Both are CC0 npm packages pinned by version and integrity; a few Simple Icons marks carry a license of their own (licenseStatus shows it). Use logos only for integrations, tools and partners the product really works with. Results carry ref ("source:name") to pass to logos_add, title, variant, width, height, hex and license.\nExample: {"queries": ["stripe", "github", "slack"]}',
+        'Search brand and tool logos by name, title and alias in Simple Icons (simple-icons: one-colour marks with the brand color (in oklch) and guidelines) and SVG Logos by Gil Barbara (logos: full colour; names ending in -icon are the mark alone, others include the wordmark). Both are CC0 npm packages pinned by version and integrity; a few Simple Icons marks carry a license of their own (licenseStatus shows it). Use logos only for integrations, tools and partners the product really works with. Results carry ref ("source:name") to pass to logos_add, title, variant, width, height, color (oklch) and license.\nExample: {"queries": ["stripe", "github", "slack"]}',
       inputSchema: {
         query: z.string().min(1).optional().describe("One brand or tool name"),
         queries: z
@@ -1978,7 +1979,7 @@ export function createServer({
     {
       title: "Add Logos",
       description:
-        'Add logos by ref from logos_search ("simple-icons:stripe", "logos:github-icon"); a plain name is looked up in simple-icons, then logos. Each is written to design/logos/<source>/<name>.svg, recorded in design/logos.json and design/logos/credits.json (source, version, license, guidelines, trademark note), and returned as svg markup with class="logo", data-logo="source:name", role="img" and aria-label (pass title when the brand spells its name differently). Mono logos take currentColor (set the brand hex as color when the brand needs it); colour logos keep their colours and proportions, 24px high. A logo whose own license is not used without asking goes through await_review gate "icon-license". validate reports logos that were not added, and marketing screens that show logos without a visible trademark line. Never draw a logo or a look-alike with icons_create.\nExample: {"names": ["simple-icons:stripe", {"name": "logos:github-icon", "title": "GitHub", "usage": "integrations grid"}]}',
+        'Add logos by ref from logos_search ("simple-icons:stripe", "logos:github-icon"); a plain name is looked up in simple-icons, then logos. Each is written to design/logos/<source>/<name>.svg, recorded in design/logos.json and design/logos/credits.json (source, version, license, guidelines, trademark note), and returned as svg markup with class="logo", data-logo="source:name", role="img" and aria-label (pass title when the brand spells its name differently). Mono logos take currentColor (set the brand color, in oklch, as color when the brand needs it); colours in the returned svg are written as oklch(); colour logos keep their colours and proportions, 24px high. A logo whose own license is not used without asking goes through await_review gate "icon-license". validate reports logos that were not added, and marketing screens that show logos without a visible trademark line. Never draw a logo or a look-alike with icons_create.\nExample: {"names": ["simple-icons:stripe", {"name": "logos:github-icon", "title": "GitHub", "usage": "integrations grid"}]}',
       inputSchema: {
         names: z
           .preprocess(
@@ -2027,7 +2028,7 @@ export function createServer({
     {
       title: "Set Design Tokens",
       description:
-        'Deep-merge DTCG design tokens into the existing token file (the default). Pass replace: true to overwrite the whole file; tokens not in the call are then removed. The result lists token groups added, changed and removed, and the total token count. The merge parameter is deprecated and ignored. Call during the tokens stage.\nExample: {"tokens": {"color": {"primary": {"$value": "#000000", "$type": "color"}}}}',
+        'Deep-merge DTCG design tokens into the existing token file (the default). Write every color, light and dark, as oklch(L C h) or oklch(L C h / a), or as an alias; hex, rgb(), hsl() and named colors fail color-format. Pass replace: true to overwrite the whole file; tokens not in the call are then removed. The result lists token groups added, changed and removed, and the total token count. The merge parameter is deprecated and ignored. Call during the tokens stage.\nExample: {"tokens": {"color": {"primary": {"$value": "oklch(0.21 0.02 260)", "$type": "color"}}}}',
       inputSchema: {
         tokens: z
           .record(z.string(), z.unknown())
@@ -3768,7 +3769,7 @@ export function createServer({
     {
       title: "Apply Scoped Patch",
       description:
-        'Apply a scoped change to tokens, components, and/or screens. Patches touching only draft, in_review, or stale nodes may run without a proposal. Patches changing approved or approved_locked nodes require proposalId, hypothesis (0-based index), and confirmation (the user\'s own words) from feedback_propose, with all changed nodes inside that hypothesis\'s blast radius. Locked targets additionally require unlockApproved: true. Takes an auto-before-patch checkpoint before writing.\nExample: {"proposalId": "prop-20260601T120000000Z-a1b2c3", "hypothesis": 0, "confirmation": "Go with the darker accent", "changes": {"tokens": {"color": {"accent": {"500": {"$value": "#1d4ed8", "$type": "color"}}}}}}',
+        'Apply a scoped change to tokens, components, and/or screens. Patches touching only draft, in_review, or stale nodes may run without a proposal. Patches changing approved or approved_locked nodes require proposalId, hypothesis (0-based index), and confirmation (the user\'s own words) from feedback_propose, with all changed nodes inside that hypothesis\'s blast radius. Locked targets additionally require unlockApproved: true. Takes an auto-before-patch checkpoint before writing.\nExample: {"proposalId": "prop-20260601T120000000Z-a1b2c3", "hypothesis": 0, "confirmation": "Go with the darker accent", "changes": {"tokens": {"color": {"accent": {"500": {"$value": "oklch(0.4882 0.2172 264.38)", "$type": "color"}}}}}}',
       inputSchema: {
         proposalId: z
           .string()
@@ -4177,7 +4178,7 @@ export function createServer({
     {
       title: "Fork Design Branches",
       description:
-        'Fork 2 to 3 divergent design branches (full token files plus optional art direction) under design/branches/ID/ for user comparison in the canvas Branches view. Enforces the Vendi diversity gate (0.70 * N) and runs Verbalized Sampling checks and token validation without touching tokens.json.\nExample: {"branches": [{"id": "editorial", "label": "Editorial", "rationale": "Warm serif direction", "probability": 0.6, "tokens": {"color": {"accent": {"$value": "#b91c1c", "$type": "color"}}}}, {"id": "swiss", "label": "Swiss", "rationale": "Crisp high-contrast grid", "probability": 0.2, "tokens": {"color": {"accent": {"$value": "#1d4ed8", "$type": "color"}}}}]}',
+        'Fork 2 to 3 divergent design branches (full token files plus optional art direction) under design/branches/ID/ for user comparison in the canvas Branches view. Enforces the Vendi diversity gate (0.70 * N) and runs Verbalized Sampling checks and token validation without touching tokens.json.\nExample: {"branches": [{"id": "editorial", "label": "Editorial", "rationale": "Warm serif direction", "probability": 0.6, "tokens": {"color": {"accent": {"$value": "oklch(0.5054 0.1905 27.52)", "$type": "color"}}}}, {"id": "swiss", "label": "Swiss", "rationale": "Crisp high-contrast grid", "probability": 0.2, "tokens": {"color": {"accent": {"$value": "oklch(0.4882 0.2172 264.38)", "$type": "color"}}}}]}',
       inputSchema: {
         branches: z
           .array(
@@ -4642,7 +4643,7 @@ export function createServer({
     {
       title: "Record Design Decision",
       description:
-        'Record a design decision with at least two rejected alternatives and why each lost; call after choosing between directions, after branch exploration without merge, and when the user settles a debated trade-off.\nExample: {"title": "Primary CTA color", "context": "Need clear contrast on light cards", "decision": "Use deep cobalt #1d4ed8", "alternatives": [{"option": "Amber gold", "whyRejected": "Low contrast on white"}, {"option": "Emerald green", "whyRejected": "Reserved for success states"}]}',
+        'Record a design decision with at least two rejected alternatives and why each lost; call after choosing between directions, after branch exploration without merge, and when the user settles a debated trade-off.\nExample: {"title": "Primary CTA color", "context": "Need clear contrast on light cards", "decision": "Use deep cobalt oklch(0.4882 0.2172 264.38)", "alternatives": [{"option": "Amber gold", "whyRejected": "Low contrast on white"}, {"option": "Emerald green", "whyRejected": "Reserved for success states"}]}',
       inputSchema: {
         title: z.string().describe("Decision title"),
         context: z.string().describe("Context and constraints behind the decision"),

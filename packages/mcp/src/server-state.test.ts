@@ -95,8 +95,8 @@ async function setAndApproveFonts(
 
 const completeTokens = {
   color: {
-    text: { primary: { $value: "#000000", $type: "color" } },
-    bg: { primary: { $value: "#ffffff", $type: "color" } },
+    text: { primary: { $value: "oklch(0 0 0)", $type: "color" } },
+    bg: { primary: { $value: "oklch(1 0 0)", $type: "color" } },
   },
   font: {
     family: { body: { $value: "Inter", $type: "fontFamily" } },
@@ -147,12 +147,12 @@ describe("design-agent MCP server design state and history tools", () => {
         measured: {
           fonts: ["Inter"],
           radii: [6],
-          colors: ["#111111"],
+          colors: ["oklch(0.1776 0 0)"],
           spacing: [4, 8],
         } as unknown as CaptureResult["measured"],
         traits: ["6px radii"],
         suggested: {
-          tokens: { color: { primary: { $value: "#111111" } } },
+          tokens: { color: { primary: { $value: "oklch(0.1776 0 0)" } } },
           validation: { ok: true, issues: [] },
         },
         skipped: [],
@@ -309,7 +309,7 @@ describe("design-agent MCP server design state and history tools", () => {
       name: "tokens_set",
       arguments: {
         tokens: {
-          color: { text: { primary: { $value: "#111111", $type: "color" } } },
+          color: { text: { primary: { $value: "oklch(0.1776 0 0)", $type: "color" } } },
         },
       },
     });

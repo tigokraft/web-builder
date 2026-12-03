@@ -87,8 +87,8 @@ async function setAndApproveFonts(
 
 const completeTokens = {
   color: {
-    text: { primary: { $value: "#000000", $type: "color" } },
-    bg: { primary: { $value: "#ffffff", $type: "color" } },
+    text: { primary: { $value: "oklch(0 0 0)", $type: "color" } },
+    bg: { primary: { $value: "oklch(1 0 0)", $type: "color" } },
   },
   font: {
     family: { body: { $value: "Inter", $type: "fontFamily" } },
@@ -158,12 +158,12 @@ describe("design-agent MCP server", () => {
           measured: {
             fonts: ["Inter"],
             radii: [6],
-            colors: ["#111111"],
+            colors: ["oklch(0.1776 0 0)"],
             spacing: [4, 8],
           } as unknown as CaptureResult["measured"],
           traits: ["6px radii", "captured-trait"],
           suggested: {
-            tokens: { color: { primary: { $value: "#111111" } } },
+            tokens: { color: { primary: { $value: "oklch(0.1776 0 0)" } } },
             validation: { ok: true, issues: [] },
           },
           skipped: [],
@@ -286,13 +286,13 @@ describe("design-agent MCP server", () => {
       color: {
         text: {
           primary: {
-            $value: "#888888",
+            $value: "oklch(0.6268 0 0)",
             $type: "color",
           },
         },
         bg: {
           primary: {
-            $value: "#ffffff",
+            $value: "oklch(1 0 0)",
             $type: "color",
           },
         },
@@ -346,13 +346,13 @@ describe("design-agent MCP server", () => {
       color: {
         text: {
           primary: {
-            $value: "#888888",
+            $value: "oklch(0.6268 0 0)",
             $type: "color",
           },
         },
         bg: {
           primary: {
-            $value: "#ffffff",
+            $value: "oklch(1 0 0)",
             $type: "color",
           },
         },
@@ -395,8 +395,8 @@ describe("design-agent MCP server", () => {
       color: {
         ...completeTokens.color,
         accent: {
-          base: { $value: "#0066cc", $type: "color" },
-          secondary: { $value: "#9900cc", $type: "color" },
+          base: { $value: "oklch(0.522 0.1771 255.83)", $type: "color" },
+          secondary: { $value: "oklch(0.5162 0.2567 313.23)", $type: "color" },
         },
       },
     };
@@ -440,9 +440,9 @@ describe("design-agent MCP server", () => {
       color: {
         ...completeTokens.color,
         accent: {
-          base: { $value: "#0066cc", $type: "color" },
-          hover: { $value: "#0055bb", $type: "color" },
-          disabled: { $value: "#cccccc", $type: "color" },
+          base: { $value: "oklch(0.522 0.1771 255.83)", $type: "color" },
+          hover: { $value: "oklch(0.4718 0.1757 258.13)", $type: "color" },
+          disabled: { $value: "oklch(0.8452 0 0)", $type: "color" },
         },
       },
     };
@@ -512,7 +512,7 @@ describe("design-agent MCP server", () => {
       color: {
         text: {
           primary: {
-            $value: "#000000",
+            $value: "oklch(0 0 0)",
             $type: "color",
           },
         },
@@ -541,7 +541,7 @@ describe("design-agent MCP server", () => {
     expect(text).toContain("tokens.css");
     const exportedFile = path.join(tempDir, "design", "exports", "tokens.css");
     const content = await fsPromises.readFile(exportedFile, "utf-8");
-    expect(content).toContain("--color-text-primary: #000000;");
+    expect(content).toContain("--color-text-primary: oklch(0 0 0);");
   });
 
   it("inspiration_add moves stage brief to inspiration", async () => {
@@ -631,13 +631,13 @@ describe("design-agent MCP server", () => {
       color: {
         text: {
           primary: {
-            $value: "#000000",
+            $value: "oklch(0 0 0)",
             $type: "color",
           },
         },
         bg: {
           primary: {
-            $value: "#ffffff",
+            $value: "oklch(1 0 0)",
             $type: "color",
           },
         },
@@ -704,13 +704,13 @@ describe("design-agent MCP server", () => {
       color: {
         text: {
           primary: {
-            $value: "#000000",
+            $value: "oklch(0 0 0)",
             $type: "color",
           },
         },
         bg: {
           primary: {
-            $value: "#ffffff",
+            $value: "oklch(1 0 0)",
             $type: "color",
           },
         },
@@ -1319,8 +1319,8 @@ describe("design-agent MCP server", () => {
   describe("tokens_set merge and replace", () => {
     const colors = {
       color: {
-        text: { primary: { $value: "#000000", $type: "color" } },
-        bg: { primary: { $value: "#ffffff", $type: "color" } },
+        text: { primary: { $value: "oklch(0 0 0)", $type: "color" } },
+        bg: { primary: { $value: "oklch(1 0 0)", $type: "color" } },
       },
     };
     const fonts = {
@@ -1367,8 +1367,8 @@ describe("design-agent MCP server", () => {
           tokens: {
             color: {
               text: {
-                primary: { $value: "#111111", $type: "color" },
-                secondary: { $value: "#222222", $type: "color" },
+                primary: { $value: "oklch(0.1776 0 0)", $type: "color" },
+                secondary: { $value: "oklch(0.252 0 0)", $type: "color" },
               },
             },
           },
@@ -1438,8 +1438,8 @@ describe("design-agent MCP server", () => {
   it("tokens_set refuses before guardrails approval and after guardrails change", async () => {
     const validTokens = {
       color: {
-        text: { primary: { $value: "#000000", $type: "color" } },
-        bg: { primary: { $value: "#ffffff", $type: "color" } },
+        text: { primary: { $value: "oklch(0 0 0)", $type: "color" } },
+        bg: { primary: { $value: "oklch(1 0 0)", $type: "color" } },
       },
     };
 
@@ -1539,8 +1539,8 @@ describe("design-agent MCP server", () => {
     await setAndApproveFonts(client, reviews);
     const validTokens = {
       color: {
-        text: { primary: { $value: "#000000", $type: "color" } },
-        bg: { primary: { $value: "#ffffff", $type: "color" } },
+        text: { primary: { $value: "oklch(0 0 0)", $type: "color" } },
+        bg: { primary: { $value: "oklch(1 0 0)", $type: "color" } },
       },
     };
     await client.callTool({
@@ -2020,8 +2020,8 @@ describe("design-agent MCP server", () => {
   it("tokens_set refuses when approved review is followed by later submitted changes review", async () => {
     const validTokens = {
       color: {
-        text: { primary: { $value: "#000000", $type: "color" } },
-        bg: { primary: { $value: "#ffffff", $type: "color" } },
+        text: { primary: { $value: "oklch(0 0 0)", $type: "color" } },
+        bg: { primary: { $value: "oklch(1 0 0)", $type: "color" } },
       },
     };
 
@@ -3687,8 +3687,8 @@ describe("design-agent MCP server fonts", () => {
       color: {
         ...completeTokens.color,
         accent: {
-          base: { $value: "#0066cc", $type: "color" },
-          secondary: { $value: "#9900cc", $type: "color" },
+          base: { $value: "oklch(0.522 0.1771 255.83)", $type: "color" },
+          secondary: { $value: "oklch(0.5162 0.2567 313.23)", $type: "color" },
         },
       },
     };
@@ -3719,9 +3719,9 @@ describe("design-agent MCP server fonts", () => {
       color: {
         ...completeTokens.color,
         accent: {
-          base: { $value: "#0066cc", $type: "color" },
-          hover: { $value: "#0055bb", $type: "color" },
-          disabled: { $value: "#cccccc", $type: "color" },
+          base: { $value: "oklch(0.522 0.1771 255.83)", $type: "color" },
+          hover: { $value: "oklch(0.4718 0.1757 258.13)", $type: "color" },
+          disabled: { $value: "oklch(0.8452 0 0)", $type: "color" },
         },
       },
     };

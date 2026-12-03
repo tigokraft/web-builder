@@ -621,7 +621,7 @@ describe("startHttpServer", () => {
       color: {
         text: {
           primary: {
-            $value: "#000000",
+            $value: "oklch(0 0 0)",
           },
         },
       },
@@ -781,7 +781,7 @@ describe("startHttpServer", () => {
 
     it("prepends @font-face rules with served urls to state cssVars", async () => {
       await store.writeTokens({
-        color: { text: { primary: { $value: "#111111" } } },
+        color: { text: { primary: { $value: "oklch(0.1776 0 0)" } } },
       });
       await seedFonts();
       const res = await fetch(`${server.url}/api/state`);
@@ -789,12 +789,12 @@ describe("startHttpServer", () => {
       expect(json.cssVars.startsWith("@font-face {")).toBe(true);
       expect(json.cssVars).toContain('font-family: "Inter";');
       expect(json.cssVars).toContain('url("/fonts/inter/inter-latin-normal.woff2")');
-      expect(json.cssVars).toContain("--color-text-primary: #111111;");
+      expect(json.cssVars).toContain("--color-text-primary: oklch(0.1776 0 0);");
     });
 
     it("leaves cssVars unchanged without fonts.json", async () => {
       await store.writeTokens({
-        color: { text: { primary: { $value: "#111111" } } },
+        color: { text: { primary: { $value: "oklch(0.1776 0 0)" } } },
       });
       const json = (await (await fetch(`${server.url}/api/state`)).json()) as {
         cssVars: string;
@@ -828,7 +828,7 @@ describe("startHttpServer", () => {
   });
 
   describe("icon uploads", () => {
-    const icon = (y: number) => `<svg viewBox="0 0 24 24" fill="none"><path d="M4 ${y}h16v12H4z" stroke="#222" stroke-width="2"/></svg>`;
+    const icon = (y: number) => `<svg viewBox="0 0 24 24" fill="none"><path d="M4 ${y}h16v12H4z" stroke="oklch(0.252 0 0)" stroke-width="2"/></svg>`;
     const file = (p: string, text: string) => ({ path: p, data: Buffer.from(text).toString("base64") });
 
     it("stores dropped SVGs and lists the set in /api/state", async () => {
@@ -859,7 +859,7 @@ describe("startHttpServer", () => {
 
   it("GET /api/state includes designState, decisions, and branches with cssVars", async () => {
     await store.writeTokens({
-      color: { text: { primary: { $value: "#111111", $type: "color" } } },
+      color: { text: { primary: { $value: "oklch(0.1776 0 0)", $type: "color" } } },
     });
     await store.writeBranch({
       meta: {
@@ -871,7 +871,7 @@ describe("startHttpServer", () => {
         base: "current",
       },
       tokens: {
-        color: { text: { primary: { $value: "#2b1d12", $type: "color" } } },
+        color: { text: { primary: { $value: "oklch(0.245 0.0294 58.99)", $type: "color" } } },
       },
       artDirection: null,
     });
@@ -882,8 +882,8 @@ describe("startHttpServer", () => {
       context: "Contrast on light paper",
       decision: "Use #111111",
       alternatives: [
-        { option: "#444444", whyRejected: "Lower contrast" },
-        { option: "#000000", whyRejected: "Too harsh" },
+        { option: "oklch(0.3867 0 0)", whyRejected: "Lower contrast" },
+        { option: "oklch(0 0 0)", whyRejected: "Too harsh" },
       ],
       consequences: ["Stronger contrast"],
       nodes: ["tokens:color.text"],
@@ -916,7 +916,7 @@ describe("startHttpServer", () => {
     expect(json.branches).toHaveLength(1);
     expect(json.branches[0]?.id).toBe("warm-alt");
     expect(json.branches[0]?.artDirection).toBeNull();
-    expect(json.branches[0]?.cssVars).toContain("--color-text-primary: #2b1d12;");
+    expect(json.branches[0]?.cssVars).toContain("--color-text-primary: oklch(0.245 0.0294 58.99);");
   });
 
   it("PATCH /api/comments/:id sets and clears triage", async () => {
@@ -946,7 +946,7 @@ describe("startHttpServer", () => {
 
   it("POST /api/state/lock locks a node, /api/state reflects approved_locked, unlock clears lock, and unknown id returns 400", async () => {
     await store.writeTokens({
-      color: { text: { primary: { $value: "#111111" } } },
+      color: { text: { primary: { $value: "oklch(0.1776 0 0)" } } },
     });
 
     const lockRes = await fetch(`${server.url}/api/state/lock`, {
