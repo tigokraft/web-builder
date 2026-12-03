@@ -1,3 +1,4 @@
+import { toOklchCss } from "@design-agent/rules";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import type { IconLicensePolicy, IconLicenseRequest, LogoEntry, LogoSource, LogoSourceId, LogosFile } from "@design-agent/rules";
@@ -86,7 +87,7 @@ export async function searchLogos(deps: LogoToolDeps, args: SearchLogosArgs): Pr
           variant: variantOf(source.id, logo.name),
           width: logo.width,
           height: logo.height,
-          ...(logo.hex ? { hex: `#${logo.hex}` } : {}),
+          ...(logo.hex ? { color: toOklchCss(`#${logo.hex}`) ?? `#${logo.hex}` } : {}),
           license: license.id,
           licenseStatus: iconLicensePolicy(license.id, license.id).status,
           ...(args.includeSvg ? { svg: logo.svg } : {}),
@@ -99,7 +100,7 @@ export async function searchLogos(deps: LogoToolDeps, args: SearchLogosArgs): Pr
   const total = Object.values(results).reduce((n, r) => n + Object.values(r).reduce((m, l) => m + l.length, 0), 0);
   return {
     ok: true,
-    summary: `Found ${plural(total, "logo")} for ${plural(args.queries.length, "query")} in ${sources.map((s) => s.id).join(", ")}.${misses.length > 0 ? ` No match: ${misses.join("; ")}.` : ""} Add with logos_add by ref: simple-icons marks are one colour (currentColor or the brand hex); logos keep their own colours, and names ending in -icon are the mark without the wordmark.`,
+    summary: `Found ${plural(total, "logo")} for ${plural(args.queries.length, "query")} in ${sources.map((s) => s.id).join(", ")}.${misses.length > 0 ? ` No match: ${misses.join("; ")}.` : ""} Add with logos_add by ref: simple-icons marks are one colour (currentColor or the brand color in oklch); logos keep their own colours, and names ending in -icon are the mark without the wordmark.`,
     data: { results, ...(misses.length > 0 ? { noMatch: misses } : {}) },
   };
 }
@@ -113,11 +114,19 @@ export interface AddLogoRequest {
   usage?: string;
 }
 
-/** The logo as inline markup: its own viewBox, an accessible name, currentColor for mono logos. */
+const SVG_HEX_COLOR_RE =
+  /((?:fill|stroke|stop-color|flood-color|lighting-color|color)\s*(?:=\s*["']|:\s*))(#[0-9a-f]{3,8})\b/gi;
+
+/** Rewrites hex colors in SVG color attributes and style declarations as `oklch()`. */
+export function svgColorsToOklch(svg: string): string {
+  return svg.replace(SVG_HEX_COLOR_RE, (_m, lead: string, hex: string) => `${lead}${toOklchCss(hex) ?? hex}`);
+}
+
+/** The logo as inline markup: its own viewBox, an accessible name, currentColor for mono logos, colors in oklch(). */
 export function renderLogo(source: LogoSource, logo: LogoRecord, title: string): string {
   const open = logo.svg.match(/<svg\b[^>]*>/);
   const viewBox = open?.[0].match(/viewBox="([^"]*)"/)?.[1] ?? `0 0 ${logo.width} ${logo.height}`;
-  const inner = logo.svg.slice((open?.index ?? 0) + (open?.[0].length ?? 0), logo.svg.lastIndexOf("</svg>"));
+  const inner = svgColorsToOklch(logo.svg.slice((open?.index ?? 0) + (open?.[0].length ?? 0), logo.svg.lastIndexOf("</svg>")));
   const width = source.kind === "mono" ? LOGO_HEIGHT : Math.round((LOGO_HEIGHT * logo.width) / logo.height);
   return svgDocument(inner, {
     viewBox,
@@ -263,7 +272,7 @@ export async function addLogos(deps: LogoToolDeps, requests: AddLogoRequest[]): 
       variant: variantOf(source.id, logo.name),
       file: rel,
       svg,
-      ...(logo.hex ? { hex: `#${logo.hex}` } : {}),
+      ...(logo.hex ? { color: toOklchCss(`#${logo.hex}`) ?? `#${logo.hex}` } : {}),
       license: license.id,
       licenseStatus: gate.status,
       ...(logo.guidelines ? { guidelines: logo.guidelines } : {}),
@@ -294,7 +303,7 @@ export async function addLogos(deps: LogoToolDeps, requests: AddLogoRequest[]): 
 
   return {
     ok: true,
-    summary: `Added ${plural(added.length, "logo")}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => m.name).join(", ")}` : ""}.${held.length > 0 ? ` Waiting for license approval: ${held.map((h) => h.error).join(" ")} ${held[0]?.instruction}` : ""} Inline the returned svg; keep its proportions and colours (a mono logo takes the text colour, or its brand hex). A marketing screen that shows logos needs a visible trademark line, for example: "${TRADEMARK_NOTE}"`,
+    summary: `Added ${plural(added.length, "logo")}${missing.length > 0 ? `; ${missing.length} not found: ${missing.map((m) => m.name).join(", ")}` : ""}.${held.length > 0 ? ` Waiting for license approval: ${held.map((h) => h.error).join(" ")} ${held[0]?.instruction}` : ""} Inline the returned svg; keep its proportions and colours (a mono logo takes the text colour, or its brand color in oklch). A marketing screen that shows logos needs a visible trademark line, for example: "${TRADEMARK_NOTE}"`,
     data: { added, ...(missing.length > 0 ? { missing } : {}), ...(held.length > 0 ? { held: held.map((h) => ({ ref: h.name, reason: h.error })) } : {}), credits: "design/logos/credits.json", total: file.logos.length },
   };
 }

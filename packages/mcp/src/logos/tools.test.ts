@@ -1,3 +1,4 @@
+import { toOklchCss } from "@design-agent/rules";
 import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -5,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { iconLicenseHash } from "../guardrails-hash.js";
 import { DesignStore } from "../storage.js";
 import { fakeLoadLogoSet } from "./fixtures.js";
-import { addLogos, searchLogos, type LogoToolDeps } from "./tools.js";
+import { addLogos, searchLogos, svgColorsToOklch, type LogoToolDeps } from "./tools.js";
 
 describe("logo tools", () => {
   let root: string;
@@ -26,7 +27,7 @@ describe("logo tools", () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     const results = out.data["results"] as Record<string, Record<string, Array<Record<string, unknown>>>>;
-    expect(results["simple-icons"]?.["stripe"]?.[0]).toMatchObject({ ref: "simple-icons:stripe", title: "Stripe", variant: "mark", hex: "#635BFF", licenseStatus: "allowed" });
+    expect(results["simple-icons"]?.["stripe"]?.[0]).toMatchObject({ ref: "simple-icons:stripe", title: "Stripe", variant: "mark", color: toOklchCss("#635BFF"), licenseStatus: "allowed" });
     expect(results["logos"]?.["stripe"]?.[0]).toMatchObject({ ref: "logos:stripe", variant: "wordmark", width: 512, height: 214 });
     expect(results["simple-icons"]?.["gh"]?.[0]?.["ref"]).toBe("simple-icons:github");
     const one = await searchLogos(deps, { queries: ["stripe"], sources: ["logos"] });
@@ -96,5 +97,17 @@ describe("logo tools", () => {
     const approved = await addLogos(deps, [{ name: "chia" }]);
     expect(approved.ok && (approved.data["added"] as Array<{ licenseStatus: string }>)[0]?.licenseStatus).toBe("approved");
     expect(await store.readIconLicenseRequest()).toBeNull();
+  });
+});
+
+describe("svgColorsToOklch", () => {
+  it("rewrites hex fills, strokes and style colors but keeps url references", () => {
+    expect(
+      svgColorsToOklch(
+        `<path fill="#ffffff" stroke='#000'/><stop style="stop-color:#ff0000"/><rect fill="url(#g)"/>`
+      )
+    ).toBe(
+      `<path fill="oklch(1 0 0)" stroke='oklch(0 0 0)'/><stop style="stop-color:${toOklchCss("#ff0000")}"/><rect fill="url(#g)"/>`
+    );
   });
 });
