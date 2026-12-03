@@ -172,6 +172,7 @@ Do not load references for unselected platforms.
 - Load [references/typography.md](references/typography.md) at the fonts and tokens stages.
 - Load [references/icons.md](references/icons.md) at the icons stage.
 - Load [references/layout-color-shape.md](references/layout-color-shape.md) at the tokens, kit and screens stages.
+- Load [references/product-patterns.md](references/product-patterns.md) at the kit and screens stages: forms, overlays, navigation, menus, feedback, empty states and translation.
 - Load [references/landing.md](references/landing.md) before building a marketing screen.
 - Load [references/critique.md](references/critique.md) when running the self-critique loop.
 
