@@ -95,6 +95,8 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Respect reduced motion preferences by disabling or simplifying movement [WCAG 2.2 SC 2.3.3].
 - Animate only compositor properties (`transform`, `opacity`), never layout properties (`mot-layout-property`) or `transition: all` (`mot-transition-all`), and never overshoot effect properties (`mot-effects-overshoot`).
 - Keep interactive durations `<= 400ms` and all durations `<= 1000ms` (`mot-duration`), exits at `0.5–0.75x` enter (`mot-exit-ratio`), and stagger steps at `20–50ms` within `500ms` total (`mot-stagger`).
+- Choose curves from published sets rather than inventing them: `motion_curve` maps words such as "snappy" or "calm" to Material 3, Carbon, Fluent 2 or Apple values and reads any curve back as words.
+- Endless or `> 5s` autoplaying movement needs a pause control, and movement must stop under `prefers-reduced-motion: reduce` (`mot-loop`, `mot-reduced-motion-ignored`, checked in the rendered page) [WCAG 2.2 SC 2.2.2, 2.3.3].
 - Author spring easings as `motion.easing.*` spring tokens compiled to `linear()`, and keep overshooting spatial motion out of `dashboard`/`utilitarian_dense`/`classical_swiss` contexts (`mot-expressive-leak`); see [craft-checks.md](craft-checks.md#motion-physics).
 
 ## Composition

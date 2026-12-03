@@ -101,6 +101,14 @@ Spring easings compile from unit-mass (`m = 1`) harmonic parameters: `k = (2 * p
 
 Compiled CSS output shape: `--motion-easing-snappy: linear(0, 0.0412 4.52%, ..., 1);`.
 
+### Rendered motion
+
+`render_check` reads `document.getAnimations()` on the first viewport and theme of each target, before animations are settled. When any running animation moves content, it reloads the page with `prefers-reduced-motion: reduce` and reads them again (capped at `3` issues per rule):
+
+- `mot-loop`: Movement (`transform`, `translate`, `rotate`, `scale`, position, `background-position`, `opacity`) on an element larger than `64x64px` that repeats forever or runs `> 5s` (`warning`) — stop it within 5s, run it once, or add a pause control [WCAG 2.2 SC 2.2.2]. Spinners and live dots (`<= 64px`) are exempt.
+- `mot-layout-property` and `mot-duration` also cover script (Web Animations API) animations: layout properties (`error`) and durations `> 1000ms` (`warning`). CSS ones stay with the parsed-CSS checks above.
+- `mot-reduced-motion-ignored`: Movement still running with `prefers-reduced-motion: reduce` (`warning`), except status indicators — replace it with a `150–200ms` opacity crossfade or `animation: none`; script animations check `matchMedia('(prefers-reduced-motion: reduce)')` first. The static `reduced-motion` rule only checks that the block exists; this one checks it works.
+
 ## Usability
 
 Measured in the rendered page; every rule is a `warning` until calibrated on real renders. Sources and open questions: [docs/research/craft-and-ui-rules.md](../../docs/research/craft-and-ui-rules.md) and [docs/research/measuring-design-quality.md](../../docs/research/measuring-design-quality.md).

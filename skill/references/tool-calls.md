@@ -333,6 +333,22 @@ Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-ico
 }
 ```
 
+## motion_curve
+
+Pick motion from words, or read a curve in words. `words` picks a published curve by feel (`snappy`, `smooth`, `bouncy`, `emphasized`, `productive`, `linear`), role (`enter`, `exit`, `move`) and size (`small`, `medium`, `large`) and returns `easing`, `durationMs` and `motion.*` entries to pass to `tokens_set`; an enter adds its exit curve at `0.7x` duration. Bouncy words return a spring token and its settle time. `role` and `size` override what the words say. `easing` returns start and end speed, overshoot, anticipation and the three nearest published curves. With neither, it lists the library: Material 3, Carbon, Fluent 2 (corrected Max/Mid/Min tokens) and Apple springs, plus Material 3, Carbon and Fluent duration tokens.
+
+```json
+{
+  "words": "snappy dropdown open"
+}
+```
+
+```json
+{
+  "easing": "cubic-bezier(0.34, 1.56, 0.64, 1)"
+}
+```
+
 ## tokens_set
 
 Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is approved. Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.

@@ -81,7 +81,7 @@ Requires the approved `fonts` gate. List the icon concepts the product needs (na
 Build primitives first, then semantic tokens in light and dark modes:
 - `color.text.*`, `color.surface.*`, `color.bg.*`, `color.border.*`, `color.divider.*`, `color.focus.*`, `color.accent.*`, `color.on.*`
 - `space.*`, `radius.*`, `font.*`, `size.control.*`, `size.icon.*` (the `icons_set` sizes), `shadow.*`, `motion.*`
-Add `motion.duration` and `motion.easing` tokens when the product has marketing screens or animated states.
+Add `motion.duration` and `motion.easing` tokens when the product has marketing screens or animated states; get the values from `motion_curve` with the feel in words ("snappy menu open").
 `tokens_set` merges by default; `replace: true` replaces the whole file; the result lists groups added, changed, removed.
 `tokens_set` is refused until the `fonts` gate is approved; `validate` reports `font-not-approved` for a `font.family` token that uses a family that was not approved.
 `validate` rule `tokens-incomplete` requires tokens under `color.text`, `color.surface` or `color.bg`, `font.family`, `font.size`, `space` or `spacing`, and `radius`.
