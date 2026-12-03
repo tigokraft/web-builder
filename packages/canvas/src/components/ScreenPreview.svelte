@@ -6,9 +6,11 @@
 
   interface ScreenPreviewProps {
     screen: Screen;
+    cssVarsOverride?: string;
+    label?: string;
   }
 
-  let { screen }: ScreenPreviewProps = $props();
+  let { screen, cssVarsOverride, label }: ScreenPreviewProps = $props();
 
   const PLATFORM_SIZES: Record<string, { width: number; height: number }> = {
     ios: { width: 393, height: 852 },
@@ -33,7 +35,7 @@
     height = deviceSize.height;
   });
 
-  let cssVars = $derived(store.state?.cssVars ?? "");
+  let cssVars = $derived(cssVarsOverride ?? store.state?.cssVars ?? "");
   let theme = $derived(store.theme);
 
   let srcdoc = $derived(
@@ -67,6 +69,10 @@
   });
 </script>
 
+{#if label}
+  <div class="preview-label">{label}</div>
+{/if}
+
 {#if screen.previewUrl}
   <iframe
     src={screen.previewUrl}
@@ -89,6 +95,13 @@
 {/if}
 
 <style>
+  .preview-label {
+    font-size: var(--ui-font-size-xs);
+    font-weight: 600;
+    color: var(--ui-text-muted);
+    margin-bottom: var(--ui-space-1);
+  }
+
   .screen-iframe {
     border: none;
     display: block;

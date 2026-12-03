@@ -1,6 +1,7 @@
 import type {
   AntiReference,
   ArtDirectionFile,
+  DecisionRecord,
   FontsFile,
   LandingDeal,
   ThisNotThat,
@@ -26,11 +27,18 @@ export type {
   CommentTarget,
   CommentAuthor,
   Comment,
+  CommentTriage,
   ReviewGate,
   ReviewStatus,
   ReviewDecision,
   Review,
   CommentsFile,
+  DecisionAlternative,
+  DecisionStatus,
+  DecisionRecord,
+  DesignNodeKind,
+  DesignNodeState,
+  NodeLock,
   IssueSeverity,
   Issue,
   ValidationResult,
@@ -260,6 +268,51 @@ export interface CanvasState {
   critiques?: Critique[];
   renders?: RenderResult[];
   currentHashes?: CurrentHashes;
+  designState?: DesignState;
+  decisions?: DecisionRecord[];
+  branches?: BranchSummary[];
+}
+
+export interface DesignNode {
+  id: string;
+  kind: import("@design-agent/rules").DesignNodeKind;
+  state: import("@design-agent/rules").DesignNodeState;
+  lock?: import("@design-agent/rules").NodeLock;
+  upstream: string[];
+}
+
+export interface PendingProposalHypothesis {
+  statement: string;
+  predicts: string;
+  evidence?: string[];
+  targets: string[];
+  blastRadius: string[];
+  lockedImpact: string[];
+}
+
+export interface PendingProposal {
+  id: string;
+  createdAt?: string;
+  feedback: string;
+  commentIds?: string[];
+  hypotheses: PendingProposalHypothesis[];
+  status?: "pending" | "applied" | "dismissed";
+}
+
+export interface DesignState {
+  nodes: DesignNode[];
+  pendingProposals: PendingProposal[];
+}
+
+export interface BranchSummary {
+  id: string;
+  label: string;
+  rationale: string;
+  probability: number;
+  createdAt: string;
+  base: string;
+  artDirection?: ArtDirectionFile | null;
+  cssVars: string;
 }
 
 export interface IconUploadSummary {
@@ -300,7 +353,8 @@ export type CanvasView =
   | "inspiration"
   | "tokens"
   | "kit"
-  | "screens";
+  | "screens"
+  | "branches";
 export type CanvasTheme = "light" | "dark";
 
 export interface CanvasSelection {
