@@ -14,6 +14,7 @@ export * from "./copy-html.js";
 export * from "./copy-screen.js";
 export * from "./render.js";
 export * from "./motion.js";
+export * from "./motion-physics.js";
 export * from "./color/oklch.js";
 export * from "./color/apca.js";
 export * from "./color/pixels.js";

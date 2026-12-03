@@ -987,5 +987,28 @@ describe("tokens validator", () => {
       expect(result.issues.some((i) => i.rule === "tokens-incomplete")).toBe(true);
       expect(result.ok).toBe(false);
     });
+
+    it("accepts spring easing objects under motion.easing.*", () => {
+      const tokens: TokensFile = {
+        ...complete,
+        motion: {
+          easing: {
+            snappy: {
+              $value: { type: "spring", duration: 0.5, bounce: 0.15 },
+            },
+            expressive: {
+              $value: { type: "spring", stiffness: 1400, zeta: 0.6 },
+            },
+          },
+        },
+      };
+      const result = validateTokens(tokens);
+      expect(
+        result.issues.filter((i) => i.path.startsWith("motion.easing"))
+      ).toHaveLength(0);
+      expect(
+        result.issues.filter((i) => i.rule === "tokens-incomplete")
+      ).toHaveLength(0);
+    });
   });
 });
