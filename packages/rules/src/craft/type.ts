@@ -390,6 +390,38 @@ function checkCapsBodyAndJustify(
   emitRule("typ-justify", justifyOffenders, ctx, out);
 }
 
+/** Centered body text longer than this many lines or characters reads as a ragged wall. */
+export const CENTERED_MAX_LINES = 3;
+export const CENTERED_MAX_CHARS = 200;
+const CENTERED_MAX_SIZE_PX = 20;
+
+function checkCenteredLong(
+  texts: readonly CraftText[],
+  ctx: CraftContext,
+  out: Issue[]
+): void {
+  const offenders: RuleOffender[] = [];
+
+  for (const t of texts) {
+    if (t.align.trim().toLowerCase() !== "center") {
+      continue;
+    }
+    if (!Number.isFinite(t.size) || t.size <= 0 || t.size > CENTERED_MAX_SIZE_PX) {
+      continue;
+    }
+    if (t.lines <= CENTERED_MAX_LINES && t.chars <= CENTERED_MAX_CHARS) {
+      continue;
+    }
+    offenders.push({
+      severity: "warning",
+      message: `Centered text ${quoteSample(t.text)} runs ${t.lines} lines (${t.chars} chars); centered copy past ${CENTERED_MAX_LINES} lines or ${CENTERED_MAX_CHARS} chars has no fixed edge to return to`,
+      fix: "Set text-align: start on body copy longer than 3 lines, and keep centering for headings, short subheads and single-line CTAs.",
+    });
+  }
+
+  emitRule("typ-centered-long", offenders, ctx, out);
+}
+
 function checkTabularNums(
   texts: readonly CraftText[],
   ctx: CraftContext,
@@ -612,6 +644,7 @@ export function typeIssues(
   checkTracking(findings.texts, ctx, issues);
   checkLeading(findings.texts, ctx, issues);
   checkCapsBodyAndJustify(findings.texts, ctx, issues);
+  checkCenteredLong(findings.texts, ctx, issues);
   checkTabularNums(findings.texts, ctx, issues);
   checkFamiliesAndXHeight(findings.texts, findings.boxes, ctx, issues);
   checkOpticalSizing(findings.texts, ctx, issues);

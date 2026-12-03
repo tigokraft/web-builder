@@ -881,4 +881,37 @@ describe("typeIssues", () => {
       );
     });
   });
+
+  describe("typ-centered-long", () => {
+    const centered = (overrides: Partial<CraftText>) =>
+      typeIssues(
+        makeFindings({ texts: [makeText({ align: "center", ...overrides })] }),
+        makeCtx()
+      ).filter((i) => i.rule === "typ-centered-long");
+
+    it("warns on centered body text over 3 lines", () => {
+      const issues = centered({ lines: 4, chars: 180 });
+      expect(issues).toHaveLength(1);
+      expect(issues[0]?.severity).toBe("warning");
+      expect(issues[0]?.message).toContain("4 lines");
+    });
+
+    it("warns on centered body text over 200 characters", () => {
+      expect(centered({ lines: 3, chars: 240 })).toHaveLength(1);
+    });
+
+    it("allows short centered subheads", () => {
+      expect(centered({ lines: 3, chars: 160 })).toHaveLength(0);
+    });
+
+    it("ignores display sizes and start-aligned text", () => {
+      expect(centered({ lines: 5, chars: 300, size: 28 })).toHaveLength(0);
+      expect(
+        typeIssues(
+          makeFindings({ texts: [makeText({ lines: 6, chars: 400 })] }),
+          makeCtx()
+        ).filter((i) => i.rule === "typ-centered-long")
+      ).toHaveLength(0);
+    });
+  });
 });
