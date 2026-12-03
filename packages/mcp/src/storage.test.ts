@@ -6,13 +6,14 @@ import type {
   ArtDirectionFile,
   CommentsFile,
   Component,
+  DecisionRecord,
   GuardrailsFile,
   Inspiration,
   LandingDeal,
   ProjectFile,
   TokensFile,
 } from "@design-agent/rules";
-import { DesignStore, deriveKind, type Screen } from "./storage.js";
+import { DesignStore, deriveKind, type DesignBranch, type Screen } from "./storage.js";
 
 async function waitFor(
   predicate: () => boolean | Promise<boolean>,
@@ -729,6 +730,133 @@ describe("DesignStore", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(events.length).toBe(countBefore);
   });
+
+  it("writes, reads, lists, updates, and removes branches while rejecting invalid ids", async () => {
+    expect(await store.readBranches()).toEqual([]);
+    expect(await store.readBranch("missing")).toBeNull();
+
+    const makeBranch = (
+      id: string,
+      createdAt: string,
+      primaryHex: string,
+      artDirection: ArtDirectionFile | null = null
+    ): DesignBranch => ({
+      meta: {
+        id,
+        label: `Branch ${id}`,
+        rationale: `Explore ${id}`,
+        probability: 0.5,
+        createdAt,
+        base: "current",
+      },
+      tokens: {
+        color: {
+          text: {
+            primary: { $value: primaryHex, $type: "color" },
+          },
+        },
+      },
+      artDirection,
+    });
+
+    const artDir: ArtDirectionFile = {
+      version: 1,
+      meta: { posture: "classical_swiss" },
+    };
+
+    // Write out of chronological order and with same timestamp for tie-breaker
+    await store.writeBranch(makeBranch("beta", "2026-11-02T10:00:00.000Z", "#222222", artDir));
+    await store.writeBranch(makeBranch("alpha", "2026-11-02T10:00:00.000Z", "#111111"));
+    await store.writeBranch(makeBranch("early", "2026-11-01T10:00:00.000Z", "#000000"));
+
+    // Folders without a valid branch.json are skipped
+    await fsPromises.mkdir(path.join(store.designDir, "branches", "empty-folder"), {
+      recursive: true,
+    });
+    await fsPromises.mkdir(path.join(store.designDir, "branches", "invalid-json"), {
+      recursive: true,
+    });
+    await fsPromises.writeFile(
+      path.join(store.designDir, "branches", "invalid-json", "branch.json"),
+      "{bad json",
+      "utf-8"
+    );
+
+    const listed = await store.readBranches();
+    expect(listed.map((b) => b.meta.id)).toEqual(["early", "alpha", "beta"]);
+    expect(listed[2]?.artDirection).toEqual(artDir);
+
+    const readAlpha = await store.readBranch("alpha");
+    expect(readAlpha?.meta.label).toBe("Branch alpha");
+    expect(readAlpha?.artDirection).toBeNull();
+
+    // Rewriting beta with artDirection: null removes stale art-direction.json
+    await store.writeBranch(makeBranch("beta", "2026-11-02T10:00:00.000Z", "#333333", null));
+    const readBeta = await store.readBranch("beta");
+    expect(readBeta?.artDirection).toBeNull();
+    await expect(
+      fsPromises.stat(path.join(store.designDir, "branches", "beta", "art-direction.json"))
+    ).rejects.toThrow();
+
+    // removeBranch returns true when present, false when absent
+    expect(await store.removeBranch("alpha")).toBe(true);
+    expect(await store.removeBranch("alpha")).toBe(false);
+    expect((await store.readBranches()).map((b) => b.meta.id)).toEqual(["early", "beta"]);
+
+    // Invalid ids rejected
+    for (const badId of ["../x", "Upper", ""]) {
+      await expect(store.readBranch(badId)).rejects.toThrow();
+      await expect(store.removeBranch(badId)).rejects.toThrow();
+      await expect(
+        store.writeBranch(makeBranch(badId, "2026-11-01T10:00:00.000Z", "#000000"))
+      ).rejects.toThrow();
+    }
+
+    await store.removeAllBranches();
+    expect(await store.readBranches()).toEqual([]);
+  });
+
+  it("reads, adds, rejects duplicates, and supersedes design decisions", async () => {
+    expect(await store.readDecisions()).toEqual({ version: 1, decisions: [] });
+
+    const makeDecision = (id: string, title: string): DecisionRecord => ({
+      id,
+      title,
+      context: "Need clear visual hierarchy",
+      decision: "Use high-contrast neutral palette",
+      alternatives: [
+        { option: "Pastel palette", whyRejected: "Insufficient contrast" },
+        { option: "Neon accents", whyRejected: "Clashes with calm tone" },
+      ],
+      consequences: ["Higher contrast across cards"],
+      nodes: ["tokens:color.text"],
+      commentIds: [],
+      status: "accepted",
+      createdAt: "2026-11-01T12:00:00.000Z",
+    });
+
+    const d1 = makeDecision("ddr-1", "Neutral palette");
+    const d2 = makeDecision("ddr-2", "Refined palette");
+
+    await store.addDecision(d1);
+    await expect(store.addDecision(d1)).rejects.toThrow(/already exists/);
+
+    await store.addDecision(d2);
+    const afterAdd = await store.readDecisions();
+    expect(afterAdd.version).toBe(1);
+    expect(afterAdd.decisions.map((d) => d.id)).toEqual(["ddr-1", "ddr-2"]);
+
+    await expect(store.supersedeDecision("unknown", "ddr-2")).rejects.toThrow();
+    await expect(store.supersedeDecision("ddr-1", "unknown")).rejects.toThrow();
+
+    const afterSupersede = await store.supersedeDecision("ddr-1", "ddr-2");
+    const superseded = afterSupersede.decisions.find((d) => d.id === "ddr-1");
+    expect(superseded?.status).toBe("superseded");
+    expect(superseded?.supersededBy).toBe("ddr-2");
+    expect(
+      afterSupersede.decisions.find((d) => d.id === "ddr-2")?.status
+    ).toBe("accepted");
+  });
 });
 
 describe("deriveKind", () => {
@@ -744,9 +872,13 @@ describe("deriveKind", () => {
     expect(deriveKind("art-direction.json")).toBe("guardrails");
     expect(deriveKind("design/art-direction.json")).toBe("guardrails");
 
-    // Ignored history and DAG state files
-    expect(deriveKind("state.json")).toBeNull();
-    expect(deriveKind("design/state.json")).toBeNull();
+    // DAG state and ignored history files
+    expect(deriveKind("state.json")).toBe("state");
+    expect(deriveKind("design/state.json")).toBe("state");
+    expect(deriveKind("decisions.json")).toBe("decisions");
+    expect(deriveKind("design/decisions.json")).toBe("decisions");
+    expect(deriveKind("branches/a/tokens.json")).toBe("branches");
+    expect(deriveKind("design/branches/a/tokens.json")).toBe("branches");
     expect(deriveKind(".history/objects/ab/x.json")).toBeNull();
     expect(deriveKind(".history/checkpoints/y.json")).toBeNull();
 

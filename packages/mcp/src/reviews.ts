@@ -4,6 +4,7 @@ import type {
   Comment,
   CommentAuthor,
   CommentTarget,
+  CommentTriage,
   Review,
   ReviewDecision,
   ReviewGate,
@@ -33,6 +34,7 @@ export interface AddCommentInput {
 export interface UpdateCommentPatch {
   resolved?: boolean;
   body?: string;
+  triage?: CommentTriage | null;
 }
 
 function collectThreadedComments(
@@ -261,6 +263,11 @@ export class ReviewService {
     }
     if (patch.body !== undefined) {
       comment.body = patch.body;
+    }
+    if (patch.triage === null) {
+      delete comment.triage;
+    } else if (patch.triage !== undefined) {
+      comment.triage = patch.triage;
     }
 
     await this.store.writeComments(file);
