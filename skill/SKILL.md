@@ -20,6 +20,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Every declared state must look different from default.
 - Never mark a gate approved yourself.
 - Never change approved work for client feedback without `feedback_propose` and the user's confirmation, and never lock or unlock nodes without the user asking.
+- Record a DDR with two or more rejected alternatives for every direction choice.
 - Read skill reference files with the Read tool; do not use Bash or shell commands at all.
 - Contrast, layout metrics and state checks come from `validate` and `render_check`; do not compute them yourself.
 
@@ -141,9 +142,16 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 - For feedback on approved work, call `feedback_propose` (2–3 falsifiable hypotheses with blast radius and locked impact), let the user choose, then call `patch_scoped` with `proposalId`, hypothesis index, and the user's confirmation.
 - Draft work needs no proposal; see [references/tool-calls.md](references/tool-calls.md#checkpoint) for parameters and [references/process.md](references/process.md#14-iterating-on-approved-work) for practice.
 
+### Directions
+
+- Fork 2–3 token directions with `branch_fork` after `guardrails` and `fonts` approval when the user wants options, or when feedback splits.
+- Directions must pass the diversity gate and Verbalized Sampling for side-by-side comparison in the canvas Branches view.
+- Merge chosen trait sets (`typography`, `color`, `spacing_grid`, `surface_shape`, `motion`) with `branch_merge` (recouples tokens, checkpoints, records a DDR), or discard with `branch_discard` and call `decision_record`.
+- Address every `do` comment; `try` and `consider` comments may be answered with reasons via `reply_comment`.
+
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `landing_deal`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `checkpoint`, `rollback`, `scope_lock`, `diff_iterations`, `feedback_propose`, `patch_scoped`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `landing_deal`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `checkpoint`, `rollback`, `scope_lock`, `diff_iterations`, `feedback_propose`, `patch_scoped`, `branch_fork`, `branch_merge`, `branch_discard`, `decision_record`, `export`).
 
 ## Platform Overlays
 

@@ -573,6 +573,7 @@ Request human review at a gate (`guardrails`, `fonts`, `tokens`, `kit`, or `scre
 ## get_feedback
 
 Check for open and unsent canvas review comments between gates. Takes no parameters. Comment targets include kind `"kit"` with id `"kit"` for kit-wide notes, kind `"font"` with id `heading`, `body`, or `mono` for font notes, and kind `"icon"` with the icon name for icon notes.
+Returns comments sorted by triage (`do`, `try`, `consider`, then untriaged) with `triageCounts`.
 
 ```json
 {}
@@ -680,6 +681,105 @@ Apply a user-confirmed hypothesis from `feedback_propose` to approved work, chec
       }
     }
   }
+}
+```
+
+## branch_fork
+
+Fork 2 to 3 divergent design branches (full token files plus optional `artDirection`) under `design/branches/<id>/` for side-by-side comparison in the canvas Branches view without touching `tokens.json`. Enforces the Vendi diversity gate (`0.70 * N`; refuses with `branch-diversity` and `closestTraits` per pair whose kernel similarity exceeds `0.50`). Emits Verbalized Sampling warnings `branch-probability-sum` when probabilities sum above `1.01` and `branch-no-tail` when no branch has `probability <= 0.25`. Pass `replace: true` to overwrite existing branches (`branches-exist` otherwise).
+
+```json
+{
+  "branches": [
+    {
+      "id": "editorial",
+      "label": "Editorial",
+      "rationale": "Warm serif direction",
+      "probability": 0.6,
+      "tokens": {
+        "color": {
+          "accent": {
+            "$value": "#b91c1c",
+            "$type": "color"
+          }
+        }
+      }
+    },
+    {
+      "id": "swiss",
+      "label": "Swiss",
+      "rationale": "Crisp high-contrast grid",
+      "probability": 0.2,
+      "tokens": {
+        "color": {
+          "accent": {
+            "$value": "#1d4ed8",
+            "$type": "color"
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+## branch_merge
+
+Pick trait sets (`color`, `typography`, `spacing_grid`, `surface_shape`, `motion`) from forked branches or `"base"` (plus optional `artDirectionFrom`), run post-merge recoupling (`baseline-snap`, `concentric-radius`, `apca-recheck`) when more than one source is used, write `tokens.json` (and optional `art-direction.json`), checkpoint, record a Design Decision Record (`ddr` with at least 2 distinct `alternatives`) in `design/decisions.json`, remove branches unless `keepBranches: true`, and sync design state. Refuses (`locked-node`) if the merge touches locked nodes unless `unlockApproved: true` is passed after the user agrees to unlock them.
+
+```json
+{
+  "picks": {
+    "color": "editorial",
+    "typography": "swiss"
+  },
+  "ddr": {
+    "title": "Hybrid token merge",
+    "context": "Combined warm palette with crisp type",
+    "decision": "Take color from editorial and typography from swiss",
+    "alternatives": [
+      {
+        "option": "Pure editorial",
+        "whyRejected": "Display scale too large for dense tables"
+      },
+      {
+        "option": "Pure swiss",
+        "whyRejected": "Cool blue palette felt too clinical"
+      }
+    ]
+  }
+}
+```
+
+## branch_discard
+
+Discard forked branches under `design/branches/`. Pass `ids` to remove specific branches, or omit `ids` to remove all branches. Reports `removed` and `unknown` IDs.
+
+```json
+{
+  "ids": ["editorial"]
+}
+```
+
+## decision_record
+
+Record a Design Decision Record (DDR) in `design/decisions.json` (listed in the canvas Decisions view) with at least 2 distinct rejected `alternatives` and why each lost. Optional `consequences`, `nodes`, `commentIds`, and `supersedes` (marks an earlier decision `superseded`; refuses unknown IDs with `unknown-decision`).
+
+```json
+{
+  "title": "Primary CTA color",
+  "context": "Need clear contrast on light cards",
+  "decision": "Use deep cobalt #1d4ed8",
+  "alternatives": [
+    {
+      "option": "Amber gold",
+      "whyRejected": "Low contrast on white"
+    },
+    {
+      "option": "Emerald green",
+      "whyRejected": "Reserved for success states"
+    }
+  ]
 }
 ```
 

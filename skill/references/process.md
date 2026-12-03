@@ -52,6 +52,8 @@ Rules for the agent [Syn]:
 3. Score each against the success criteria and the brief's non-goals, with a one-line reason per score.
 4. Present one recommended direction plus the other two as a short comparison before drafting guardrails; the chosen direction's traits go into guardrails `notes`, and the user can still switch at the `guardrails` gate.
 5. Drop a direction when it fails a criterion and say why in the comparison.
+6. State candidates using Verbalized Sampling: assign each direction an estimated probability (summing to at most `1.0`) and keep at least one tail direction at `0.25` or below to avoid mode collapse.
+7. When forking token branches (`branch_fork`), vary directions across the five trait sets (`typography`, `color`, `spacing_grid`, `surface_shape`, `motion`)—such as accent hue/chroma, type scale or family, spacing scale, corner radius/elevation, or motion—so the Vendi diversity gate (`0.70 * N`) passes instead of producing near-duplicate recolors.
 
 ### 1.4 Iterating on approved work
 
@@ -62,6 +64,7 @@ Rules for the agent [Syn]:
     - **Hypothesis A** targets `tokens:color.accent`, predicting lower vivid area on the hero (evidence: `render_check` `color-vivid-area`). Blast radius: `tokens:color.accent` plus every component and screen section referencing `--color-accent-*`.
     - **Hypothesis B** targets `section:home#hero`, predicting a larger type scale step (evidence: `render_check` `typ-hero-ratio`). Blast radius: `section:home#hero` only.
 - **Locking anchors.** When the client calls a piece final, lock it with `scope_lock` (locking `screen:ID` covers its sections). Never lock or unlock without the user asking.
+- **Reading triage and Protect Anchors.** Reviewers can triage comments in the canvas as `do`, `try`, or `consider`, and `get_feedback` returns them in that order with `triageCounts`. Address `do` items first; test or decline `try` and `consider` items with explicit reasons. Reviewers can also lock frames directly on the canvas with **Protect Anchors** (the same `approved_locked` state as `scope_lock`); respect those locks and ask before passing `unlockApproved`.
 
 ## 2. Habits shared across studios [Syn]
 
