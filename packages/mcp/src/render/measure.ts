@@ -60,6 +60,26 @@ export function measureDocument(
         ? window.pageYOffset
         : (docEl?.scrollTop || body?.scrollTop || 0);
 
+  let colorCtx: CanvasRenderingContext2D | null | undefined;
+  /** Reads any CSS color (oklch, oklab, lab, color()) as 8-bit sRGB through a 1px canvas. */
+  function canvasRgba(color: string): { r: number; g: number; b: number; a: number } | null {
+    if (colorCtx === undefined) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      colorCtx = canvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (!colorCtx) return null;
+    colorCtx.fillStyle = "#010203";
+    const sentinel = colorCtx.fillStyle;
+    colorCtx.fillStyle = color;
+    if (colorCtx.fillStyle === sentinel && !/^#010203$/i.test(color.trim())) return null;
+    colorCtx.clearRect(0, 0, 1, 1);
+    colorCtx.fillRect(0, 0, 1, 1);
+    const d = colorCtx.getImageData(0, 0, 1, 1).data;
+    return { r: d[0] ?? 0, g: d[1] ?? 0, b: d[2] ?? 0, a: (d[3] ?? 0) / 255 };
+  }
+
   function toHex(n: number): string {
     const hex = Math.round(n).toString(16);
     return hex.length === 1 ? "0" + hex : hex;
@@ -79,11 +99,16 @@ export function measureDocument(
       const b = toHex(parseFloat(match[3] || "0"));
       return `#${r}${g}${b}`;
     }
+    const rgba = canvasRgba(str);
+    if (rgba) {
+      return `#${toHex(rgba.r)}${toHex(rgba.g)}${toHex(rgba.b)}`;
+    }
     return str;
   }
 
   function isTransparentColor(c: string): boolean {
     if (!c || c === "transparent") return true;
+    if (/\/\s*0(?:\.0+)?%?\s*\)$/.test(c)) return true;
     if (c === "rgba(0, 0, 0, 0)") return true;
     if (/rgba?\s*\([^)]*?,\s*0(?:\.0+)?\s*\)/i.test(c)) return true;
     if (/rgba?\s*\([^/)]+\/\s*0(?:\.0+)?\s*\)/i.test(c)) return true;

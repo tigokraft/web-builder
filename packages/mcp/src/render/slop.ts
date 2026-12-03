@@ -47,6 +47,26 @@ export function collectSlopFindings(): SlopFindings {
     a: number;
   }
 
+  let colorCtx: CanvasRenderingContext2D | null | undefined;
+  /** Reads any CSS color (oklch, oklab, lab, color()) as 8-bit sRGB through a 1px canvas. */
+  function canvasRgba(color: string): { r: number; g: number; b: number; a: number } | null {
+    if (colorCtx === undefined) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      colorCtx = canvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (!colorCtx) return null;
+    colorCtx.fillStyle = "#010203";
+    const sentinel = colorCtx.fillStyle;
+    colorCtx.fillStyle = color;
+    if (colorCtx.fillStyle === sentinel && !/^#010203$/i.test(color.trim())) return null;
+    colorCtx.clearRect(0, 0, 1, 1);
+    colorCtx.fillRect(0, 0, 1, 1);
+    const d = colorCtx.getImageData(0, 0, 1, 1).data;
+    return { r: d[0] ?? 0, g: d[1] ?? 0, b: d[2] ?? 0, a: (d[3] ?? 0) / 255 };
+  }
+
   function parseRgbAlpha(colorStr: string): Rgba | null {
     const s = colorStr.trim().toLowerCase();
     if (!s || s === "transparent" || s === "none") {
@@ -56,7 +76,7 @@ export function collectSlopFindings(): SlopFindings {
       /^rgba?\(\s*([+-]?\d+(?:\.\d+)?)\s*[, ]\s*([+-]?\d+(?:\.\d+)?)\s*[, ]\s*([+-]?\d+(?:\.\d+)?)(?:\s*[,/]\s*([+-]?\d*(?:\.\d+)?)(%?))?\s*\)$/
     );
     if (!match) {
-      return null;
+      return canvasRgba(s);
     }
     const r = parseFloat(match[1] ?? "0");
     const g = parseFloat(match[2] ?? "0");
