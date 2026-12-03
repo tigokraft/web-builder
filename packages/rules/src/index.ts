@@ -41,3 +41,4 @@ export * from "./icons/match.js";
 export * from "./icons/logos.js";
 export * from "./state.js";
 export * from "./traits.js";
+export * from "./branch-merge.js";
