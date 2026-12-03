@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import type {
+  CompositionFindings,
   CraftFindings,
   Issue,
   LayoutMetrics,
@@ -9,8 +10,10 @@ import type {
   SlopFindings,
 } from "@design-agent/rules";
 import {
+  EMPTY_COMPOSITION_FINDINGS,
   buildComponentDoc,
   buildScreenDoc,
+  compositionIssues,
   computeLayoutMetrics,
   computePixelStats,
   craftIssues,
@@ -34,6 +37,7 @@ import {
 } from "../fonts/embed.js";
 import { decodePng } from "../image/png.js";
 import type { DesignStore } from "../storage.js";
+import { collectCompositionFindings } from "./composition.js";
 import { collectCraftFindings } from "./craft.js";
 import {
   MEASURE_ERROR_ABOVE,
@@ -403,6 +407,7 @@ export interface RenderOnceResult {
   defects: TextDefectFindings;
   slop: SlopFindings;
   craft: CraftFindings;
+  composition: CompositionFindings;
   fontFailures: FontLoadFailure[];
 }
 
@@ -502,6 +507,7 @@ export async function renderOnce(
   let defects: TextDefectFindings;
   let slop: SlopFindings;
   let craft: CraftFindings;
+  let composition: CompositionFindings = EMPTY_COMPOSITION_FINDINGS;
   let fontFailures: FontLoadFailure[] = [];
 
   try {
@@ -527,6 +533,24 @@ export async function renderOnce(
     defects = await page.evaluate(detectTextDefects);
     slop = await page.evaluate(collectSlopFindings);
     craft = await page.evaluate(collectCraftFindings);
+    try {
+      const measuredComposition = await page.evaluate(
+        collectCompositionFindings
+      );
+      if (
+        measuredComposition &&
+        typeof measuredComposition === "object" &&
+        Array.isArray(measuredComposition.elements) &&
+        Array.isArray(measuredComposition.blocks) &&
+        Array.isArray(measuredComposition.ctas) &&
+        Array.isArray(measuredComposition.borders) &&
+        Array.isArray(measuredComposition.sections)
+      ) {
+        composition = measuredComposition;
+      }
+    } catch {
+      composition = EMPTY_COMPOSITION_FINDINGS;
+    }
 
     if (params.isComponent) {
       stateIssues = await findIdenticalStates(
@@ -548,6 +572,7 @@ export async function renderOnce(
     defects,
     slop,
     craft,
+    composition,
     fontFailures,
   };
 }
@@ -808,6 +833,7 @@ export async function renderTarget(
             defects,
             slop,
             craft,
+            composition,
             fontFailures,
           } = renderResult;
 
@@ -858,6 +884,15 @@ export async function renderTarget(
             fontMetrics,
             ...(resolved ? { resolved } : {}),
           });
+          const compositionCheckIssues = isScreen
+            ? compositionIssues(composition, {
+                path: evalPath,
+                where,
+                isScreen: true,
+                ...(doc.profile !== undefined ? { profile: doc.profile } : {}),
+                ...(resolved ? { resolved } : {}),
+              })
+            : [];
           if (!doc.isComponent && theme === scalingTheme) {
             scalingRenders.push({ viewportWidth: size.width, findings: craft });
           }
@@ -917,6 +952,7 @@ export async function renderTarget(
             ...layoutIssues,
             ...slopCheckIssues,
             ...craftCheckIssues,
+            ...compositionCheckIssues,
             ...driftIssues,
             ...colorAreaIssues,
             ...docGuardrailIssues,
@@ -927,6 +963,7 @@ export async function renderTarget(
             ...layoutIssues,
             ...slopCheckIssues,
             ...craftCheckIssues,
+            ...compositionCheckIssues,
             ...driftIssues,
             ...colorAreaIssues,
             ...stateIssues,

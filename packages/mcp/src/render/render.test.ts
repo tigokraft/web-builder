@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  EMPTY_COMPOSITION_FINDINGS,
   EMPTY_CRAFT_FINDINGS,
   EMPTY_SLOP_FINDINGS,
   type Component,
@@ -82,6 +83,12 @@ describe("renderTarget", () => {
         }
         if (typeof fn === "function" && fn.name === "collectCraftFindings") {
           return EMPTY_CRAFT_FINDINGS;
+        }
+        if (
+          typeof fn === "function" &&
+          fn.name === "collectCompositionFindings"
+        ) {
+          return EMPTY_COMPOSITION_FINDINGS;
         }
         return currentLayout;
       }),
@@ -755,6 +762,12 @@ describe("renderTarget", () => {
                 const textX = theme === "light" && vw < 500 ? 4 : 24;
                 return makeFindings(vw, textX);
               }
+              if (
+                typeof fn === "function" &&
+                fn.name === "collectCompositionFindings"
+              ) {
+                return EMPTY_COMPOSITION_FINDINGS;
+              }
               return defaultLayout;
             }),
             screenshot: vi.fn().mockResolvedValue(fakePngBuffer),
@@ -822,6 +835,12 @@ describe("renderTarget", () => {
           }
           if (typeof fn === "function" && fn.name === "collectCraftFindings") {
             return EMPTY_CRAFT_FINDINGS;
+          }
+          if (
+            typeof fn === "function" &&
+            fn.name === "collectCompositionFindings"
+          ) {
+            return EMPTY_COMPOSITION_FINDINGS;
           }
           if (typeof fn === "function" && fn.name === "measureStateClips") {
             return stateShots.map((_, i) => ({
@@ -1045,6 +1064,12 @@ describe("timeout and retry", () => {
         }
         if (typeof fn === "function" && fn.name === "collectCraftFindings") {
           return EMPTY_CRAFT_FINDINGS;
+        }
+        if (
+          typeof fn === "function" &&
+          fn.name === "collectCompositionFindings"
+        ) {
+          return EMPTY_COMPOSITION_FINDINGS;
         }
         return defaultLayout;
       }),
