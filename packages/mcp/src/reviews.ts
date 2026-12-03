@@ -19,9 +19,17 @@ export type AwaitReviewResult =
   | { status: "pending"; reviewId: string }
   | { status: "submitted"; review: Review; comments: CommentWithReplies[] };
 
+export interface TriageCounts {
+  do: number;
+  try: number;
+  consider: number;
+  untriaged: number;
+}
+
 export interface FeedbackResult {
   unsent: Comment[];
   open: CommentWithReplies[];
+  triageCounts: TriageCounts;
 }
 
 export interface AddCommentInput {
@@ -48,6 +56,48 @@ function collectThreadedComments(
     ...c,
     replies: allComments.filter((r) => r.parentId === c.id),
   }));
+}
+
+function sortByTriage<T extends { triage?: CommentTriage }>(items: readonly T[]): T[] {
+  const doGroup: T[] = [];
+  const tryGroup: T[] = [];
+  const considerGroup: T[] = [];
+  const untriagedGroup: T[] = [];
+
+  for (const item of items) {
+    if (item.triage === "do") {
+      doGroup.push(item);
+    } else if (item.triage === "try") {
+      tryGroup.push(item);
+    } else if (item.triage === "consider") {
+      considerGroup.push(item);
+    } else {
+      untriagedGroup.push(item);
+    }
+  }
+
+  return [...doGroup, ...tryGroup, ...considerGroup, ...untriagedGroup];
+}
+
+function countByTriage(items: ReadonlyArray<{ triage?: CommentTriage }>): TriageCounts {
+  const counts: TriageCounts = {
+    do: 0,
+    try: 0,
+    consider: 0,
+    untriaged: 0,
+  };
+  for (const item of items) {
+    if (item.triage === "do") {
+      counts.do += 1;
+    } else if (item.triage === "try") {
+      counts.try += 1;
+    } else if (item.triage === "consider") {
+      counts.consider += 1;
+    } else {
+      counts.untriaged += 1;
+    }
+  }
+  return counts;
 }
 
 export class ReviewService {
@@ -314,17 +364,20 @@ export class ReviewService {
 
   private async getFeedbackLocked(): Promise<FeedbackResult> {
     const file = await this.store.readComments();
-    const unsent = file.comments.filter(
-      (c) => c.author === "user" && !c.sentAt && !c.resolved
+    const unsent = sortByTriage(
+      file.comments.filter((c) => c.author === "user" && !c.sentAt && !c.resolved)
     );
     const openUserComments = file.comments.filter(
       (c) => c.author === "user" && !!c.sentAt && !c.resolved
     );
-    const open = openUserComments.map((c) => ({
-      ...c,
-      replies: file.comments.filter((r) => r.parentId === c.id),
-    }));
-    return { unsent, open };
+    const open = sortByTriage(
+      openUserComments.map((c) => ({
+        ...c,
+        replies: file.comments.filter((r) => r.parentId === c.id),
+      }))
+    );
+    const triageCounts = countByTriage([...unsent, ...open]);
+    return { unsent, open, triageCounts };
   }
 
   replyComment(parentId: string, body: string): Promise<Comment> {
