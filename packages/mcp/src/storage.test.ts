@@ -82,12 +82,12 @@ describe("DesignStore", () => {
       color: {
         text: {
           primary: {
-            $value: "#111111",
+            $value: "oklch(0.1776 0 0)",
             $type: "color",
             $extensions: {
               "design-agent": {
                 modes: {
-                  dark: "#f5f5f5",
+                  dark: "oklch(0.9702 0 0)",
                 },
               },
             },
@@ -487,12 +487,12 @@ describe("DesignStore", () => {
       color: {
         text: {
           primary: {
-            $value: "#000000",
+            $value: "oklch(0 0 0)",
           },
         },
         bg: {
           primary: {
-            $value: "#ffffff",
+            $value: "oklch(1 0 0)",
           },
         },
       },
@@ -765,9 +765,9 @@ describe("DesignStore", () => {
     };
 
     // Write out of chronological order and with same timestamp for tie-breaker
-    await store.writeBranch(makeBranch("beta", "2026-11-02T10:00:00.000Z", "#222222", artDir));
-    await store.writeBranch(makeBranch("alpha", "2026-11-02T10:00:00.000Z", "#111111"));
-    await store.writeBranch(makeBranch("early", "2026-11-01T10:00:00.000Z", "#000000"));
+    await store.writeBranch(makeBranch("beta", "2026-11-02T10:00:00.000Z", "oklch(0.252 0 0)", artDir));
+    await store.writeBranch(makeBranch("alpha", "2026-11-02T10:00:00.000Z", "oklch(0.1776 0 0)"));
+    await store.writeBranch(makeBranch("early", "2026-11-01T10:00:00.000Z", "oklch(0 0 0)"));
 
     // Folders without a valid branch.json are skipped
     await fsPromises.mkdir(path.join(store.designDir, "branches", "empty-folder"), {
@@ -791,7 +791,7 @@ describe("DesignStore", () => {
     expect(readAlpha?.artDirection).toBeNull();
 
     // Rewriting beta with artDirection: null removes stale art-direction.json
-    await store.writeBranch(makeBranch("beta", "2026-11-02T10:00:00.000Z", "#333333", null));
+    await store.writeBranch(makeBranch("beta", "2026-11-02T10:00:00.000Z", "oklch(0.3211 0 0)", null));
     const readBeta = await store.readBranch("beta");
     expect(readBeta?.artDirection).toBeNull();
     await expect(
@@ -808,7 +808,7 @@ describe("DesignStore", () => {
       await expect(store.readBranch(badId)).rejects.toThrow();
       await expect(store.removeBranch(badId)).rejects.toThrow();
       await expect(
-        store.writeBranch(makeBranch(badId, "2026-11-01T10:00:00.000Z", "#000000"))
+        store.writeBranch(makeBranch(badId, "2026-11-01T10:00:00.000Z", "oklch(0 0 0)"))
       ).rejects.toThrow();
     }
 

@@ -42,6 +42,7 @@ import {
   validateLandingDeal,
   validateLandingPlan,
   validateLogos,
+  colorFormatHtmlIssues,
   validateMotion,
   type LogosFile,
   IconLicenseRequestSchema,
@@ -916,6 +917,9 @@ export class DesignStore {
         ...screens.map((sc) => ({ path: `screens.${sc.id}`, html: sc.html })),
       ],
       icons
+    );
+    iconIssues.push(
+      ...screens.flatMap((sc) => colorFormatHtmlIssues(`screens.${sc.id}.html`, sc.html))
     );
     const defaultProfile = (await this.readGuardrails())?.layout?.profile;
     iconIssues.push(

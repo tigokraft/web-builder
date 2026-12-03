@@ -5,6 +5,7 @@ import type {
   ValidationResult,
   Issue,
 } from "./schema.js";
+import { colorFormatHtmlIssues } from "./color/format.js";
 import { flattenTokens } from "./schema.js";
 import { parsePx } from "./tokens.js";
 
@@ -52,6 +53,8 @@ export function validateComponents(
         message: `Component "${comp.id}" HTML contains raw color literal: "${matchStr}".`,
         fix: "use var(--color-...)",
       });
+    } else {
+      issues.push(...colorFormatHtmlIssues(`${comp.id}.html`, html));
     }
 
     // 3. (raw-radius) html contains border-radius with a px number not inside var(: error.
