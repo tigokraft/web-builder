@@ -389,6 +389,10 @@ export const CommentTarget = CommentTargetSchema;
 export const CommentAuthorSchema = z.enum(["user", "agent"]);
 export type CommentAuthor = z.infer<typeof CommentAuthorSchema>;
 
+export const CommentTriageSchema = z.enum(["do", "try", "consider"]);
+export type CommentTriage = z.infer<typeof CommentTriageSchema>;
+export const CommentTriage = CommentTriageSchema;
+
 export const CommentSchema = z.object({
   id: z.string(),
   target: CommentTargetSchema,
@@ -398,6 +402,7 @@ export const CommentSchema = z.object({
   resolved: z.boolean(),
   parentId: z.string().optional(),
   sentAt: z.string().optional(),
+  triage: CommentTriageSchema.optional(),
 });
 export type Comment = z.infer<typeof CommentSchema>;
 export const Comment = CommentSchema;
@@ -483,6 +488,51 @@ export const CommentsFileSchema = z.object({
 });
 export type CommentsFile = z.infer<typeof CommentsFileSchema>;
 export const CommentsFile = CommentsFileSchema;
+
+// Design Decision Records (DDR)
+export const DecisionAlternativeSchema = z.object({
+  option: z.string().min(1),
+  whyRejected: z.string().min(1),
+});
+export type DecisionAlternative = z.infer<typeof DecisionAlternativeSchema>;
+export const DecisionAlternative = DecisionAlternativeSchema;
+
+export const DecisionStatusSchema = z.enum(["accepted", "superseded"]);
+export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
+export const DecisionStatus = DecisionStatusSchema;
+
+export const DecisionRecordSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  context: z.string().min(1),
+  decision: z.string().min(1),
+  alternatives: z
+    .array(DecisionAlternativeSchema)
+    .min(2)
+    .refine(
+      (alts) =>
+        new Set(alts.map((a) => a.option.trim().toLowerCase())).size ===
+        alts.length,
+      {
+        message: "Rejected alternatives must be distinct",
+      }
+    ),
+  consequences: z.array(z.string()).default([]),
+  nodes: z.array(z.string()).default([]),
+  commentIds: z.array(z.string()).default([]),
+  status: DecisionStatusSchema.default("accepted"),
+  supersededBy: z.string().optional(),
+  createdAt: z.string(),
+});
+export type DecisionRecord = z.infer<typeof DecisionRecordSchema>;
+export const DecisionRecord = DecisionRecordSchema;
+
+export const DecisionsFileSchema = z.object({
+  version: z.literal(1),
+  decisions: z.array(DecisionRecordSchema).default([]),
+});
+export type DecisionsFile = z.infer<typeof DecisionsFileSchema>;
+export const DecisionsFile = DecisionsFileSchema;
 
 // Issue & ValidationResult
 export const IssueSeveritySchema = z.enum(["error", "warning"]);

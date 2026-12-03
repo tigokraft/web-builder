@@ -5,6 +5,10 @@ import {
   BriefKindSchema,
   CommentSchema,
   CommentTargetSchema,
+  CommentTriageSchema,
+  DecisionAlternativeSchema,
+  DecisionRecordSchema,
+  DecisionsFileSchema,
   InspirationSchema,
   InspirationRegionSchema,
   InspirationRegionTagSchema,
@@ -162,6 +166,45 @@ describe("schema", () => {
       if (result.success) {
         expect(result.data.kind).toBe("inspiration");
       }
+    });
+
+    it("parses comments with and without triage", () => {
+      const baseComment = {
+        id: "comment-2",
+        target: { kind: "screen", id: "home" },
+        author: "user",
+        body: "Try a tighter grid.",
+        createdAt: "2026-10-26T12:15:00.000Z",
+        resolved: false,
+      };
+
+      const withoutTriage = CommentSchema.safeParse(baseComment);
+      expect(withoutTriage.success).toBe(true);
+      if (withoutTriage.success) {
+        expect(withoutTriage.data.triage).toBeUndefined();
+      }
+
+      for (const triage of ["do", "try", "consider"] as const) {
+        expect(CommentTriageSchema.safeParse(triage).success).toBe(true);
+        const withTriage = CommentSchema.safeParse({ ...baseComment, triage });
+        expect(withTriage.success).toBe(true);
+        if (withTriage.success) {
+          expect(withTriage.data.triage).toBe(triage);
+        }
+      }
+    });
+
+    it("fails when comment triage is invalid", () => {
+      const result = CommentSchema.safeParse({
+        id: "comment-3",
+        target: { kind: "screen", id: "home" },
+        author: "user",
+        body: "Invalid triage",
+        createdAt: "2026-10-26T12:15:00.000Z",
+        resolved: false,
+        triage: "must",
+      });
+      expect(result.success).toBe(false);
     });
   });
 
@@ -542,6 +585,66 @@ describe("schema", () => {
         })),
       });
       expect(result.success).toBe(false);
+    });
+  });
+
+  describe("DecisionRecordSchema and DecisionsFileSchema", () => {
+    const validDecision = {
+      id: "ddr-1",
+      title: "Use warm paper background",
+      context: "Need high readability without stark white glare.",
+      decision: "Set surface.canvas to #f7f4ef.",
+      alternatives: [
+        { option: "Pure white #ffffff", whyRejected: "Too harsh for long reading." },
+        { option: "Dark charcoal #141414", whyRejected: "Conflicts with editorial print brief." },
+      ],
+      createdAt: "2026-10-26T12:20:00.000Z",
+    };
+
+    it("parses a valid DDR with defaults", () => {
+      const result = DecisionRecordSchema.safeParse(validDecision);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.consequences).toEqual([]);
+        expect(result.data.nodes).toEqual([]);
+        expect(result.data.commentIds).toEqual([]);
+        expect(result.data.status).toBe("accepted");
+        expect(result.data.supersededBy).toBeUndefined();
+      }
+    });
+
+    it("fails when a DDR has fewer than two alternatives", () => {
+      const result = DecisionRecordSchema.safeParse({
+        ...validDecision,
+        alternatives: [
+          { option: "Pure white #ffffff", whyRejected: "Too harsh." },
+        ],
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("fails when a DDR has duplicate alternatives after trim and lowercase", () => {
+      const result = DecisionRecordSchema.safeParse({
+        ...validDecision,
+        alternatives: [
+          { option: "Pure White", whyRejected: "Too harsh." },
+          { option: "  pure white ", whyRejected: "Still too harsh." },
+        ],
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const messages = result.error.issues.map((i) => i.message);
+        expect(messages).toContain("Rejected alternatives must be distinct");
+      }
+    });
+
+    it("parses DecisionsFileSchema version 1 with no decisions", () => {
+      const result = DecisionsFileSchema.safeParse({ version: 1 });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.version).toBe(1);
+        expect(result.data.decisions).toEqual([]);
+      }
     });
   });
 });
