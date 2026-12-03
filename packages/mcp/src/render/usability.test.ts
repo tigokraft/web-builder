@@ -30,7 +30,7 @@ const FLAWED = `<main style="font: 16px/1.5 system-ui; color: #222; padding: 32p
     <label><input type="checkbox" checked> Remember me</label>
     <div class="actions" style="display: flex; gap: 8px; margin-top: 16px">
       <button type="button" style="padding: 8px 16px">Delete account</button>
-      <button type="submit" style="padding: 8px 16px">Save changes</button>
+      <button type="submit" style="padding: 8px 16px">Save All Changes</button>
     </div>
   </form>
   <div style="display: flex; gap: 2px">

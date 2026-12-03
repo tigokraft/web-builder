@@ -297,17 +297,14 @@ export function collectUsabilityFindings(): UsabilityFindings {
     return parseFloat(getComputedStyle(el).fontSize) || 0;
   }
 
+  /** Media, icons, eyebrows and chips above a heading belong to its group. */
   function isGroupLead(el: Element, heading: Element): boolean {
-    const r = el.getBoundingClientRect();
     const text = collapse(el.textContent);
-    if (text.length === 0) {
-      return r.height <= 64;
-    }
-    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || fontSizeOf(el) * 1.2;
+    if (text.length === 0) return true;
     return (
       text.length <= 60 &&
-      r.height <= lineHeight * 1.5 &&
-      fontSizeOf(el) < fontSizeOf(heading)
+      fontSizeOf(el) < fontSizeOf(heading) &&
+      el.getBoundingClientRect().height <= heading.getBoundingClientRect().height * 1.5
     );
   }
 
