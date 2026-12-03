@@ -2,7 +2,7 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FontsFile, GuardrailsFile, LandingDeal } from "@design-agent/rules";
+import type { DecisionRecord, FontsFile, GuardrailsFile, LandingDeal } from "@design-agent/rules";
 import type { CaptureOptions } from "./capture/index.js";
 import { encodePng } from "./image/index.js";
 import { fontsHash, guardrailsHash } from "./guardrails-hash.js";
@@ -72,6 +72,9 @@ describe("startHttpServer", () => {
     expect(json).toHaveProperty("critiques");
     expect(json).toHaveProperty("renders");
     expect(json).toHaveProperty("currentHashes");
+    expect(json).toHaveProperty("designState");
+    expect(json).toHaveProperty("decisions");
+    expect(json).toHaveProperty("branches");
   });
 
   it("state includes landing deal", async () => {
@@ -852,5 +855,164 @@ describe("startHttpServer", () => {
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toMatch(/no .svg files/);
     });
+  });
+
+  it("GET /api/state includes designState, decisions, and branches with cssVars", async () => {
+    await store.writeTokens({
+      color: { text: { primary: { $value: "#111111", $type: "color" } } },
+    });
+    await store.writeBranch({
+      meta: {
+        id: "warm-alt",
+        label: "Warm Alt",
+        rationale: "Try warmer ink",
+        probability: 0.4,
+        createdAt: "2026-11-05T10:00:00.000Z",
+        base: "current",
+      },
+      tokens: {
+        color: { text: { primary: { $value: "#2b1d12", $type: "color" } } },
+      },
+      artDirection: null,
+    });
+
+    const decision: DecisionRecord = {
+      id: "ddr-1",
+      title: "Primary text ink",
+      context: "Contrast on light paper",
+      decision: "Use #111111",
+      alternatives: [
+        { option: "#444444", whyRejected: "Lower contrast" },
+        { option: "#000000", whyRejected: "Too harsh" },
+      ],
+      consequences: ["Stronger contrast"],
+      nodes: ["tokens:color.text"],
+      commentIds: [],
+      status: "accepted",
+      createdAt: "2026-11-05T10:00:00.000Z",
+    };
+    await store.addDecision(decision);
+
+    const res = await fetch(`${server.url}/api/state`);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      designState: { nodes: Array<{ id: string; state: string }>; pendingProposals: unknown[] };
+      decisions: DecisionRecord[];
+      branches: Array<{
+        id: string;
+        label: string;
+        rationale: string;
+        probability: number;
+        createdAt: string;
+        base: string;
+        artDirection: unknown;
+        cssVars: string;
+      }>;
+    };
+
+    expect(json.designState.nodes.some((n) => n.id === "tokens:color.text")).toBe(true);
+    expect(json.designState.pendingProposals).toEqual([]);
+    expect(json.decisions).toEqual([decision]);
+    expect(json.branches).toHaveLength(1);
+    expect(json.branches[0]?.id).toBe("warm-alt");
+    expect(json.branches[0]?.artDirection).toBeNull();
+    expect(json.branches[0]?.cssVars).toContain("--color-text-primary: #2b1d12;");
+  });
+
+  it("PATCH /api/comments/:id sets and clears triage", async () => {
+    const comment = await reviews.addComment({
+      target: { kind: "token", id: "color.text.primary" },
+      body: "Adjust shade",
+    });
+
+    const setRes = await fetch(`${server.url}/api/comments/${comment.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ triage: "consider" }),
+    });
+    expect(setRes.status).toBe(200);
+    const setJson = (await setRes.json()) as { triage?: string };
+    expect(setJson.triage).toBe("consider");
+
+    const clearRes = await fetch(`${server.url}/api/comments/${comment.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ triage: null }),
+    });
+    expect(clearRes.status).toBe(200);
+    const clearJson = (await clearRes.json()) as Record<string, unknown>;
+    expect("triage" in clearJson).toBe(false);
+  });
+
+  it("POST /api/state/lock locks a node, /api/state reflects approved_locked, unlock clears lock, and unknown id returns 400", async () => {
+    await store.writeTokens({
+      color: { text: { primary: { $value: "#111111" } } },
+    });
+
+    const lockRes = await fetch(`${server.url}/api/state/lock`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ids: ["tokens:color.text"],
+        reason: "Protect Anchors",
+      }),
+    });
+    expect(lockRes.status).toBe(200);
+    const lockJson = (await lockRes.json()) as { ids: string[]; checkpointId: string };
+    expect(lockJson.ids).toEqual(["tokens:color.text"]);
+    expect(typeof lockJson.checkpointId).toBe("string");
+
+    const stateLockedRes = await fetch(`${server.url}/api/state`);
+    const stateLocked = (await stateLockedRes.json()) as {
+      designState: {
+        nodes: Array<{ id: string; state: string; lock?: { by: string; reason: string } }>;
+      };
+    };
+    const lockedNode = stateLocked.designState.nodes.find((n) => n.id === "tokens:color.text");
+    expect(lockedNode?.state).toBe("approved_locked");
+    expect(lockedNode?.lock?.by).toBe("user");
+    expect(lockedNode?.lock?.reason).toBe("Protect Anchors");
+
+    const unlockRes = await fetch(`${server.url}/api/state/unlock`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ids: ["tokens:color.text"],
+      }),
+    });
+    expect(unlockRes.status).toBe(200);
+
+    const stateUnlockedRes = await fetch(`${server.url}/api/state`);
+    const stateUnlocked = (await stateUnlockedRes.json()) as {
+      designState: {
+        nodes: Array<{ id: string; state: string; lock?: unknown }>;
+      };
+    };
+    const unlockedNode = stateUnlocked.designState.nodes.find((n) => n.id === "tokens:color.text");
+    expect(unlockedNode?.state).toBe("approved");
+    expect(unlockedNode?.lock).toBeUndefined();
+
+    const unknownLockRes = await fetch(`${server.url}/api/state/lock`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ids: ["tokens:does.not.exist"],
+        reason: "Test",
+      }),
+    });
+    expect(unknownLockRes.status).toBe(400);
+    const unknownLockJson = (await unknownLockRes.json()) as { error: string };
+    expect(unknownLockJson.error).toContain("Unknown node id");
+
+    const unknownUnlockRes = await fetch(`${server.url}/api/state/unlock`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ids: ["tokens:does.not.exist"],
+      }),
+    });
+    expect(unknownUnlockRes.status).toBe(400);
+    const unknownUnlockJson = (await unknownUnlockRes.json()) as { error: string };
+    expect(unknownUnlockJson.error).toContain("Unknown node id");
   });
 });
