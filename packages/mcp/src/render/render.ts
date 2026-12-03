@@ -8,9 +8,11 @@ import type {
   LayoutMetrics,
   MeasuredLayout,
   SlopFindings,
+  UsabilityFindings,
 } from "@design-agent/rules";
 import {
   EMPTY_COMPOSITION_FINDINGS,
+  EMPTY_USABILITY_FINDINGS,
   buildComponentDoc,
   buildScreenDoc,
   compositionIssues,
@@ -24,6 +26,7 @@ import {
   resolveLayoutThresholds,
   slopIssues,
   specDriftIssues,
+  usabilityIssues,
   validateGuardrails,
 } from "@design-agent/rules";
 import type { Browser, Page } from "playwright-core";
@@ -49,6 +52,7 @@ import { loadCraftFontMetrics } from "./font-metrics.js";
 import { type RenderTargetKind, versionHash } from "./hash.js";
 import { measureDocument } from "./measure.js";
 import { collectSlopFindings } from "./slop.js";
+import { collectUsabilityFindings } from "./usability.js";
 
 export type ViewportName = "desktop" | "mobile";
 export type ThemeChoice = "light" | "dark" | "both";
@@ -395,6 +399,56 @@ function defectIssues(
   return issues;
 }
 
+const MAX_RUNTIME_ERRORS = 20;
+
+/**
+ * Records uncaught exceptions, console errors and failed requests while the
+ * page loads. Fonts and images are left out: font-not-loaded and
+ * rt-broken-image report those with more context.
+ */
+function watchRuntimeErrors(page: Page): Set<string> {
+  const errors = new Set<string>();
+  if (typeof page.on !== "function") return errors;
+  const add = (message: string): void => {
+    if (errors.size < MAX_RUNTIME_ERRORS) errors.add(message);
+  };
+  const shortUrl = (url: string): string =>
+    url.startsWith("data:")
+      ? "a data URI"
+      : url.length <= 120
+        ? url
+        : `${url.slice(0, 119)}…`;
+  const tracked = (type: string): boolean => type !== "font" && type !== "image";
+  page.on("pageerror", (err) => add(`${err.name}: ${err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() !== "error") return;
+    const text = msg.text();
+    if (text.startsWith("Failed to load resource")) return;
+    add(text);
+  });
+  page.on("requestfailed", (req) => {
+    if (!tracked(req.resourceType())) return;
+    add(`${shortUrl(req.url())} failed to load (${req.failure()?.errorText ?? "request failed"})`);
+  });
+  page.on("response", (res) => {
+    if (res.status() < 400 || !tracked(res.request().resourceType())) return;
+    add(`${shortUrl(res.url())} returned HTTP ${res.status()}`);
+  });
+  return errors;
+}
+
+function isUsabilityFindings(value: unknown): value is UsabilityFindings {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return (
+    Array.isArray(v["fields"]) &&
+    Array.isArray(v["labels"]) &&
+    Array.isArray(v["actions"]) &&
+    Array.isArray(v["smallTargets"]) &&
+    typeof v["elementCount"] === "number"
+  );
+}
+
 export interface RenderTargetOptions {
   attemptTimeoutMs?: number;
   launch?: () => Promise<LaunchedBrowser>;
@@ -408,6 +462,7 @@ export interface RenderOnceResult {
   slop: SlopFindings;
   craft: CraftFindings;
   composition: CompositionFindings;
+  usability: UsabilityFindings;
   fontFailures: FontLoadFailure[];
 }
 
@@ -508,10 +563,12 @@ export async function renderOnce(
   let slop: SlopFindings;
   let craft: CraftFindings;
   let composition: CompositionFindings = EMPTY_COMPOSITION_FINDINGS;
+  let usability: UsabilityFindings = EMPTY_USABILITY_FINDINGS;
   let fontFailures: FontLoadFailure[] = [];
 
   try {
     const page = await context.newPage();
+    const runtimeErrors = watchRuntimeErrors(page);
     await page.setContent(params.docHtml, { waitUntil: "load" });
     if (params.familiesToCheck.length > 0) {
       fontFailures = await page.evaluate(
@@ -551,6 +608,14 @@ export async function renderOnce(
     } catch {
       composition = EMPTY_COMPOSITION_FINDINGS;
     }
+    try {
+      const measuredUsability = await page.evaluate(collectUsabilityFindings);
+      if (isUsabilityFindings(measuredUsability)) {
+        usability = { ...measuredUsability, runtimeErrors: [...runtimeErrors] };
+      }
+    } catch {
+      usability = EMPTY_USABILITY_FINDINGS;
+    }
 
     if (params.isComponent) {
       stateIssues = await findIdenticalStates(
@@ -573,6 +638,7 @@ export async function renderOnce(
     slop,
     craft,
     composition,
+    usability,
     fontFailures,
   };
 }
@@ -841,6 +907,7 @@ export async function renderTarget(
             slop,
             craft,
             composition,
+            usability,
             fontFailures,
           } = renderResult;
 
@@ -903,6 +970,11 @@ export async function renderTarget(
                   : {}),
               })
             : [];
+          const usabilityCheckIssues = usabilityIssues(usability, {
+            path: evalPath,
+            where,
+            isScreen,
+          });
           if (!doc.isComponent && theme === scalingTheme) {
             scalingRenders.push({ viewportWidth: size.width, findings: craft });
           }
@@ -963,6 +1035,7 @@ export async function renderTarget(
             ...slopCheckIssues,
             ...craftCheckIssues,
             ...compositionCheckIssues,
+            ...usabilityCheckIssues,
             ...driftIssues,
             ...colorAreaIssues,
             ...docGuardrailIssues,
@@ -974,6 +1047,7 @@ export async function renderTarget(
             ...slopCheckIssues,
             ...craftCheckIssues,
             ...compositionCheckIssues,
+            ...usabilityCheckIssues,
             ...driftIssues,
             ...colorAreaIssues,
             ...stateIssues,
