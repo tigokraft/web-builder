@@ -218,7 +218,7 @@ Project default layout profile is `dashboard`. Screens override profile via `scr
     "Articles use a single centered reading column capped at 65 characters.",
     "Blockquotes use italic serif with 24px left indent and no vertical border.",
     "Section breaks rely on 48px whitespace rhythm rather than divider lines.",
-    "No pure black #000000 background surfaces.",
+    "No pure black oklch(0 0 0) background surfaces.",
     "Limit typography to at most 2 font weights."
   ]
 }
@@ -276,7 +276,7 @@ Project default layout profile is `dashboard`. Screens override profile via `scr
     "Data grid headers use sticky positioning with 1px divider border.",
     "Numeric metrics right-align and display tabular figures.",
     "Status indicators pair semantic color badges with explicit text labels.",
-    "No pure black #000000 background surfaces.",
+    "No pure black oklch(0 0 0) background surfaces.",
     "Limit typography to at most 3 font weights."
   ]
 }

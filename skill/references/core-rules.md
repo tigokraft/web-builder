@@ -24,7 +24,8 @@ Cross-platform invariant design rules enforced by design tokens and component va
 
 - Define primitives (palette) then semantic tokens with role names like `text.primary` and `surface.raised` [Figma] [Material 3].
 - Components reference semantic tokens only, never primitive palette values or raw values [Figma] [Material 3].
-- Components must not use raw hex, RGB, or HSL color values (`raw-color`) [Figma].
+- Components must not use raw color literals; reference `var(--color-...)` (`raw-color`) [Figma].
+- Every color is `oklch(L C h)` or `oklch(L C h / a)`: tokens (light and dark), screen CSS, inline styles, SVG fills and strokes. Hex, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `color()` and named colors fail `color-format` (error), as do gradients or `color-mix()` interpolated in anything but `oklch` or `oklab`. `transparent` and `currentColor` are allowed.
 - Every foreground role has a paired on-role (e.g. `on-primary` on `primary`) (`contrast-on`) [Material 3].
 - Light and dark modes are defined for every semantic token (`dark-mode`) [Material 3].
 - One accent hue; a second accent hue is permitted only with a stated semantic role (`accent-count`) [Material 3].
@@ -33,7 +34,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Rule of thumb: if removing the line would hide what is clickable or its state, it is a border; otherwise it is a divider [Design system practice].
 - Do not use pure black `#000` for dark backgrounds of large surfaces unless OLED is the intent [Material 3] [Apple HIG].
 - Avoid pure gray text on colored backgrounds; tint neutral text toward the background hue [Material 3].
-- Write palettes as OKLCH ramps (`oklch()`; exports add sRGB fallbacks), validated by `validate` and `tokens_set` (`color-ramp-lightness`, `color-ramp-hue`, `color-ramp-alignment`, `color-gamut`).
+- Write palettes as OKLCH ramps (`oklch()`; exports write `oklch()` with no sRGB fallback, and only SwiftUI and Compose exports convert to sRGB numbers because those platforms have no OKLCH constructor), validated by `validate` and `tokens_set` (`color-ramp-lightness`, `color-ramp-hue`, `color-ramp-alignment`, `color-gamut`).
 - Numeric color ramps (`>= 3` steps) must step lightness monotonically (`error`) with `>= 0.025 L` between adjacent steps (`warning`) (`color-ramp-lightness`).
 - Chromatic ramp steps (`C >= 0.03`) stay within `5°` of the middle step (`15°` with `$extensions["design-agent"].hueShift`) (`color-ramp-hue`, warning).
 - Matching step numbers across ramps stay within `0.04 L` (`color-ramp-alignment`, warning).
@@ -44,7 +45,7 @@ Cross-platform invariant design rules enforced by design tokens and component va
 ## Contrast
 
 - Text requires at least 4.5:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
-- APCA text contrast requires `|Lc| >= 75` for body (`color.text`, `primary`, `default`, `body`, `base`; `+10` to `85` for near-white `#eeeeee+` light-on-dark body copy) and `>= 60` for other `color.text.*` tokens (`apca-text`, error).
+- APCA text contrast requires `|Lc| >= 75` for body (`color.text`, `primary`, `default`, `body`, `base`; `+10` to `85` for near-white `oklch(0.95 0 0)+` light-on-dark body copy) and `>= 60` for other `color.text.*` tokens (`apca-text`, error).
 - `color.text.disabled` is exempt from `contrast-text` [WCAG 2.2 SC 1.4.3 (inactive components)] and `apca-text`; it should still read as dimmer than `color.text.secondary`.
 - Large text (24px regular or 18.66px bold) requires at least 3:1 contrast against its background (`contrast-text`) [WCAG 2.2 SC 1.4.3].
 - Non-text UI components and graphical objects require at least 3:1 contrast against adjacent colors (`contrast-ui`) [WCAG 2.2 SC 1.4.11].

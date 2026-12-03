@@ -196,7 +196,7 @@ Rules
 - Each ramp has 9 to 12 steps; OKLCH L is strictly monotonic across steps; adjacent steps differ by at least 0.03 L. Hue varies by at most 15 degrees across a ramp. [judgment]
 
 [measurable] `gamut`
-- Every token resolves inside sRGB after chroma reduction, or has an sRGB fallback.
+- Every token resolves inside sRGB after chroma reduction; out-of-gamut values are browser gamut-mapped, and `color-gamut` suggests the mapped `oklch()` value.
 
 ### 7.2 Neutrals tinted toward the brand hue
 - Tailwind ships nine neutral families with different tints (slate, gray, zinc cool; stone, taupe warm; neutral untinted; mauve, mist, olive distinctive) [Tailwind-Colors]. Pick the family nearest the brand hue.

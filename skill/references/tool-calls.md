@@ -315,7 +315,7 @@ Draw an icon the library lacks, after `icons_search` found no fit, or any icon o
 
 ## logos_search
 
-Search brand and tool logos in `simple-icons` (one colour) and `logos` (full colour), or the `sources` passed, by name, title and alias. Results carry `ref` (`source:name`), `title`, `variant` (`mark` or `wordmark`), `width`, `height`, `hex` and `license` with `licenseStatus`.
+Search brand and tool logos in `simple-icons` (one colour) and `logos` (full colour), or the `sources` passed, by name, title and alias. Results carry `ref` (`source:name`), `title`, `variant` (`mark` or `wordmark`), `width`, `height`, `color` (`oklch()`) and `license` with `licenseStatus`.
 
 ```json
 {
@@ -325,7 +325,7 @@ Search brand and tool logos in `simple-icons` (one colour) and `logos` (full col
 
 ## logos_add
 
-Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-icons`, then `logos`. Objects take `source`, `title` (the brand's spelling for `aria-label`) and `usage`. Returns each logo's `svg` to inline, with `hex` and `guidelines` when the source has them. Writes `design/logos/<source>/<name>.svg`, `design/logos.json` and `design/logos/credits.json`. A logo whose own license needs approval is listed under `held` while the rest are added; call `await_review` with gate `icon-license`, then `logos_add` again with that logo.
+Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-icons`, then `logos`. Objects take `source`, `title` (the brand's spelling for `aria-label`) and `usage`. Returns each logo's `svg` to inline, with `color` (`oklch()`) and `guidelines` when the source has them. Writes `design/logos/<source>/<name>.svg`, `design/logos.json` and `design/logos/credits.json`. A logo whose own license needs approval is listed under `held` while the rest are added; call `await_review` with gate `icon-license`, then `logos_add` again with that logo.
 
 ```json
 {
@@ -344,13 +344,13 @@ Refused (`locked-node`) when the change touches locked nodes or anything upstrea
     "color": {
       "text": {
         "primary": {
-          "$value": "#111827",
+          "$value": "oklch(0.2101 0.0318 264.66)",
           "$type": "color"
         }
       },
       "surface": {
         "base": {
-          "$value": "#ffffff",
+          "$value": "oklch(1 0 0)",
           "$type": "color"
         }
       }
@@ -699,7 +699,7 @@ Fork 2 to 3 divergent design branches (full token files plus optional `artDirect
       "tokens": {
         "color": {
           "accent": {
-            "$value": "#b91c1c",
+            "$value": "oklch(0.5054 0.1905 27.52)",
             "$type": "color"
           }
         }
@@ -713,7 +713,7 @@ Fork 2 to 3 divergent design branches (full token files plus optional `artDirect
       "tokens": {
         "color": {
           "accent": {
-            "$value": "#1d4ed8",
+            "$value": "oklch(0.4882 0.2172 264.38)",
             "$type": "color"
           }
         }
@@ -769,7 +769,7 @@ Record a Design Decision Record (DDR) in `design/decisions.json` (listed in the 
 {
   "title": "Primary CTA color",
   "context": "Need clear contrast on light cards",
-  "decision": "Use deep cobalt #1d4ed8",
+  "decision": "Use deep cobalt oklch(0.4882 0.2172 264.38)",
   "alternatives": [
     {
       "option": "Amber gold",

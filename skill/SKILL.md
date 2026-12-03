@@ -13,6 +13,7 @@ Drive an agent-first design workflow where the agent drives design creation, the
 - Never write app UI before the UI kit passes `validate` and the user approves it at the kit gate.
 - Never violate approved guardrails; never edit guardrails after approval without reopening the `guardrails` gate.
 - Every color, radius, spacing, font size, and shadow in code comes from a token.
+- Every color is written as `oklch(L C h)` (or `oklch(L C h / a)`): tokens, screen CSS, SVG fills and shadow colors. Never hex, `rgb()`, `hsl()` or named colors; `validate` fails them with `color-format`.
 - Fonts come only from the curated catalog or the user's uploads via `fonts_set`; no other families, no CDN links.
 - Icons come from the library chosen with `icons_set` and its style-matched secondary sets, added with `icons_add`. Draw an icon only with `icons_create`, only after `icons_search` found no fit for the concept and a synonym, and only to the custom icon rules in [references/icons.md](references/icons.md#drawing-custom-icons). Inline the SVG the tool returns; never copy icons from elsewhere. A custom icon always appears next to visible text.
 - Nested corners are concentric: inner radius equals outer radius minus padding (`r_inner = r_outer - padding`).
