@@ -234,7 +234,7 @@ describe("colorTokenIssues", () => {
       );
       expect(warnIssues).toHaveLength(1);
       expect(warnIssues[0]?.severity).toBe("warning");
-      expect(warnIssues[0]?.message).toMatch(/#[0-9a-f]{6}/);
+      expect(warnIssues[0]?.message).toMatch(/oklch\(0\.\d+ 0\.\d+ \d+(\.\d+)?\)/);
       expect(warnIssues[0]?.fix).toBeDefined();
 
       const smallHueShiftOnAccent: TokensFile = {

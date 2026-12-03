@@ -1,12 +1,12 @@
 import type { FlattenedToken, Issue, Token } from "../schema.js";
 import { resolveDarkMode } from "../schema.js";
+import { formatOklch } from "./format.js";
 import {
   gamutMapOklch,
   hueDifference,
   oklchToRgb,
   parseCssColor,
   rgbToOklch,
-  toSrgbHex,
   type Oklch,
   type ParsedColor,
   type Rgb01,
@@ -207,9 +207,9 @@ function suggestContrastHex(
     }
 
     if (bestL !== null) {
-      return toSrgbHex({ L: bestL, C: fg.C, h: fg.h });
+      return formatOklch(gamutMapOklch({ L: bestL, C: fg.C, h: fg.h }));
     }
-    return extremeL === 0 ? "#000000" : "#ffffff";
+    return extremeL === 0 ? "oklch(0 0 0)" : "oklch(1 0 0)";
   }
 
   return null;
@@ -285,17 +285,17 @@ function checkRampLightnessAndHue(
         const targetL = decreasing
           ? Math.max(0, prevL - 0.04)
           : Math.min(1, prevL + 0.04);
-        const suggestedHex = toSrgbHex({
+        const suggested = formatOklch(gamutMapOklch({
           L: targetL,
           C: curr.parsed.oklch.C,
           h: curr.parsed.oklch.h,
-        });
+        }));
         issues.push({
           rule: "color-ramp-lightness",
           severity: "error",
           path: curr.entry.path,
           message: `Ramp "${ramp.groupPath}" lightness is not strictly ${decreasing ? "decreasing" : "increasing"}: ${curr.entry.path} (L=${currL.toFixed(3)}) vs ${prev.entry.path} (L=${prevL.toFixed(3)}).`,
-          fix: `Adjust ${curr.entry.path} to ${suggestedHex} (L=${targetL.toFixed(3)}) so lightness steps strictly ${decreasing ? "down" : "up"}.`,
+          fix: `Adjust ${curr.entry.path} to ${suggested} (L=${targetL.toFixed(3)}) so lightness steps strictly ${decreasing ? "down" : "up"}.`,
         });
       } else {
         const diff = Math.abs(currL - prevL);
@@ -303,17 +303,17 @@ function checkRampLightnessAndHue(
           const targetL = decreasing
             ? Math.max(0, prevL - LIGHTNESS_STEP_MIN)
             : Math.min(1, prevL + LIGHTNESS_STEP_MIN);
-          const suggestedHex = toSrgbHex({
+          const suggested = formatOklch(gamutMapOklch({
             L: targetL,
             C: curr.parsed.oklch.C,
             h: curr.parsed.oklch.h,
-          });
+          }));
           issues.push({
             rule: "color-ramp-lightness",
             severity: "warning",
             path: curr.entry.path,
             message: `Adjacent ramp steps ${prev.entry.path} (L=${prevL.toFixed(3)}) and ${curr.entry.path} (L=${currL.toFixed(3)}) differ by ${diff.toFixed(3)} L, below 0.025.`,
-            fix: `Adjust ${curr.entry.path} to ${suggestedHex} (L=${targetL.toFixed(3)}) for at least 0.025 L separation.`,
+            fix: `Adjust ${curr.entry.path} to ${suggested} (L=${targetL.toFixed(3)}) for at least 0.025 L separation.`,
           });
         }
       }
@@ -333,17 +333,17 @@ function checkRampLightnessAndHue(
         if (step === base || step.parsed.oklch.C < RAMP_MIN_CHROMA) continue;
         const diff = hueDifference(step.parsed.oklch.h, base.parsed.oklch.h);
         if (diff > maxHueDeg) {
-          const suggestedHex = toSrgbHex({
+          const suggested = formatOklch(gamutMapOklch({
             L: step.parsed.oklch.L,
             C: step.parsed.oklch.C,
             h: base.parsed.oklch.h,
-          });
+          }));
           issues.push({
             rule: "color-ramp-hue",
             severity: "warning",
             path: step.entry.path,
             message: `Ramp step ${step.entry.path} hue (${step.parsed.oklch.h.toFixed(1)}°) differs from base ${base.entry.path} (${base.parsed.oklch.h.toFixed(1)}°) by ${diff.toFixed(1)}°, exceeding ${maxHueDeg}°.`,
-            fix: `Adjust ${step.entry.path} hue to ${base.parsed.oklch.h.toFixed(1)}° (${suggestedHex})${allowHueShift ? "" : ', or set $extensions["design-agent"].hueShift if an intentional hue shift up to 15° is desired'}.`,
+            fix: `Adjust ${step.entry.path} hue to ${base.parsed.oklch.h.toFixed(1)}° (${suggested})${allowHueShift ? "" : ', or set $extensions["design-agent"].hueShift if an intentional hue shift up to 15° is desired'}.`,
           });
         }
       }
@@ -408,17 +408,17 @@ function checkRampAlignment(ramps: RampGroup[], issues: Issue[]): void {
           }
         }
 
-        const suggestedHex = toSrgbHex({
+        const suggested = formatOklch(gamutMapOklch({
           L: medianL,
           C: outlier.parsed.oklch.C,
           h: outlier.parsed.oklch.h,
-        });
+        }));
         issues.push({
           rule: "color-ramp-alignment",
           severity: "warning",
           path: outlier.entry.path,
           message: `Step ${outlier.step} lightness spread across ramps is ${spread.toFixed(3)} (${minL.toFixed(3)}..${maxL.toFixed(3)}), exceeding ${RAMP_ALIGNMENT_MAX_SPREAD.toFixed(2)}.`,
-          fix: `Align ${outlier.entry.path} lightness toward ${medianL.toFixed(3)} (${suggestedHex}) so step ${outlier.step} stays within 0.04 L across ramps.`,
+          fix: `Align ${outlier.entry.path} lightness toward ${medianL.toFixed(3)} (${suggested}) so step ${outlier.step} stays within 0.04 L across ramps.`,
         });
       }
     }
@@ -439,7 +439,7 @@ function checkGamut(
     if (!parsed || parsed.inGamut) return;
 
     const mapped = gamutMapOklch(parsed.oklch);
-    const hexFallback = toSrgbHex(parsed.oklch, parsed.alpha);
+    const mappedValue = formatOklch(mapped, parsed.alpha);
     const clippedRgb: Rgb01 = {
       r: clamp01(parsed.rgb.r),
       g: clamp01(parsed.rgb.g),
@@ -461,8 +461,8 @@ function checkGamut(
       rule: "color-gamut",
       severity,
       path: entry.path,
-      message: `${modePrefix} on "${entry.path}" (${rawValue}) is outside sRGB gamut; mapped fallback is ${hexFallback} and naive clipping shifts hue by ${hueShift.toFixed(1)}°.`,
-      fix: `Use the mapped value ${hexFallback} or reduce chroma to ${mapped.C.toFixed(3)}.`,
+      message: `${modePrefix} on "${entry.path}" (${rawValue}) is outside sRGB gamut; the gamut-mapped value is ${mappedValue} and naive clipping shifts hue by ${hueShift.toFixed(1)}°.`,
+      fix: `Use the gamut-mapped ${mappedValue} (same lightness and hue, chroma ${mapped.C.toFixed(3)}).`,
     });
   }
 
@@ -676,31 +676,31 @@ function checkDarkElevation(
         const currL = curr.parsed.oklch.L;
         if (currL <= prevL) {
           const targetL = Math.min(1, prevL + 0.03);
-          const suggestedHex = toSrgbHex({
+          const suggested = formatOklch(gamutMapOklch({
             L: targetL,
             C: curr.parsed.oklch.C,
             h: curr.parsed.oklch.h,
-          });
+          }));
           issues.push({
             rule: "dark-elevation",
             severity: "error",
             path: curr.entry.path,
             message: `Dark elevation surface ${curr.entry.path} (L=${currL.toFixed(3)}) must be lighter than ${prevStep.entry.path} (L=${prevL.toFixed(3)}).`,
-            fix: `Raise ${curr.entry.path} dark mode value to ${suggestedHex} (L=${targetL.toFixed(3)}).`,
+            fix: `Raise ${curr.entry.path} dark mode value to ${suggested} (L=${targetL.toFixed(3)}).`,
           });
         } else if (currL - prevL > DARK_ELEVATION_MAX_STEP_L) {
           const targetL = Math.min(1, prevL + 0.05);
-          const suggestedHex = toSrgbHex({
+          const suggested = formatOklch(gamutMapOklch({
             L: targetL,
             C: curr.parsed.oklch.C,
             h: curr.parsed.oklch.h,
-          });
+          }));
           issues.push({
             rule: "dark-elevation",
             severity: "warning",
             path: curr.entry.path,
             message: `Dark elevation step from ${prevStep.entry.path} (L=${prevL.toFixed(3)}) to ${curr.entry.path} (L=${currL.toFixed(3)}) increases by ${(currL - prevL).toFixed(3)} L, above 0.080.`,
-            fix: `Moderate ${curr.entry.path} dark mode lightness to ${suggestedHex} (L=${targetL.toFixed(3)}, step <= 0.08 L).`,
+            fix: `Moderate ${curr.entry.path} dark mode lightness to ${suggested} (L=${targetL.toFixed(3)}, step <= 0.08 L).`,
           });
         }
       }
@@ -755,17 +755,17 @@ function checkDarkChroma(
         DARK_CHROMA_RATIO_MAX * lightC,
         DARK_CHROMA_ABS_MAX
       );
-      const suggestedHex = toSrgbHex({
+      const suggested = formatOklch(gamutMapOklch({
         L: darkParsed.oklch.L,
         C: targetC,
         h: darkParsed.oklch.h,
-      });
+      }));
       issues.push({
         rule: "dark-chroma",
         severity: "warning",
         path: entry.path,
         message: `Dark mode chroma on ${entry.path} (C=${darkC.toFixed(3)}) should attenuate below 0.85x light chroma (${(DARK_CHROMA_RATIO_MAX * lightC).toFixed(3)}) and <= 0.200.`,
-        fix: `Reduce ${entry.path} dark mode chroma to <= ${targetC.toFixed(3)} (e.g. ${suggestedHex}).`,
+        fix: `Reduce ${entry.path} dark mode chroma to <= ${targetC.toFixed(3)} (e.g. ${suggested}).`,
       });
     }
   }
