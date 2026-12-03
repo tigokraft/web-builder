@@ -11,7 +11,7 @@ export function collectSlopFindings(): SlopFindings {
   const SAMPLE_LENGTH = 40;
   const SKIP_TAGS = new Set(["script", "style", "template", "noscript"]);
   const EYEBROW_NUMBER_RE =
-    /^(?:\(0\d\)|0\d)(?:$|\s*[\u2014\u2013\-/.\u00B7|:])/;
+    /^(?:\(0\d\)|0\d(?!:\d{2}))(?:$|\s*[\u2014\u2013\-/.\u00B7|:])/;
 
   const findings: SlopFindings = {
     sideTabStripes: [],
@@ -295,7 +295,10 @@ export function collectSlopFindings(): SlopFindings {
       }
     }
 
-    if (findings.eyebrowNumbers.length < MAX_FINDINGS) {
+    if (
+      findings.eyebrowNumbers.length < MAX_FINDINGS &&
+      el.closest("time") === null
+    ) {
       let hasDirectText = false;
       for (let c = el.firstChild; c !== null; c = c.nextSibling) {
         if (c.nodeType === 3 && (c.nodeValue ?? "").trim().length > 0) {
