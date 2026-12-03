@@ -68,8 +68,10 @@ After approval:
 
 Customizing: call `fonts_customize` only when a baked file does something CSS cannot, or cuts the payload: features that must apply where no CSS reaches (`freeze`), a smaller variable range or a single weight (`instance`), only the shipped languages (`subset`), tracking a display face needs at every size (`spacing`). The result gets a new family name with no word of the original name or its Reserved Font Names, and the `fonts` gate must be approved again; then use the new name in `font.family` tokens. Only OFL, Apache and UFL fonts can be customized.
 
+Wordmark: when the brief asks for a logo and the user has none, call `wordmark_create` after the `fonts` gate to outline the name in the heading font; inline the returned SVG and color it with a token through `color`. See [references/fonts.md](references/fonts.md#wordmarks).
+
 Uploads: when the user supplies font files, call `fonts_upload` with their paths and the face's `class`, `roles` and `voice`. Files dropped on the canvas specimen board show in `fonts_search` under `undescribed`; describe them with `fonts_upload` and `id`. The license is read from the font. For a proprietary or unknown license, ask the user whether they hold a web-font license and pass `licenseConfirmed: true` to `fonts_set` only after they say yes; such fonts are never customized. A font whose fsType forbids embedding cannot be used. See [references/fonts.md](references/fonts.md).
-- **Tools**: Call `fonts_pair`. Call `fonts_search` as needed. Call `fonts_upload` for user fonts. Call `fonts_set`. Call `fonts_customize` as needed. Call `await_review` for gate `fonts`.
+- **Tools**: Call `fonts_pair`. Call `fonts_search` as needed. Call `fonts_upload` for user fonts. Call `fonts_set`. Call `fonts_customize` as needed. Call `await_review` for gate `fonts`. Call `wordmark_create` after approval when a logo is needed.
 - **Exit Condition**: User approves the `fonts` gate before tokens are set.
 
 ### 5. Icons
@@ -152,7 +154,7 @@ Export tokens for the target platforms (`css`, `tailwind`, `swift`, `compose`). 
 
 ## Tool Calls
 
-Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `landing_deal`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `checkpoint`, `rollback`, `scope_lock`, `diff_iterations`, `feedback_propose`, `patch_scoped`, `branch_fork`, `branch_merge`, `branch_discard`, `decision_record`, `export`).
+Call MCP tools using canonical parameter names. See [references/tool-calls.md](references/tool-calls.md) for exact minimal JSON examples for every registered tool (`project_set`, `inspiration_add`, `inspiration_get`, `guardrails_set`, `landing_deal`, `fonts_search`, `fonts_pair`, `fonts_set`, `fonts_customize`, `wordmark_create`, `fonts_upload`, `icons_libraries`, `icons_upload`, `icons_search`, `icons_set`, `icons_add`, `icons_create`, `logos_search`, `logos_add`, `tokens_set`, `component_upsert`, `component_remove`, `screen_upsert`, `screen_remove`, `validate`, `canvas_open`, `render_check`, `critique_submit`, `await_review`, `get_feedback`, `reply_comment`, `checkpoint`, `rollback`, `scope_lock`, `diff_iterations`, `feedback_propose`, `patch_scoped`, `branch_fork`, `branch_merge`, `branch_discard`, `decision_record`, `export`).
 
 ## Platform Overlays
 

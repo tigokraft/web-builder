@@ -66,6 +66,49 @@ The new family name must not contain any word of the original family name or of 
 
 On the specimen board a customized role shows a "Customized" badge, its steps, and a toggle between the customized and the original font.
 
+### Headline face
+
+A display cut of the heading font, for hero and section headings only, is the most common reason to customize:
+
+1. `instance`: pin `opsz` at its maximum (the display design, with tighter spacing and finer details) and `wght` at the one headline weight, or narrow `wght` to the two the screens use.
+2. `freeze`: bake the stylistic sets or character variants chosen as the brand's look (`ss01`, `cv05`), so every heading shows them without CSS.
+3. `spacing`: tracking -10 to -25 for display sizes of 40px and up; large text looks loose at the spacing drawn for text sizes. Leave tracking at 0 when the font has an `opsz` axis already pinned at display.
+4. `subset`: only the scripts the headings use.
+
+Name it as a new family, such as "Ledger Display" from Inter, and keep the text font for everything under 24px.
+
+```json
+{
+  "role": "heading",
+  "family": "Ledger Display",
+  "operations": [
+    { "op": "instance", "axes": { "opsz": 32, "wght": 680 } },
+    { "op": "freeze", "features": ["ss01"] },
+    { "op": "subset", "subsets": ["latin"] },
+    { "op": "spacing", "tracking": -20 }
+  ]
+}
+```
+
+## Wordmarks
+
+`wordmark_create` draws the brand name as outlined SVG paths in a selected font. HarfBuzz shapes the text, so the font's own kerning and ligatures apply, plus any `features`. The SVG fills with `currentColor`, so the logo takes its color from the token the screen sets. It is saved as `design/brand/wordmark-<name>.svg`, with a JSON file next to it recording the text, font, license, axes, tracking, kerning and features.
+
+Only OFL, Apache and UFL fonts can be outlined here. A logo made from outlines is artwork, not font software, so the font's Reserved Font Names do not restrict it; keep the provenance file with the brand assets.
+
+Craft:
+
+- Weight: one step heavier than the headings (for example `wght` 680 against 600), so the name holds at favicon and nav sizes.
+- `opsz` at its maximum when the font has one.
+- Lowercase and mixed case: tracking -10 to -30. Capitals: +30 to +80; set tight, capitals collide (`wordmark-caps-tracking`).
+- Below -60 tracking letters touch at small sizes (`wordmark-tracking`).
+- Kern the one or two pairs that still gap (`Te`, `Av`, `r.`), within ±120 thousandths (`wordmark-kerning`). A pair not in the text is refused.
+- Check the mark at 16px and 24px high before approving it.
+
+```json
+{ "text": "Ledger", "axes": { "wght": 680, "opsz": 32 }, "tracking": -20, "kerning": { "Le": -10 }, "features": ["ss01"] }
+```
+
 ## Uploaded fonts
 
 The user can give font files (TTF, OTF, WOFF2) by path or drop them on the specimen board. `fonts_upload` stores one family per call in `design/fonts/uploads/<slug>/` (originals, a WOFF2 per face, license text) and reads the license from the name table:

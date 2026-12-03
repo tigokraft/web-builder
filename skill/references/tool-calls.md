@@ -196,6 +196,14 @@ Build a renamed, modified copy of the `heading`, `body` or `mono` font. Operatio
 }
 ```
 
+## wordmark_create
+
+Outline the brand name in the selected heading (or `body`, `mono`) font as an SVG filled with `currentColor`. `tracking` and `kerning` are in thousandths of an em. Saves `design/brand/wordmark-<name>.svg` and its provenance JSON. See [fonts.md](fonts.md#wordmarks).
+
+```json
+{ "text": "Ledger", "axes": { "wght": 680, "opsz": 32 }, "tracking": -20, "kerning": { "Le": -10 }, "features": ["ss01"] }
+```
+
 ## fonts_upload
 
 Add the user's font files of one family by `paths`, or describe an upload by `id` (`upload:<slug>`). `class`, `roles` and `voice` go together. See [fonts.md](fonts.md#uploaded-fonts).
