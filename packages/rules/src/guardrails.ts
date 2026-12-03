@@ -48,7 +48,7 @@ export const GuardrailsColorSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Forbids exact #000, #000000, #fff, #ffffff, black, or white on surface, bg, and text tokens."
+      "Forbids pure black and white (oklch(0 0 0), oklch(1 0 0) or any other spelling) on surface, bg, and text tokens."
     ),
   maxVividAreaPct: z
     .number()
@@ -228,7 +228,10 @@ function isNeutralTokenPath(path: string): boolean {
 
 function isPureBlackOrWhite(val: string | number | undefined): boolean {
   if (typeof val !== "string") return false;
-  return PURE_BLACK_WHITE_VALUES.has(val.trim().toLowerCase());
+  if (PURE_BLACK_WHITE_VALUES.has(val.trim().toLowerCase())) return true;
+  const parsed = parseCssColor(val);
+  if (!parsed || parsed.alpha < 1 || parsed.oklch.C > 0.0005) return false;
+  return parsed.oklch.L <= 0.0005 || parsed.oklch.L >= 0.9995;
 }
 
 function checkNeutralTintValue(

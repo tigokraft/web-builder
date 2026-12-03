@@ -866,6 +866,30 @@ describe("validateGuardrails", () => {
       expect(result.ok).toBe(true);
     });
 
+    it("fails for oklch pure black and white", () => {
+      const tokens: TokensFile = {
+        color: {
+          surface: { base: { $value: "oklch(1 0 0)" } },
+          text: {
+            primary: {
+              $value: "oklch(0.2 0.01 250)",
+              $extensions: { "design-agent": { modes: { dark: "oklch(0 0 0)" } } },
+            },
+          },
+        },
+      };
+      const result = validateGuardrails(
+        { version: 1, color: { forbidPureBlackWhite: true } },
+        tokens,
+        emptyComponents
+      );
+      expect(
+        result.issues
+          .filter((i) => i.rule === "guardrail-pure-black-white")
+          .map((i) => i.path)
+      ).toEqual(["color.surface.base", "color.text.primary"]);
+    });
+
     it("fails for #000, #000000, #fff, #ffffff, black, and white case-insensitively across light and dark modes", () => {
       const tokens: TokensFile = {
         color: {
