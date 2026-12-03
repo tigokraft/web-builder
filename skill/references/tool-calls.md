@@ -336,6 +336,7 @@ Add logos by `ref` from `logos_search`; a plain name is looked up in `simple-ico
 ## tokens_set
 
 Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is approved. Merges by default; pass `"replace": true` to overwrite the entire file. Result reports groups added, changed, and removed.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -405,6 +406,7 @@ Write design tokens during stage 6 (Tokens). Refused until the `fonts` gate is a
 ## component_upsert
 
 Create or update a kit component during stage 7 (Kit). Every declared state must look different from default. The component html is rendered once per state inside a wrapper div with class `state-NAME` and attribute `data-state="NAME"`.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -429,6 +431,7 @@ Create or update a kit component during stage 7 (Kit). Every declared state must
 ## component_remove
 
 Remove a component from the kit by ID.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -439,6 +442,7 @@ Remove a component from the kit by ID.
 ## screen_upsert
 
 Create or update a screen during stage 8 (Screens). Set `profile` to `marketing`, `dashboard`, or `mobile`.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -455,6 +459,7 @@ Create or update a screen during stage 8 (Screens). Set `profile` to `marketing`
 ## screen_remove
 
 Remove a screen and its critiques by ID. Refused while the screen has unresolved comments in an open `screens` review.
+Refused (`locked-node`) when the change touches locked nodes or anything upstream of them; results list any nodes that became `stale_upstream_changed`.
 
 ```json
 {
@@ -581,6 +586,100 @@ Reply to a pinned review comment thread on canvas. Use `parentId`, not `commentI
 {
   "parentId": "c-101",
   "body": "Updated button padding to 12px horizontal per feedback."
+}
+```
+
+## checkpoint
+
+Snapshot every design JSON file content-addressed under `design/.history` (fonts, icons, inspiration, and renders are referenced, not copied). Identical snapshots are not duplicated.
+
+```json
+{
+  "label": "Before accent color change"
+}
+```
+
+## rollback
+
+Restore tracked design files from a checkpoint. Never restores `design/state.json` (locks and proposals survive), and takes a safety checkpoint first. Refuses (`locked-node`) if the restore touches locked nodes unless `unlockApproved: true` is passed after the user agrees to unlock the listed nodes.
+
+```json
+{
+  "id": "20260601T120000000Z-abcdef12",
+  "unlockApproved": false
+}
+```
+
+## scope_lock
+
+Lock, unlock, or list design state nodes (`direction`, `fonts`, `tokens:GROUP` using the first two path segments, `component:ID`, `screen:ID`, and `section:SCREEN#SECTION` for each `data-section` element). Locking `screen:ID` includes its sections. Only lock or unlock when the user asks.
+
+```json
+{
+  "action": "lock",
+  "ids": ["component:button"],
+  "reason": "User approved button"
+}
+```
+
+## diff_iterations
+
+Compare two checkpoints, or a checkpoint against `"current"`, by file, token group, and design graph node.
+
+```json
+{
+  "from": "20260601T120000000Z-abcdef12",
+  "to": "current"
+}
+```
+
+## feedback_propose
+
+Propose 2 or 3 distinct falsifiable hypotheses before mutating approved work for client feedback. Each hypothesis includes `statement`, `predicts`, `evidence` (from `render_check` rules or metrics), and `targets` (node IDs), plus optional `commentIds`; the response computes `blastRadius` and `lockedImpact` for the user to choose from.
+
+```json
+{
+  "feedback": "The hero feels cheap.",
+  "commentIds": ["c-104"],
+  "hypotheses": [
+    {
+      "statement": "Accent saturation is overpowering the hero surface.",
+      "predicts": "Lower vivid area on the hero in render_check.",
+      "evidence": ["render_check: color-vivid-area 14% on section:home#hero"],
+      "targets": ["tokens:color.accent"]
+    },
+    {
+      "statement": "Hero heading lacks scale contrast against body copy.",
+      "predicts": "Larger type scale step between hero h1 and body.",
+      "evidence": ["render_check: typ-hero-ratio warning"],
+      "targets": ["section:home#hero"]
+    }
+  ]
+}
+```
+
+## patch_scoped
+
+Apply a user-confirmed hypothesis from `feedback_propose` to approved work, checkpointing automatically before writing. Refuses changes to approved nodes without a confirmed proposal (`confirm-before-mutate`), changes outside the chosen hypothesis's blast radius (`out-of-scope`), and locked nodes without `unlockApproved: true` (`locked-node`). Pass the user's own words as `confirmation`. `changes` accepts `tokens` (deep merged), `components`, `removeComponents`, `screens` and `removeScreens`; draft-only changes need no proposal.
+
+```json
+{
+  "proposalId": "prop-20260601T120000Z-a1b2c3",
+  "hypothesis": 0,
+  "confirmation": "Go with option A, keep the button locked.",
+  "unlockApproved": false,
+  "changes": {
+    "tokens": {
+      "color": {
+        "accent": {
+          "500": {
+            "$value": "oklch(0.55 0.12 250)",
+            "$type": "color"
+          }
+        }
+      }
+    }
+  }
 }
 ```
 

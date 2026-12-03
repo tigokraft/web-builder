@@ -53,6 +53,16 @@ Rules for the agent [Syn]:
 4. Present one recommended direction plus the other two as a short comparison before drafting guardrails; the chosen direction's traits go into guardrails `notes`, and the user can still switch at the `guardrails` gate.
 5. Drop a direction when it fails a criterion and say why in the comparison.
 
+### 1.4 Iterating on approved work
+
+- **When to checkpoint.** Save a `checkpoint` before risky edits (changing shared tokens, swapping a component) and before showing alternatives so you can compare with `diff_iterations` or revert with `rollback`.
+- **Reading stale nodes.** Upstream changes (`direction` -> `fonts` -> `tokens:GROUP` -> `component:ID` -> `screen:ID` / `section:SCREEN#SECTION`) mark dependent approved nodes `stale_upstream_changed` transitively. Re-render, check, and re-approve affected gates instead of ignoring stale lists.
+- **The two-hypothesis habit.** When client feedback concerns approved work, call `feedback_propose` with 2–3 distinct falsifiable hypotheses, show each with its blast radius and any locked impact, and wait for the user's choice before calling `patch_scoped`.
+  - *Worked example — client says "the hero feels cheap":*
+    - **Hypothesis A** targets `tokens:color.accent`, predicting lower vivid area on the hero (evidence: `render_check` `color-vivid-area`). Blast radius: `tokens:color.accent` plus every component and screen section referencing `--color-accent-*`.
+    - **Hypothesis B** targets `section:home#hero`, predicting a larger type scale step (evidence: `render_check` `typ-hero-ratio`). Blast radius: `section:home#hero` only.
+- **Locking anchors.** When the client calls a piece final, lock it with `scope_lock` (locking `screen:ID` covers its sections). Never lock or unlock without the user asking.
+
 ## 2. Habits shared across studios [Syn]
 
 - Show working things early; do not describe a design in prose when it can be rendered.
