@@ -41,6 +41,10 @@ Cross-platform invariant design rules enforced by design tokens and component va
 - Out-of-sRGB-gamut tokens suggest a gamut-mapped fallback (`color-gamut`, warning; `error` on `text`, `surface`, `bg`, `accent` when clipping shifts hue `> 4°`).
 - When dark canvas `L < 0.25`, surface ladder (`sunken`, `canvas`, `base`, `default`, `raised`, `elevated`, `overlay`, `popover`, `modal`) must get lighter (`error`) by `<= 0.08 L` per step (`warning`) (`dark-elevation`).
 - When dark canvas `L < 0.25`, dark `color.accent.*`, `primary`, and `brand` chroma stays `<= 0.85x` light chroma and `<= 0.200` (`dark-chroma`, warning).
+- When dark canvas `L < 0.25`, `color.accent.*`, `primary`, `brand` and `link` reach APCA `|Lc| >= 60` against it as text, link or icon tokens and `>= 30` as fills; a light-mode accent with no dark value is checked as-is (`dark-accent-lightness`, warning).
+- Solid status colors (danger/error, warning, success, info; tints, containers and foregrounds excluded) stay `>= 0.08` apart in OKLab under normal vision and simulated protanopia, deuteranopia and tritanopia [Machado 2009], in light and dark (`color-cvd`, warning). Separate them in lightness, not only hue, and pair every status color with an icon or label [WCAG 2.2 SC 1.4.1].
+- Danger, warning and success hues stay `>= 30°` apart (`color-status-hue`, warning).
+- Neutral tokens (`text`, `surface`, `bg`, `border`, `divider`, and gray-like ramps such as `gray`, `slate`, `zinc`) stay at chroma `<= 0.035`; tint toward the brand at `0.005–0.025` (`color-neutral-chroma`, warning).
 
 ## Contrast
 
