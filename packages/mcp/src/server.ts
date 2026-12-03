@@ -35,6 +35,7 @@ import {
   allowedLandingOptions,
   CURVE_SOURCES,
   describeEasing,
+  IconShapeSchema,
   motionFromWords,
   REFERENCE_CURVES,
   REFERENCE_DURATIONS,
@@ -1904,10 +1905,15 @@ export function createServer({
     {
       title: "Create Custom Icon",
       description:
-        'Draw an icon the chosen library does not have, or any icon of a custom set (icons_set library "custom", where queries are not needed and size, weight and detail are checked against curated bands until 8 icons are approved at the kit gate, then against those icons). In a library, only after icons_search found no fit for the concept and at least one synonym or metaphor (pass those terms as queries; a query that names a library icon exactly is refused). The SVG must follow the chosen style: viewBox 0 0 24 24; path, circle, ellipse, rect, line, polyline, polygon and g only; currentColor; stroke styles use fill none with the set\'s stroke-width, caps and joins (round for rounded sets; butt or square caps and miter joins for sharp sets); fill styles use solid currentColor shapes; ink (stroke included) inside 1 to 23, its box centered within 1 and its center of gravity within 2 of (12, 12); largest side within 3 under to 2 over the library median; ink coverage inside the library\'s 5th to 95th percentile; separate shapes at least 0.75 stroke widths (and 1 unit) apart edge to edge; no more segments than 95% of library icons; rect rx 2 to 4 (short side 8 or more) or 0.5 to 1.5 (smaller) in rounded sets and 0 in sharp sets; at most 12 shapes, 3 decimals; no transforms, text, styles or ids. Breaking any rule refuses the icon with every issue and its fix. Controls showing a custom icon need visible text (validate rule custom-icon-unlabeled). Saved to design/icons/custom/<style>/<name>.svg with data-icon="custom:<name>" and flagged on the canvas Icons board for review at the kit gate.\nExample: {"name": "invoice-overdue", "description": "Document with folded corner and a clock at the lower right: invoice past due", "queries": ["invoice overdue", "late payment", "bill clock"], "basedOn": "file", "svg": "<svg viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\" stroke-linecap=\\"round\\" stroke-linejoin=\\"round\\"><path d=\\"M7.5 21H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l3 3v1.5\\"/><circle cx=\\"16\\" cy=\\"16\\" r=\\"6\\"/><path d=\\"M16 13.5V16l1.5 1.5\\"/></svg>"}',
+        'Draw an icon the chosen library does not have, or any icon of a custom set (icons_set library "custom", where queries are not needed and size, weight and detail are checked against curated bands until 8 icons are approved at the kit gate, then against those icons). In a library, only after icons_search found no fit for the concept and at least one synonym or metaphor (pass those terms as queries; a query that names a library icon exactly is refused). The SVG must follow the chosen style: viewBox 0 0 24 24; path, circle, ellipse, rect, line, polyline, polygon and g only; currentColor; stroke styles use fill none with the set\'s stroke-width, caps and joins (round for rounded sets; butt or square caps and miter joins for sharp sets); fill styles use solid currentColor shapes; ink (stroke included) inside 1 to 23, its box centered within 1 and its center of gravity within 2 of (12, 12); largest side within 3 under to 2 over the library median; ink coverage inside the library\'s 5th to 95th percentile; separate shapes at least 0.75 stroke widths (and 1 unit) apart edge to edge; no more segments than 95% of library icons; rect rx 2 to 4 (short side 8 or more) or 0.5 to 1.5 (smaller) in rounded sets and 0 in sharp sets; at most 12 shapes, 3 decimals; no transforms, text, styles or ids. Instead of svg, pass shapes (circle, rect, line, polyline, arc, polygon, chevron, plus, arrow, dot on the 24 grid): the server writes the SVG in the set\'s style, sizes a circle with no r and a rect with keyline square, portrait or landscape to the keylines, runs chevron and arrow arms at 45°, and snaps straight strokes onto whole pixels. Breaking any rule refuses the icon with every issue and its fix. Controls showing a custom icon need visible text (validate rule custom-icon-unlabeled). Saved to design/icons/custom/<style>/<name>.svg with data-icon="custom:<name>" and flagged on the canvas Icons board for review at the kit gate.\nExample: {"name": "invoice-overdue", "description": "Document with folded corner and a clock at the lower right: invoice past due", "queries": ["invoice overdue", "late payment", "bill clock"], "basedOn": "file", "svg": "<svg viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\" stroke-linecap=\\"round\\" stroke-linejoin=\\"round\\"><path d=\\"M7.5 21H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l3 3v1.5\\"/><circle cx=\\"16\\" cy=\\"16\\" r=\\"6\\"/><path d=\\"M16 13.5V16l1.5 1.5\\"/></svg>"}',
       inputSchema: {
         name: z.string().min(1).describe("Kebab-case name, not used by the library"),
-        svg: z.string().min(1).describe("The SVG drawing on the 24 unit grid"),
+        svg: z.string().min(1).optional().describe("The SVG drawing on the 24 unit grid; or pass shapes"),
+        shapes: z
+          .array(IconShapeSchema)
+          .min(1)
+          .optional()
+          .describe("Primitives the server builds into SVG in the set's style, instead of svg"),
         description: z.string().min(1).describe("What the icon depicts and the metaphor"),
         queries: z
           .preprocess(stringList, z.array(z.string().min(1)))
@@ -1923,7 +1929,8 @@ export function createServer({
         return toolOutcome(
           await createIcon(iconToolDeps, {
             name: args.name,
-            svg: args.svg,
+            ...(args.svg !== undefined ? { svg: args.svg } : {}),
+            ...(args.shapes !== undefined ? { shapes: args.shapes } : {}),
             description: args.description,
             queries: args.queries ?? [],
             ...(args.style ? { style: args.style } : {}),

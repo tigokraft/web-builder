@@ -14,6 +14,7 @@ import type {
   StyleMatch,
 } from "@design-agent/rules";
 import {
+  buildIconSvg,
   compareIconStyles,
   measureProfile,
   secondaryStrokeWidth,
@@ -40,7 +41,7 @@ import {
   scoreIconLibrary,
 } from "@design-agent/rules";
 import { licenseGate, type LicenseGate } from "./license-gate.js";
-import type { CustomIconCheck, CustomIconSpec, Issue } from "@design-agent/rules";
+import type { CustomIconCheck, CustomIconSpec, IconShape, Issue } from "@design-agent/rules";
 import type { DesignStore } from "../storage.js";
 import type { IconRecord, IconSet } from "./adapters.js";
 import { createIconLibraries, IconLibraryError, type IconLibraries, type ResolvedLibrary } from "./libraries.js";
@@ -1288,7 +1289,10 @@ export async function addIcons(deps: IconToolDeps, requests: AddIconRequest[]): 
 
 export interface CreateIconArgs {
   name: string;
-  svg: string;
+  /** The drawing; one of svg and shapes. */
+  svg?: string;
+  /** Primitives built into SVG in the set's style; one of svg and shapes. */
+  shapes?: IconShape[];
   style?: string;
   description: string;
   queries: string[];
@@ -1375,21 +1379,39 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
     return fail(`"${name}" is already a library icon in design/icons.json.`, "Pick another name for the custom icon.");
   }
 
+  let drawing: string;
+  let built: string[] = [];
+  if (args.svg !== undefined && args.svg.trim().length > 0) {
+    drawing = args.svg;
+  } else if (args.shapes !== undefined && args.shapes.length > 0) {
+    try {
+      const result = buildIconSvg(args.shapes, base);
+      drawing = result.svg;
+      built = result.notes;
+    } catch (err: unknown) {
+      return fail(err instanceof Error ? err.message : String(err), "Draw the icon with closed shapes, or pass svg.");
+    }
+  } else {
+    return fail("pass svg or shapes.", 'Pass shapes such as [{"shape": "circle"}, {"shape": "polyline", "points": [[12, 7], [12, 12], [15, 15]]}], or the SVG.');
+  }
+
   const reference = source ? libraryReference(source.library, source.set, style) : await customSetReferenceFor(deps.store, file, base);
   const spec: CustomIconSpec = { ...base, ...(reference ? { reference } : {}) };
-  const check = checkCustomIcon(args.svg, spec, name);
+  const check = checkCustomIcon(drawing, spec, name);
   if (!check.ok) {
     const errors = check.issues.filter((i) => i.severity === "error");
     return {
       ...fail(
         `the drawing breaks ${plural(errors.length, "style rule")}:${describeIssues(errors)}`,
-        "Fix every issue and call icons_create again. See the custom icon rules in references/icons.md."
+        args.svg === undefined
+          ? `Fix every issue and call icons_create again with adjusted shapes. Built from your shapes: ${drawing}`
+          : "Fix every issue and call icons_create again. See the custom icon rules in references/icons.md."
       ),
       issues: errors,
     };
   }
 
-  const svg = finalizeCustom(args.svg, name);
+  const svg = finalizeCustom(drawing, name);
   const abs = customFile(deps.store, style, name);
   await fsPromises.mkdir(path.dirname(abs), { recursive: true });
   await fsPromises.writeFile(abs, svg + "\n", "utf-8");
@@ -1447,6 +1469,7 @@ export async function createIcon(deps: IconToolDeps, args: CreateIconArgs): Prom
       },
       searched,
       ...(warnings.length > 0 ? { warnings: warnings.map((w) => `${w.rule}: ${w.message}`) } : {}),
+      ...(built.length > 0 ? { built } : {}),
     },
   };
 }

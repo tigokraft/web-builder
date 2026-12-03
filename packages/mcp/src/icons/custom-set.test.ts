@@ -106,6 +106,26 @@ describe("custom icon sets", () => {
     if (!tooBig.ok) expect(tooBig.error).toContain("approved icons measure");
   });
 
+  it("builds icons from shapes in the set's style", async () => {
+    expect((await setIcons(deps, { library: "custom", custom: { corners: "rounded", strokeWidth: 1.5 }, rationale: "Own set.", brief: {} })).ok).toBe(true);
+    const clock = await createIcon(deps, {
+      name: "clock",
+      description: "A round clock face with two hands",
+      queries: [],
+      shapes: [{ shape: "circle" }, { shape: "polyline", points: [[12, 7], [12, 12], [15, 15]] }],
+    });
+    expect(clock.ok).toBe(true);
+    if (!clock.ok) return;
+    expect(clock.data["warnings"]).toBeUndefined();
+    const saved = await read("design/icons/custom/outline/clock.svg");
+    expect(saved).toContain('stroke-width="1.5"');
+    expect(saved).toContain('<circle cx="12" cy="12" r="9.25"/>');
+
+    const none = await createIcon(deps, { name: "empty", description: "Nothing drawn at all here", queries: [] });
+    expect(none.ok).toBe(false);
+    if (!none.ok) expect(none.error).toContain("pass svg or shapes");
+  });
+
   it("searches drawn icons without a coverage check, and has nothing to add", async () => {
     await setIcons(deps, { library: "custom", rationale: "Own set.", brief: {} });
     await createIcon(deps, { name: "receipt", description: "A paper receipt with three printed lines", queries: [], svg: RECEIPT.replace(/stroke-width="2"/, 'stroke-width="2"') });
