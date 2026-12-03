@@ -42,6 +42,15 @@ Pass `artDirection` to `guardrails_set` to store `design/art-direction.json`. Pa
 
 `landing_deal` filters part options by `meta.posture` and `surface.shapePosture` (falling back to all options only if exclusions leave zero) and reports the active filter in its summary.
 
+Art direction fields driving `cmp-*` and `mot-*` thresholds:
+- `spatial.vmeBalanceRange` and `spatial.balanceStrategy`: set `cmp-balance` bounds and fallback threshold.
+- `spatial.figureGround`: sets the `cmp-coverage` fold-0 area band.
+- `pacing.maxPrimaryCtasPerViewport`: sets the per-fold limit for `cmp-primary-cta`.
+- `pacing.densityProfile` and `pacing.densityAlternationMinCv`: drive `cmp-density-cv` mode and minimum CV.
+- `meta.posture`: tightens `cmp-rails` (`classical_swiss`), `cmp-focal` (`expressive_consumer`, `editorial_print`), and forbids spatial overshoot in `mot-expressive-leak` (`utilitarian_dense`, `classical_swiss`).
+- `motion.exitToEnterRatio`: sets the `mot-exit-ratio` range.
+- `motion.expressiveMomentsMax`: caps overshooting spatial animations for `mot-expressive-leak`.
+
 ## Anti-drift checks
 
 `render_check` evaluates slop and drift rules against rendered components and screens:

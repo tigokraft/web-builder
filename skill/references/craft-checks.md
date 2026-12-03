@@ -55,6 +55,50 @@ Checked on screens in `render_check` by sampling the first viewport (vivid pixel
 - `color-vivid-area` (COL-03): Vivid pixels `> 15%` (`error`) or `> 10%` (`warning`), or neutral pixels `< 60%` (`warning`) — when `guardrails.color.maxVividAreaPct` is set, it replaces those defaults and flags vivid pixels `> maxVividAreaPct%` (`error`).
 - `color-colorfulness` (COL-03): Hasler-Susstrunk colorfulness `M > 82` (or `> guardrails.color.maxColorfulness` when set) (`error`) — reduce saturated backgrounds, accent fills, or vivid imagery.
 
+## Composition
+
+`render_check` measures visible non-chrome elements (up to `2000`, with APCA `|Lc|`, OKLCH chroma, `fontScale`, and sparsity), filled primary CTAs (`a`, `button`, `[role="button"]` with background `alpha >= 0.9`, `chroma >= 0.06`, distinct from parent), visible CSS borders (`>= 0.5px`), and blocks/sections (direct children of top-level `[data-section]` elements, or `main`/root children taller than `40px` as fallback). Deterministic defects are `error`s; heuristic ratios are `warning`s unless art direction sets the bound or posture enforces them. Any block with a non-empty `data-art-exception` attribute (on itself or an ancestor) is exempt from `cmp-orphan-edge` and excluded from `cmp-grid-snap`.
+
+- `cmp-balance`: Screens only (`>= 3` fold-0 elements). VME 3x3 optical balance score outside `spatial.vmeBalanceRange` (`< lo` `error`, `> hi` `warning`), or `< 0.45` for asymmetric `balanceStrategy` / `< 0.72` otherwise (`warning`) — rebalance weight toward the optical center or onto an asymmetric axis when `> hi`.
+- `cmp-orphan-edge`: Non-exempt block left edge `3–12px` off a major vertical rail (`>= 3` blocks within `2px`) (`error`) — align `x` to the neighboring rail or add `data-art-exception`.
+- `cmp-rails`: `>= 6` blocks with vertical rail ratio `> 0.65` (`warning`, `error` for `classical_swiss`), or `CM = (vertical + horizontal) / (2 * blocks) > 0.5` in `classical_swiss` (`error`) — consolidate block edges onto shared modular grid rails.
+- `cmp-grid-snap`: `>= 6` non-exempt blocks with `< 0.85` share on shared vertical rails (`>= 2` blocks within `2px`) (`warning`) — snap off-rail blocks to column rails or mark intentional breaks with `data-art-exception`.
+- `cmp-primary-cta`: Viewport fold primary CTA count `> pacing.maxPrimaryCtasPerViewport` (default `1`) (`error`) — keep at most the limit per fold and demote secondary actions.
+- `cmp-chunks`: Viewport fold block count `> 5` (`warning`) — group related blocks into fewer top-level chunks or distribute across folds.
+- `cmp-focal`: Screens only (`>= 4` fold-0 elements). Fold-0 focal dominance `max / median < 2.0` for `expressive_consumer`/`editorial_print` (`error`), or `< 2.2` (marketing/hero) / `< 1.6` (other) (`warning`) — amplify size, APCA contrast, or chroma on the primary focal element.
+- `cmp-double-border`: Parallel borders on distinct containers with `>= 50%` shorter-edge overlap and `1–3px` gap (`error`) or `4px` gap (`warning`) — collapse touching borders into one hairline or separate by `>= 8px`.
+- `cmp-coverage`: Fold-0 element coverage outside `spatial.figureGround` band (`ground_dominant_open` `0.2–0.45`, `balanced_50_50` `0.3–0.65`, `figure_dominant_dense` `0.45–0.75`) (`warning`) — adjust focal footprint or negative space to fit the band.
+- `cmp-density-cv`: Screens only (`>= 3` sections). Section `inkCoverage` CV `> 0.35` for `compact_utility`/`dashboard` (`warning`), or `< minCv` (`pacing.densityAlternationMinCv` as `error`, `0.2` for `spacious_editorial` as `warning`, `0.15` default as `warning`) — keep dashboard density uniform, or alternate dense and open sections elsewhere.
+
+## Motion physics
+
+Checked on parsed CSS transitions, animations, and `@keyframes` (excluding `prefers-reduced-motion` blocks; capped at `5` issues per rule):
+
+- `mot-effects-overshoot`: Effect property (`opacity`, `color`, `background-color`, `border-*-color`, `fill`, `stroke`, `box-shadow`, `filter`) using an overshooting curve (`cubic-bezier` `y1`/`y2` outside `[0, 1]` or `linear()` stop outside `[0, 1]`) (`error`) — use a non-overshooting curve (`y1, y2` in `[0, 1]` or `zeta >= 1`).
+- `mot-layout-property`: Transition, animation, or `@keyframes` animating layout properties (`width`, `height`, `min-*`, `max-*`, `margin*`, `padding*`, `top`, `right`, `bottom`, `left`, `inset*`) (`error`) — animate compositor-only properties (`transform`, `opacity`).
+- `mot-transition-all`: Transition declaring `all` (`warning`) — list explicit compositor properties such as `opacity` or `transform`.
+- `mot-duration`: Duration `> 1000ms` (`error`), or interactive selector (`:hover`, `:focus-visible`, `:focus`, `:active`, `button`, `input`, `select`, `textarea`, `[role="button"]`, `[href]`, `a`) `> 500ms` (`error`) or `> 400ms` (`warning`) — keep general motion `<= 1000ms` and interactive motion `<= 400ms`.
+- `mot-exit-ratio`: Paired enter/exit selectors (`data-state="open"`/`"closed"`, `enter`/`exit`, `entering`/`leaving`) with `exit / enter` ratio outside `motion.exitToEnterRatio` (default `0.5–0.75`) (`warning`) — set exit duration to `0.5–0.75x` enter duration.
+- `mot-stagger`: `:nth-child(N)` group with step delay outside `20–50ms` or `lastDelay + duration > 500ms` (`warning`) — keep per-item stagger at `20–50ms` and cumulative duration `<= 500ms`.
+- `mot-expressive-leak`: Overshooting spatial easing (`transform`, `translate`, `scale`, `rotate`) in `dashboard` profile or `utilitarian_dense`/`classical_swiss` posture (`warning`), or overshooting spatial animations `> motion.expressiveMomentsMax` (`warning`) — use a non-overshooting curve or stay within `expressiveMomentsMax`.
+
+Spring easings compile from unit-mass (`m = 1`) harmonic parameters: `k = (2 * pi / T)^2` and `zeta = 1 - bounce` (where `T` is `duration` in seconds `> 0` and `-1 <= bounce < 1`; or pass `stiffness > 0` and `zeta > 0`). Author them under `motion.easing.*` in `tokens.json`; `tokensToCss` compiles each token via `springToLinear` (Ramer-Douglas-Peucker simplification up to `40` points at `0.002` tolerance) into a CSS `linear()` custom property:
+
+```json
+{
+  "motion": {
+    "easing": {
+      "snappy": {
+        "$type": "spring",
+        "$value": { "type": "spring", "duration": 0.35, "bounce": 0.15 }
+      }
+    }
+  }
+}
+```
+
+Compiled CSS output shape: `--motion-easing-snappy: linear(0, 0.0412 4.52%, ..., 1);`.
+
 ## Writing CSS that passes
 
 - Step nested card padding down by at least one spacing step (`<= 0.75x` parent padding), and keep container padding `>=` its internal `gap`.

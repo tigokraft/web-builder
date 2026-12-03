@@ -86,6 +86,15 @@ Cross-platform invariant design rules enforced by design tokens and component va
 
 - UI transition durations must be roughly 100 to 300ms [Material 3] [Apple HIG].
 - Respect reduced motion preferences by disabling or simplifying movement [WCAG 2.2 SC 2.3.3].
+- Animate only compositor properties (`transform`, `opacity`), never layout properties (`mot-layout-property`) or `transition: all` (`mot-transition-all`), and never overshoot effect properties (`mot-effects-overshoot`).
+- Keep interactive durations `<= 400ms` and all durations `<= 1000ms` (`mot-duration`), exits at `0.5–0.75x` enter (`mot-exit-ratio`), and stagger steps at `20–50ms` within `500ms` total (`mot-stagger`).
+- Author spring easings as `motion.easing.*` spring tokens compiled to `linear()`, and keep overshooting spatial motion out of `dashboard`/`utilitarian_dense`/`classical_swiss` contexts (`mot-expressive-leak`); see [craft-checks.md](craft-checks.md#motion-physics).
+
+## Composition
+
+- Align block edges to shared vertical grid rails (`cmp-rails`, `cmp-grid-snap`, `cmp-orphan-edge`) and avoid parallel `1–4px` double borders (`cmp-double-border`).
+- Keep at most one primary filled CTA per viewport fold (`cmp-primary-cta`), `<= 5` cognitive chunks per fold (`cmp-chunks`), and a clear fold-0 focal element (`cmp-focal`).
+- Balance visual weight (`cmp-balance`), fold-0 coverage (`cmp-coverage`), and section density variation (`cmp-density-cv`) per screen; see [craft-checks.md](craft-checks.md#composition).
 
 ## Consistency
 
