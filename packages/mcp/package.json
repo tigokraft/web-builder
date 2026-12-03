@@ -1,6 +1,6 @@
 {
   "name": "design-agent-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Agent-driven design system, UI kit, and screen canvas MCP server",
   "license": "MIT",
   "repository": {
