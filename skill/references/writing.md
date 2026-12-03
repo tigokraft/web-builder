@@ -14,7 +14,7 @@ Rules apply across UI copy, error messages, docs and marketing, canvas comment r
 ## UI Elements
 - Label buttons with a verb plus object (e.g., "Save changes", "Delete project"), never generic text like "Submit" or "OK". [Apple Style Guide] [Google developer docs style guide]
 - Write error messages that explain what happened and what to do next; never assign blame, use exclamation marks, or say "Oops". [Apple Style Guide] [Mailchimp content style guide]
-- State what goes in empty spaces and provide the single action to fill them. [Apple HIG] [Material 3]
+- State what goes in empty spaces and provide the single action to fill them, when the user can fill them; filtered, read-only and cleared states take no creation action (see [product-patterns.md](product-patterns.md#feedback)). [Apple HIG] [Material 3]
 
 ## Agent Messages and Comment Replies
 - Report what changed and what is pending; omit process narration and thinking steps.
