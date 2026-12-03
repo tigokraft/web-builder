@@ -302,6 +302,16 @@ Add icons by exact name from `icons_search`. Plain names use the chosen style; o
 
 Draw an icon the library lacks, after `icons_search` found no fit, or any icon of a custom set. `queries` lists at least 2 terms searched (not needed in a custom set); `style` defaults to the chosen style (or pass the active style); `basedOn` names the library icon the drawing extends. The SVG must pass every custom icon rule ([icons.md](icons.md#drawing-custom-icons)); a refusal lists each issue with its fix. Returns `svg` to inline, `measure` (ink box, extent, library median) and `searched` (top library results per query).
 
+Instead of `svg`, pass `shapes`: `circle` (`r` omitted draws the 20 keyline), `rect` (`keyline` `square`, `portrait` or `landscape`, or `x`, `y`, `width`, `height`; `rx` defaults to the set's radius), `line` (`from`, `to`), `polyline` (`points`, `closed`), `arc` (`r`, `start`, `end` in degrees clockwise from 12 o'clock), `polygon` (`sides`, `r`, `rotation`), `chevron` (`direction`, `size`), `plus` (`size`), `arrow` (`from`, `to`, `head`) and `dot`; `cx` and `cy` default to 12. The server writes the SVG with the set's stroke width, caps and joins, runs chevron and arrow arms at 45° and moves straight strokes onto whole pixels; `built` lists each move. Fill styles take closed shapes only. A refusal includes the built SVG.
+
+```json
+{
+  "name": "clock",
+  "description": "A round clock face with hands at ten past twelve",
+  "shapes": [{ "shape": "circle" }, { "shape": "polyline", "points": [[12, 7], [12, 12], [15, 15]] }]
+}
+```
+
 ```json
 {
   "name": "invoice-overdue",

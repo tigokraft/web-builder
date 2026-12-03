@@ -130,6 +130,7 @@ In a custom set every icon is drawn, so steps 1, 2 and 5 do not apply.
 4. Depict a literal object and name the icon after the object or the concept it marks, not after the button's action [Fluent].
 5. Prefer extending a library icon over drawing from nothing: fetch it with `icons_search` and `includeSvg: true`, copy its geometry, add one modifier, and pass its name as `basedOn`.
 6. Never draw a brand logo, a letterform or a library icon under a new name.
+7. Build from `shapes` (circle, rect, line, polyline, arc, polygon, chevron, plus, arrow, dot) rather than raw path data when the icon is made of simple forms: keylines, 45° arms and pixel snapping come out right by construction. Write `svg` only for curves the shapes cannot express.
 
 ### Measured rules
 
@@ -154,7 +155,9 @@ In a custom set every icon is drawn, so steps 1, 2 and 5 do not apply.
 | `custom-icon-min-size` | `rect` sides at least 2; radii at least 0.5. | |
 | `custom-icon-decimals` | At most 3 decimals per number. | |
 | `custom-icon-grid` (warning) | Straight geometry (lines, rect edges, circle centers, points) on multiples of 0.25. | Polaris |
-| `custom-icon-pixel` (warning) | Straight horizontal and vertical strokes put one edge on a whole unit at 24px: center lines on whole units for 2px lines, on x.75 or x.25 for 1.5px lines. Visual quality wins over pixel alignment. | Polaris, Lucide |
+| `custom-icon-pixel` (warning) | Straight horizontal and vertical strokes put one edge on a whole unit at 24px: center lines on whole units for 2px lines, on x.75 or x.25 for 1.5px lines. Fill styles put straight edges on whole units. Holds only at 1:1: at 20px or 1.5x density the grid no longer maps. Visual quality wins over pixel alignment. | Polaris, Lucide |
+| `custom-icon-keyline` (warning, custom sets) | The base shape (the largest closed shape, covering at least half the ink box) sits on its keyline, ink edge to ink edge within 1: circle 20, square 18, portrait 16x20, landscape 20x16. A circle drawn at the square's size looks small. Libraries keep their own grids, so this applies to custom sets only. | Material |
+| `custom-icon-angle` (warning, custom sets) | Straight diagonals of 2 units or longer run at multiples of 15° (within 1°), 45° by default, so the set shares one angle family. | Material, Carbon |
 | `custom-icon-structure` | One balanced `<svg>` with no text content. | |
 | `custom-icon-unlabeled` (validate) | A button or link that shows a custom icon also shows visible text. Universal icons are rare and a new metaphor is unlearned; an `aria-label` alone does not explain it. | NN/g |
 
