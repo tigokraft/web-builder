@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toOklchCss } from "@design-agent/rules";
   import { onMount } from "svelte";
   import {
     getInspirationCapture,
@@ -736,9 +737,9 @@
             >
               <div
                 class="swatch-box"
-                style="background-color: {color.hex};"
+                style="background-color: {toOklchCss(color.hex) ?? color.hex};"
               ></div>
-              <span class="hex-label">{color.hex}</span>
+              <span class="hex-label">{toOklchCss(color.hex) ?? color.hex}</span>
               <span class="share-label">{sharePct}%</span>
             </div>
           {/each}
@@ -832,9 +833,9 @@
                       >
                         <div
                           class="swatch-box"
-                          style="background-color: {col.hex};"
+                          style="background-color: {toOklchCss(col.hex) ?? col.hex};"
                         ></div>
-                        <span class="hex-label">{col.hex}</span>
+                        <span class="hex-label">{toOklchCss(col.hex) ?? col.hex}</span>
                         {#if col.share !== undefined}
                           <span class="share-label">{formatShare(col.share)}</span>
                         {/if}
