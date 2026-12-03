@@ -1,5 +1,18 @@
 import type { Issue } from "../schema.js";
-import { DRAWABLE, analyzeInk, inkParts, measureIcon, measurePath, parseSvg, type IconMeasure, type InkAnalysis, type Pt } from "./geometry.js";
+import {
+  DRAWABLE,
+  analyzeInk,
+  elementBox,
+  inkParts,
+  measureIcon,
+  measurePath,
+  parseSvg,
+  straightSegments,
+  type IconMeasure,
+  type InkAnalysis,
+  type ParsedSvg,
+  type Pt,
+} from "./geometry.js";
 import { getIconLibrary, getIconStyle } from "./catalog.js";
 import type { IconCorners, IconLibraryId, IconStyleSnapshot } from "./schema.js";
 
@@ -12,6 +25,8 @@ export interface CustomIconSpec {
   /** Sharp styles only: the one line end allowed. */
   caps?: "butt" | "square";
   strokeWidth: number;
+  /** A custom set draws on its own grid: keyline shapes and the 15° angle family apply. */
+  customSet?: boolean;
   /** Measured from the library style's own icons; rules that compare with the set apply only when present. */
   reference?: {
     /** Median ink extent on the 24 unit grid. */
@@ -68,6 +83,19 @@ export const CUSTOM_ICON_RULES = {
   minRadius: 0.5,
   /** Rounded sets: rects at least `large` units on their short side take the large radius, smaller ones the small radius. */
   rectRadius: { large: 8, largeMin: 2, largeMax: 4, smallMin: 0.5, smallMax: 1.5 },
+  /**
+   * Keyline shapes on the 24 grid, ink edge to ink edge (Material's 24dp keylines):
+   * a circle reads as large as a smaller square, so each base shape has its own size.
+   */
+  keylines: { circle: 20, square: 18, portrait: [16, 20], landscape: [20, 16], tolerance: 1 },
+  /** The main shape covers at least this share of the ink box to count as the icon's base shape. */
+  keylineShare: 0.5,
+  /** Diagonals in a custom set use multiples of this angle... */
+  angleStep: 15,
+  /** ...within this many degrees... */
+  angleTolerance: 1,
+  /** ...on straight segments at least this long. */
+  angleMinLength: 2,
 } as const;
 
 const ELEMENTS = new Set(["g", ...DRAWABLE]);
@@ -272,6 +300,10 @@ export function checkCustomIcon(svg: string, spec: CustomIconSpec, name = "icon"
     const ink = analyzeInk(svg);
     checkInk(ink, spec, error, glyph);
     checkPixels(svg, spec, warn);
+    if (spec.customSet) {
+      checkKeylines(parsed, spec, measure, warn);
+      checkAngles(parsed, warn);
+    }
     return { ok: !issues.some((i) => i.severity === "error"), issues, measure, ink };
   }
   return { ok: !issues.some((i) => i.severity === "error"), issues, measure };
@@ -332,10 +364,9 @@ function checkInk(ink: InkAnalysis, spec: CustomIconSpec, error: Report, glyph: 
   }
 }
 
-/** Straight horizontal and vertical strokes render crisp at 24px when an edge lands on a whole pixel. */
+/** Straight horizontal and vertical strokes and fill edges render crisp at 24px when an edge lands on a whole pixel. */
 function checkPixels(svg: string, spec: CustomIconSpec, warn: Report): void {
-  if (spec.kind !== "stroke") return;
-  const half = spec.strokeWidth / 2;
+  const half = spec.kind === "stroke" ? spec.strokeWidth / 2 : 0;
   const off: Array<{ axis: string; at: number }> = [];
   for (const part of inkParts(svg)) {
     for (const sp of part.subpaths) {
@@ -347,8 +378,8 @@ function checkPixels(svg: string, spec: CustomIconSpec, warn: Report): void {
         const horizontal = Math.abs(y1 - y2) < 1e-6 && Math.abs(x1 - x2) >= 1;
         if (!vertical && !horizontal) continue;
         const at = vertical ? x1 : y1;
-        const edge = at - half;
-        if (Math.abs(edge - Math.round(edge)) > 0.01) off.push({ axis: vertical ? "x" : "y", at });
+        const whole = (edge: number) => Math.abs(edge - Math.round(edge)) <= 0.01;
+        if (!whole(at - half) && !whole(at + half)) off.push({ axis: vertical ? "x" : "y", at });
       }
     }
   }
@@ -358,10 +389,75 @@ function checkPixels(svg: string, spec: CustomIconSpec, warn: Report): void {
     const snapped = Math.round(first.at - half) + half;
     warn(
       "pixel",
-      `Straight strokes at ${list} have no edge on a whole pixel at 24px, so they render blurred.`,
-      `Offset straight ${fmt(spec.strokeWidth)} strokes by ${fmt(half)} from a whole unit, for example ${first.axis}=${fmt(snapped)}.`
+      spec.kind === "stroke"
+        ? `Straight strokes at ${list} have no edge on a whole pixel at 24px, so they render blurred.`
+        : `Straight edges at ${list} are off whole pixels at 24px, so they render blurred.`,
+      spec.kind === "stroke"
+        ? `Offset straight ${fmt(spec.strokeWidth)} strokes by ${fmt(half)} from a whole unit, for example ${first.axis}=${fmt(snapped)}.`
+        : `Put straight fill edges on whole units, for example ${first.axis}=${fmt(snapped)}.`
     );
   }
+}
+
+type KeylineShape = "circle" | "square" | "portrait" | "landscape";
+
+/** The base shape: the largest closed drawable, when it covers most of the ink box. */
+function baseShape(parsed: ParsedSvg, ink: { minX: number; minY: number; maxX: number; maxY: number }): { shape: KeylineShape; w: number; h: number } | null {
+  let best: { tag: string; w: number; h: number; area: number } | null = null;
+  for (const el of parsed.elements) {
+    if (el.hidden || !DRAWABLE.has(el.tag) || openOrDot(el.tag, el.attrs)) continue;
+    const box = elementBox(el);
+    if (!box) continue;
+    const w = box.maxX - box.minX;
+    const h = box.maxY - box.minY;
+    if (!best || w * h > best.area) best = { tag: el.tag, w, h, area: w * h };
+  }
+  const inkArea = (ink.maxX - ink.minX) * (ink.maxY - ink.minY);
+  if (!best || inkArea <= 0 || best.area < CUSTOM_ICON_RULES.keylineShare * inkArea) return null;
+  const round = best.tag === "circle" || (best.tag === "ellipse" && Math.abs(best.w - best.h) < 0.5);
+  const shape: KeylineShape = round ? "circle" : Math.abs(best.w - best.h) <= 1 ? "square" : best.w < best.h ? "portrait" : "landscape";
+  return { shape, w: best.w, h: best.h };
+}
+
+/** Base shapes sit on their keyline so circles, squares and rectangles read the same size. */
+function checkKeylines(parsed: ParsedSvg, spec: CustomIconSpec, measure: IconMeasure, warn: Report): void {
+  const K = CUSTOM_ICON_RULES.keylines;
+  if (!measure.ink) return;
+  const base = baseShape(parsed, measure.ink);
+  if (!base) return;
+  const sw = spec.kind === "stroke" ? spec.strokeWidth : 0;
+  const w = base.w + sw;
+  const h = base.h + sw;
+  const target: [number, number] =
+    base.shape === "circle" ? [K.circle, K.circle] : base.shape === "square" ? [K.square, K.square] : [...K[base.shape]];
+  if (Math.abs(w - target[0]) <= K.tolerance && Math.abs(h - target[1]) <= K.tolerance) return;
+  const geometry = base.shape === "circle" ? `r="${fmt((target[0] - sw) / 2)}"` : `${fmt(target[0] - sw)}x${fmt(target[1] - sw)} geometry`;
+  warn(
+    "keyline",
+    `The ${base.shape} base shape measures ${fmt(w)}x${fmt(h)} with its stroke; the ${base.shape} keyline is ${target[0]}x${target[1]}.`,
+    `Resize it to the keyline (${geometry}, centered on 12,12) so it matches the optical size of other base shapes.`
+  );
+}
+
+/** Diagonals share one angle family so the set reads as drawn by one hand. */
+function checkAngles(parsed: ParsedSvg, warn: Report): void {
+  const R = CUSTOM_ICON_RULES;
+  const off = new Set<string>();
+  for (const el of parsed.elements) {
+    if (el.hidden || !DRAWABLE.has(el.tag)) continue;
+    for (const [[x1, y1], [x2, y2]] of straightSegments(el)) {
+      if (Math.hypot(x2 - x1, y2 - y1) < R.angleMinLength) continue;
+      const deg = ((Math.atan2(y1 - y2, x2 - x1) * 180) / Math.PI + 180) % 180;
+      const nearest = Math.round(deg / R.angleStep) * R.angleStep;
+      if (Math.abs(deg - nearest) > R.angleTolerance) off.add(`${fmt(deg)}° (nearest ${nearest % 180}°)`);
+    }
+  }
+  if (off.size === 0) return;
+  warn(
+    "angle",
+    `Straight segments run at ${[...off].slice(0, 3).join(", ")}; custom sets draw diagonals at multiples of ${R.angleStep}°.`,
+    `Move segment ends so diagonals run at 45° or another multiple of ${R.angleStep}°, keeping the set to one angle family.`
+  );
 }
 
 /**
@@ -376,6 +472,7 @@ export function customSpecFor(
     activeStyle?: string | undefined;
     strokeWidth: number;
     styles?: Record<string, IconStyleSnapshot> | undefined;
+    origin?: string | undefined;
   },
   styleId: string,
   reference?: CustomIconSpec["reference"]
@@ -391,6 +488,7 @@ export function customSpecFor(
     corners: style.corners,
     ...(style.corners === "sharp" && style.caps ? { caps: style.caps } : {}),
     strokeWidth: styleId === choice.style && style.strokeAdjustable ? choice.strokeWidth : style.strokeWidth,
+    ...(choice.origin === "custom" ? { customSet: true } : {}),
     ...(reference !== undefined ? { reference } : {}),
   };
 }

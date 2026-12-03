@@ -170,3 +170,38 @@ describe("checkCustomIcon", () => {
     expect(checkCustomIcon("<path d='M1 1'/>", LUCIDE).ok).toBe(false);
   });
 });
+
+describe("custom set craft", () => {
+  const SET: CustomIconSpec = { ...LUCIDE, library: "custom", customSet: true, reference: { extent: 19 } };
+  const warnings = (svg: string, spec: CustomIconSpec = SET) =>
+    checkCustomIcon(svg, spec).issues.filter((i) => i.severity === "warning").map((i) => i.rule);
+
+  it("passes base shapes drawn on their keylines", () => {
+    expect(warnings(`<svg ${ROOT}><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg>`)).toEqual([]);
+    expect(warnings(`<svg ${ROOT}><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 12h6"/></svg>`)).toEqual([]);
+    expect(warnings(`<svg ${ROOT}><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6"/></svg>`)).toEqual([]);
+  });
+
+  it("warns when a circle is drawn at the square size", () => {
+    const issues = checkCustomIcon(`<svg ${ROOT}><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 3"/></svg>`, SET).issues;
+    const keyline = issues.find((i) => i.rule === "custom-icon-keyline");
+    expect(keyline?.message).toMatch(/circle base shape measures 18x18.*keyline is 20x20/);
+    expect(keyline?.fix).toContain('r="9"');
+  });
+
+  it("warns on diagonals off the 15 degree family in custom sets only", () => {
+    const skewed = `<svg ${ROOT}><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 15l3-4 4 4"/></svg>`;
+    expect(warnings(skewed)).toContain("custom-icon-angle");
+    expect(warnings(skewed, LUCIDE)).not.toContain("custom-icon-angle");
+    const even = `<svg ${ROOT}><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 15l3-3 3 3"/></svg>`;
+    expect(warnings(even)).not.toContain("custom-icon-angle");
+  });
+
+  it("checks fill edges on whole pixels", () => {
+    const FILL: CustomIconSpec = { library: "custom", style: "solid", kind: "fill", corners: "sharp", strokeWidth: 0, customSet: true };
+    const root = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"';
+    expect(warnings(`<svg ${root}><rect x="3" y="3" width="18" height="18"/></svg>`, FILL)).toEqual([]);
+    const blurred = checkCustomIcon(`<svg ${root}><rect x="3.5" y="3" width="17" height="18"/></svg>`, FILL).issues;
+    expect(blurred.find((i) => i.rule === "custom-icon-pixel")?.message).toMatch(/Straight edges at .*x=3.5/);
+  });
+});

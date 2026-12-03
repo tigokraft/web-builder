@@ -202,7 +202,7 @@ export interface PathStats {
   /** The path flattened to polylines, one per subpath. */
   subpaths: Subpath[];
   /** Start-to-end distance of each drawn segment, in path units, and whether it is a curve or arc. */
-  chords: Array<{ curve: boolean; length: number }>;
+  chords: Array<{ curve: boolean; length: number; from: Pt; to: Pt }>;
 }
 
 const CURVE_STEPS = 12;
@@ -274,7 +274,7 @@ export function measurePath(d: string): PathStats {
     const rel = cmd === cmd.toLowerCase();
     const C = cmd.toUpperCase();
     if (C === "Z") {
-      chords.push({ curve: false, length: Math.hypot(sx - x, sy - y) });
+      chords.push({ curve: false, length: Math.hypot(sx - x, sy - y), from: [x, y], to: [sx, sy] });
       if (current) {
         (current as Subpath).closed = true;
         push([sx, sy]);
@@ -379,7 +379,7 @@ export function measurePath(d: string): PathStats {
     } else {
       break;
     }
-    chords.push({ curve: C !== "L" && C !== "H" && C !== "V", length: Math.hypot(x - px, y - py) });
+    chords.push({ curve: C !== "L" && C !== "H" && C !== "V", length: Math.hypot(x - px, y - py), from: [px, py], to: [x, y] });
   }
   return { box, segments, numbers, subpaths, chords };
 }
@@ -421,6 +421,51 @@ export function elementBox(el: SvgElement): Box | null {
   if (!box) return null;
   const [tx, ty] = el.translate;
   return { minX: box.minX + tx, minY: box.minY + ty, maxX: box.maxX + tx, maxY: box.maxY + ty };
+}
+
+/** Straight segments of one drawable element as start and end points, translate applied. */
+export function straightSegments(el: SvgElement): Array<[Pt, Pt]> {
+  const a = el.attrs;
+  const out: Array<[Pt, Pt]> = [];
+  const [tx, ty] = el.translate;
+  const at = (x: number, y: number): Pt => [x + tx, y + ty];
+  const chain = (pts: Pt[], closed: boolean) => {
+    for (let i = 0; i + 1 < pts.length; i++) out.push([pts[i] as Pt, pts[i + 1] as Pt]);
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (closed && first && last && pts.length > 2) out.push([last, first]);
+  };
+  switch (el.tag) {
+    case "line":
+      out.push([at(num(a["x1"]), num(a["y1"])), at(num(a["x2"]), num(a["y2"]))]);
+      break;
+    case "polyline":
+    case "polygon": {
+      const n = (a["points"] ?? "").trim().split(/[\s,]+/).map(Number);
+      const pts: Pt[] = [];
+      for (let k = 0; k + 1 < n.length; k += 2) pts.push(at(n[k] ?? 0, n[k + 1] ?? 0));
+      chain(pts, el.tag === "polygon");
+      break;
+    }
+    case "rect": {
+      const x = num(a["x"]);
+      const y = num(a["y"]);
+      const w = num(a["width"]);
+      const h = num(a["height"]);
+      const r = Math.min(num(a["rx"] ?? a["ry"]), w / 2, h / 2);
+      out.push([at(x + r, y), at(x + w - r, y)], [at(x + w, y + r), at(x + w, y + h - r)]);
+      out.push([at(x + w - r, y + h), at(x + r, y + h)], [at(x, y + h - r), at(x, y + r)]);
+      break;
+    }
+    case "path":
+      for (const c of measurePath(a["d"] ?? "").chords) {
+        if (!c.curve && c.length > 0) out.push([at(c.from[0], c.from[1]), at(c.to[0], c.to[1])]);
+      }
+      break;
+    default:
+      break;
+  }
+  return out;
 }
 
 export const DRAWABLE = new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"]);
