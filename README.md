@@ -4,6 +4,8 @@ An MCP server, agent skill and local review canvas that make a coding agent desi
 
 Works with Claude Code, Cursor, VS Code (Copilot), Gemini CLI and Codex.
 
+![The canvas with a screen under review: a comment thread with the agent's reply and the Approve and Request changes bar](https://raw.githubusercontent.com/tigokraft/web-builder/main/docs/images/canvas-review.png)
+
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Install](#install)
@@ -143,11 +145,21 @@ Your part:
 
 Gates open in this order: `guardrails`, `fonts`, `tokens`, `kit`, `screens`. The server refuses a stage whose earlier gate is not approved (for example, `tokens_set` before `fonts`).
 
+What each board looks like on the canvas:
+
+| Guardrails and landing deal | Fonts specimen |
+| --- | --- |
+| ![Guardrails board](https://raw.githubusercontent.com/tigokraft/web-builder/main/docs/images/canvas-guardrails.png) | ![Fonts board with pairing score and specimen](https://raw.githubusercontent.com/tigokraft/web-builder/main/docs/images/canvas-fonts.png) |
+| **Icons** | **Tokens with contrast ratios** |
+| ![Icons board](https://raw.githubusercontent.com/tigokraft/web-builder/main/docs/images/canvas-icons.png) | ![Tokens board](https://raw.githubusercontent.com/tigokraft/web-builder/main/docs/images/canvas-tokens.png) |
+
 Stage details for the agent are in [`skill/SKILL.md`](https://github.com/tigokraft/web-builder/blob/main/skill/SKILL.md) and [`skill/references/`](https://github.com/tigokraft/web-builder/tree/main/skill/references).
 
 ## Reviewing on the canvas
 
 The canvas runs at `http://localhost:4777` while the agent session is open. The agent opens it with `canvas_open`.
+
+![Kit board showing every state of each component, with a pinned comment and the review bar](https://raw.githubusercontent.com/tigokraft/web-builder/main/docs/images/canvas-kit.png)
 
 - **Pin a comment** on any component, screen, font, icon or inspiration item. Each comment is a thread; the agent replies to every one.
 - When the agent asks for a review, a bar shows the gate and your unsent comments. **Request changes** sends the comments (it needs at least one). **Approve** passes the gate and sends any unsent comments with it. The agent's `await_review` call waits until you press one.
