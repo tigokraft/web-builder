@@ -28,8 +28,8 @@ const SWISS_SHARED_STYLE = `
     display: flex;
     flex-direction: column;
     gap: 24px;
-    color: #18181b;
-    background: #ffffff;
+    color: oklch(0.2103 0.0059 285.89);
+    background: oklch(1 0 0);
   }
   .swiss-grid-2 {
     display: grid;
@@ -44,10 +44,10 @@ const SWISS_SHARED_STYLE = `
     align-items: stretch;
   }
   .swiss-panel {
-    border: 1px solid #e4e4e7;
+    border: 1px solid oklch(0.9197 0.004 286.32);
     border-radius: 2px;
     padding: 16px;
-    background: #ffffff;
+    background: oklch(1 0 0);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -58,7 +58,7 @@ const SWISS_SHARED_STYLE = `
     line-height: 1.4;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #52525b;
+    color: oklch(0.4419 0.0146 285.79);
   }
   .swiss-h1 {
     font-size: 40px;
@@ -82,13 +82,13 @@ const SWISS_SHARED_STYLE = `
   .swiss-body {
     font-size: 16px;
     line-height: 1.5;
-    color: #52525b;
+    color: oklch(0.4419 0.0146 285.79);
     margin: 0;
   }
   .swiss-caption {
     font-size: 12px;
     line-height: 1.4;
-    color: #52525b;
+    color: oklch(0.4419 0.0146 285.79);
   }
   .swiss-actions {
     display: flex;
@@ -102,14 +102,14 @@ const SWISS_SHARED_STYLE = `
     line-height: 1.4;
     white-space: nowrap;
     border-radius: 2px;
-    border: 1px solid #0f62fe;
-    background: #0f62fe;
-    color: #ffffff;
+    border: 1px solid oklch(0.5565 0.243 261.95);
+    background: oklch(0.5565 0.243 261.95);
+    color: oklch(1 0 0);
     cursor: pointer;
     transition: transform 150ms cubic-bezier(0.2, 0, 0.38, 0.9), background-color 150ms cubic-bezier(0.2, 0, 0.38, 0.9);
   }
   .swiss-btn-primary:hover {
-    background: #0353e9;
+    background: oklch(0.509 0.2355 262.19);
     transform: translateY(-1px);
   }
   .swiss-btn-secondary {
@@ -118,19 +118,19 @@ const SWISS_SHARED_STYLE = `
     line-height: 1.4;
     white-space: nowrap;
     border-radius: 2px;
-    border: 1px solid #d4d4d8;
-    background: #ffffff;
-    color: #18181b;
+    border: 1px solid oklch(0.8711 0.0055 286.29);
+    background: oklch(1 0 0);
+    color: oklch(0.2103 0.0059 285.89);
     cursor: pointer;
     transition: background-color 150ms cubic-bezier(0.2, 0, 0.38, 0.9), border-color 150ms cubic-bezier(0.2, 0, 0.38, 0.9);
   }
   .swiss-btn-secondary:hover {
-    background: #f4f4f5;
-    border-color: #a1a1aa;
+    background: oklch(0.9674 0.0013 286.38);
+    border-color: oklch(0.7118 0.0129 286.07);
   }
   .swiss-btn-primary:focus-visible,
   .swiss-btn-secondary:focus-visible {
-    outline: 2px solid #0f62fe;
+    outline: 2px solid oklch(0.5565 0.243 261.95);
     outline-offset: 2px;
   }
   .swiss-table {
@@ -146,13 +146,13 @@ const SWISS_SHARED_STYLE = `
     line-height: 1.4;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #52525b;
+    color: oklch(0.4419 0.0146 285.79);
   }
   .swiss-table td {
     padding: 12px 8px;
     font-size: 16px;
     line-height: 1.4;
-    border-top: 1px solid #e4e4e7;
+    border-top: 1px solid oklch(0.9197 0.004 286.32);
   }
   .swiss-num {
     text-align: right;
@@ -168,7 +168,7 @@ const SWISS_SHARED_STYLE = `
     align-items: baseline;
     gap: 12px;
     padding: 12px 0;
-    border-top: 1px solid #e4e4e7;
+    border-top: 1px solid oklch(0.9197 0.004 286.32);
     font-size: 16px;
     line-height: 1.4;
   }
@@ -250,7 +250,7 @@ const SWISS_CRAFTED_BODY = `
       <div id="swiss-audit-panel" class="swiss-panel">
         <h2 class="swiss-h2">Node Checkpoints</h2>
         <ul class="swiss-list">
-          <li class="swiss-row"><span>Build #4821 verified</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">08:14 UTC</time></li>
+          <li class="swiss-row"><span>Build oklch(0.5611 0.151 137.35 / 0.067) verified</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">08:14 UTC</time></li>
           <li class="swiss-row"><span>Replica sync complete</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">08:09 UTC</time></li>
           <li class="swiss-row"><span>TLS bundle rotated</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">07:52 UTC</time></li>
           <li class="swiss-row"><span>Snapshot archived</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">07:30 UTC</time></li>
@@ -335,7 +335,7 @@ const SWISS_DRIFTED_BODY = `
       <div id="swiss-audit-panel" class="swiss-panel">
         <h2 class="swiss-h2">Node Checkpoints</h2>
         <ul class="swiss-list">
-          <li class="swiss-row"><span>Build #4821 verified</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">08:14 UTC</time></li>
+          <li class="swiss-row"><span>Build oklch(0.5611 0.151 137.35 / 0.067) verified</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">08:14 UTC</time></li>
           <li class="swiss-row"><span>Replica sync complete</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">08:09 UTC</time></li>
           <li class="swiss-row"><span>TLS bundle rotated</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">07:52 UTC</time></li>
           <li class="swiss-row"><span>Snapshot archived</span><time class="swiss-caption" style="font-variant-numeric: tabular-nums;">07:30 UTC</time></li>
@@ -380,8 +380,8 @@ const EDITORIAL_SHARED_STYLE = `
     display: flex;
     flex-direction: column;
     gap: 32px;
-    color: #1c1917;
-    background: #ffffff;
+    color: oklch(0.2161 0.0061 56.04);
+    background: oklch(1 0 0);
   }
   .ed-hero {
     display: grid;
@@ -395,7 +395,7 @@ const EDITORIAL_SHARED_STYLE = `
     line-height: 1.4;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #57534e;
+    color: oklch(0.4444 0.0096 73.64);
   }
   .ed-h1 {
     font-family: Georgia, "Times New Roman", serif;
@@ -415,13 +415,13 @@ const EDITORIAL_SHARED_STYLE = `
   .ed-body {
     font-size: 16px;
     line-height: 1.6;
-    color: #44403c;
+    color: oklch(0.3741 0.0087 67.56);
     margin: 0;
   }
   .ed-caption {
     font-size: 12px;
     line-height: 1.4;
-    color: #57534e;
+    color: oklch(0.4444 0.0096 73.64);
   }
   .ed-quote {
     font-family: Georgia, "Times New Roman", serif;
@@ -429,12 +429,12 @@ const EDITORIAL_SHARED_STYLE = `
     line-height: 1.45;
     max-width: 46ch;
     margin: 0;
-    color: #1c1917;
+    color: oklch(0.2161 0.0061 56.04);
   }
   .ed-quiet-band {
     padding: 48px 0;
-    border-top: 1px solid #e7e5e4;
-    border-bottom: 1px solid #e7e5e4;
+    border-top: 1px solid oklch(0.9232 0.0026 48.72);
+    border-bottom: 1px solid oklch(0.9232 0.0026 48.72);
   }
   .ed-essays {
     display: grid;
@@ -442,7 +442,7 @@ const EDITORIAL_SHARED_STYLE = `
     gap: 20px;
   }
   .ed-card {
-    background: #f5f3ee;
+    background: oklch(0.9643 0.007 88.64);
     border-radius: 2px;
     padding: 16px;
     display: flex;
@@ -459,14 +459,14 @@ const EDITORIAL_SHARED_STYLE = `
     line-height: 1.4;
     white-space: nowrap;
     border-radius: 2px;
-    border: 1px solid #9a3412;
-    background: #9a3412;
-    color: #ffffff;
+    border: 1px solid oklch(0.4698 0.143 37.3);
+    background: oklch(0.4698 0.143 37.3);
+    color: oklch(1 0 0);
     cursor: pointer;
     transition: background-color 240ms cubic-bezier(0.4, 0.14, 0.3, 1), opacity 240ms cubic-bezier(0.4, 0.14, 0.3, 1);
   }
   .ed-btn-primary:hover {
-    background: #7c2d12;
+    background: oklch(0.4084 0.1165 38.17);
   }
   .ed-btn-secondary {
     padding: 12px 24px;
@@ -474,18 +474,18 @@ const EDITORIAL_SHARED_STYLE = `
     line-height: 1.4;
     white-space: nowrap;
     border-radius: 2px;
-    border: 1px solid #1c1917;
-    background: #ffffff;
-    color: #1c1917;
+    border: 1px solid oklch(0.2161 0.0061 56.04);
+    background: oklch(1 0 0);
+    color: oklch(0.2161 0.0061 56.04);
     cursor: pointer;
     transition: background-color 240ms cubic-bezier(0.4, 0.14, 0.3, 1);
   }
   .ed-btn-secondary:hover {
-    background: #f5f3ee;
+    background: oklch(0.9643 0.007 88.64);
   }
   .ed-btn-primary:focus-visible,
   .ed-btn-secondary:focus-visible {
-    outline: 2px solid #9a3412;
+    outline: 2px solid oklch(0.4698 0.143 37.3);
     outline-offset: 2px;
   }
   @media (min-width: 768px) {
@@ -552,7 +552,7 @@ const EDITORIAL_CRAFTED_BODY = `
     </section>
 
     <section data-section="colophon">
-      <div id="ed-colophon-box" style="display: flex; flex-direction: column; gap: 16px; align-items: flex-start; border-top: 1px solid #e7e5e4; padding-top: 24px;">
+      <div id="ed-colophon-box" style="display: flex; flex-direction: column; gap: 16px; align-items: flex-start; border-top: 1px solid oklch(0.9232 0.0026 48.72); padding-top: 24px;">
         <h2 class="ed-h2">Subscribe to the Quarterly Dispatch</h2>
         <p class="ed-body" style="max-width: 56ch;">Four printed and digital editions each year covering systems craft, editorial grids, and durable software.</p>
         <button id="ed-cta-secondary" type="button" class="ed-btn-secondary">Request invitation</button>
@@ -604,8 +604,8 @@ const CONSUMER_SHARED_STYLE = `
     display: flex;
     flex-direction: column;
     gap: 32px;
-    color: #1e1b4b;
-    background: #ffffff;
+    color: oklch(0.2573 0.0861 281.29);
+    background: oklch(1 0 0);
   }
   .exp-hero {
     display: grid;
@@ -620,7 +620,7 @@ const CONSUMER_SHARED_STYLE = `
     line-height: 1.4;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #4338ca;
+    color: oklch(0.4568 0.2146 277.02);
   }
   .exp-h1 {
     font-family: Georgia, "Times New Roman", serif;
@@ -646,7 +646,7 @@ const CONSUMER_SHARED_STYLE = `
   .exp-body {
     font-size: 16px;
     line-height: 1.5;
-    color: #374151;
+    color: oklch(0.3729 0.0306 259.73);
     margin: 0;
   }
   .exp-actions {
@@ -662,13 +662,13 @@ const CONSUMER_SHARED_STYLE = `
     white-space: nowrap;
     border-radius: 9999px;
     border: 0;
-    background: #4f46e5;
-    color: #ffffff;
+    background: oklch(0.5106 0.2301 276.97);
+    color: oklch(1 0 0);
     cursor: pointer;
     transition: transform 300ms linear(0, 0.5 18%, 1.05 56%, 0.99 80%, 1), background-color 180ms cubic-bezier(0.2, 0, 0, 1);
   }
   .exp-btn-primary:hover {
-    background: #4338ca;
+    background: oklch(0.4568 0.2146 277.02);
     transform: scale(1.02);
   }
   .exp-btn-secondary {
@@ -677,22 +677,22 @@ const CONSUMER_SHARED_STYLE = `
     line-height: 1.4;
     white-space: nowrap;
     border-radius: 9999px;
-    border: 1px solid #1e1b4b;
-    background: #ffffff;
-    color: #1e1b4b;
+    border: 1px solid oklch(0.2573 0.0861 281.29);
+    background: oklch(1 0 0);
+    color: oklch(0.2573 0.0861 281.29);
     cursor: pointer;
     transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1);
   }
   .exp-btn-secondary:hover {
-    background: #f4f4f5;
+    background: oklch(0.9674 0.0013 286.38);
   }
   .exp-btn-primary:focus-visible,
   .exp-btn-secondary:focus-visible {
-    outline: 2px solid #4f46e5;
+    outline: 2px solid oklch(0.5106 0.2301 276.97);
     outline-offset: 2px;
   }
   .exp-tonal-card {
-    background: #eef2ff;
+    background: oklch(0.9619 0.0179 272.31);
     border-radius: 24px;
     padding: 16px;
     overflow: hidden;
@@ -721,12 +721,12 @@ const CONSUMER_SHARED_STYLE = `
     letter-spacing: 0.06em;
     padding: 8px 16px;
     border-radius: 9999px;
-    background: #ffffff;
-    color: #1e1b4b;
+    background: oklch(1 0 0);
+    color: oklch(0.2573 0.0861 281.29);
   }
   .exp-closing-card {
-    background: #ffffff;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+    background: oklch(1 0 0);
+    box-shadow: 0 4px 16px oklch(0 0 0 / 0.06);
     border-radius: 24px;
     padding: 20px;
     display: flex;
@@ -786,7 +786,7 @@ const CONSUMER_CRAFTED_BODY = `
     </section>
 
     <section data-section="breather" class="exp-breather">
-      <p class="exp-h2" style="max-width: 34ch; color: #1e1b4b;">Zero loops, zero vocals, shaped continuously around your session cadence.</p>
+      <p class="exp-h2" style="max-width: 34ch; color: oklch(0.2573 0.0861 281.29);">Zero loops, zero vocals, shaped continuously around your session cadence.</p>
     </section>
 
     <section data-section="modes" class="exp-modes">
@@ -866,17 +866,17 @@ export const POSTURE_BENCHMARK: readonly PostureBenchmarkEntry[] = [
         font-size: 16px;
         line-height: 1.4;
         border-radius: 2px;
-        border: 1px solid #da1e28;
-        background: #da1e28;
-        color: #ffffff;
+        border: 1px solid oklch(0.5692 0.2174 25.93);
+        background: oklch(0.5692 0.2174 25.93);
+        color: oklch(1 0 0);
         cursor: pointer;
         transition: background-color 150ms cubic-bezier(0.2, 0, 0.38, 0.9);
       }
       .swiss-btn-danger:hover {
-        background: #ba1b23;
+        background: oklch(0.5074 0.1912 25.68);
       }
       .swiss-btn-danger:focus-visible {
-        outline: 2px solid #da1e28;
+        outline: 2px solid oklch(0.5692 0.2174 25.93);
         outline-offset: 2px;
       }
     </style>${SWISS_DRIFTED_BODY}`,
