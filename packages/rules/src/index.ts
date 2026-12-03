@@ -16,6 +16,8 @@ export * from "./copy-screen.js";
 export * from "./render.js";
 export * from "./motion.js";
 export * from "./motion-physics.js";
+export * from "./motion-curves.js";
+export * from "./motion-words.js";
 export * from "./color/oklch.js";
 export * from "./color/format.js";
 export * from "./color/semantic.js";
